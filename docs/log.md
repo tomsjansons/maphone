@@ -72,3 +72,11 @@
 - `fastboot boot` with the stock recovery image restarted the phone after 7 seconds,
   the same as ours. So `fastboot boot` is broken here, and our image is still
   untested. Android starts normally afterwards.
+
+### First boot of our own system
+- With the user's go-ahead, flashed `build/maphone-recovery.img` to `recovery` and
+  ran `fastboot oem reboot-recovery`. This is the first write to flash by us.
+- It booted on the first real try: three buzzes, then a root shell over USB serial
+  16 seconds after the restart command.
+- Still up when last checked, 90 seconds in, with the kernel feeding the watchdog.
+- Wrote `scripts/run_on_phone.py` to run commands from the laptop.

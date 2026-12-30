@@ -38,11 +38,10 @@ files are in `rootfs/`.
 ## 4. First boot
 - [x] Try `fastboot boot` first, which leaves flash alone. Doesn't work here: even
       the stock recovery image restarts the phone after 7 seconds
-- [ ] Flash `recovery` only, then go straight there with `fastboot oem
+- [x] Flash `recovery` only, then go straight there with `fastboot oem
       reboot-recovery`. Don't start Android in between, see
       [device.md](device.md#getting-into-each-mode)
-- [ ] Connect from the laptop, probably on `/dev/ttyACM0`. Needs a udev rule for
-      the serial port, and `tools/venv/bin/pyserial-miniterm` works as a terminal
+- [x] Connect from the laptop on `/dev/ttyACM0`, see [device.md](device.md#our-system)
 
 One buzz means our `init` started; two more mean USB serial is on. To go back,
 flash `backup/a30/critical/recovery.bin` to `recovery`.
@@ -54,8 +53,6 @@ flash `backup/a30/critical/recovery.bin` to `recovery`.
 - [ ] Build our own 3.18 kernel, or try mainline
 
 ## Open questions
-- Does USB serial work from our `init`? The kernel has the driver and MediaTek's
-  factory mode uses it the same way, but we have not run it.
-- Does the watchdog leave us alone? The kernel has its own feeder
-  (`MTK_WD_KICKER`), so it should.
+- Does `reboot -f` go to Android or back to our system?
+- How do we keep Android from restoring the stock recovery?
 - How bad is the flash damage outside `userdata`?

@@ -29,7 +29,7 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
 | `UNIX98_PTYS`, `INPUT_EVDEV` | yes | Terminals and touch/buttons work normally |
 | `NAMESPACES`, `SYSVIPC`, `FHANDLE`, `OVERLAY_FS` | **no** | No containers, no systemd |
 | `DEVMEM`, `KEXEC` | **no** | |
-| `MTK_WATCHDOG`, `MTK_WD_KICKER` | yes | The kernel feeds the watchdog itself; unconfirmed |
+| `MTK_WATCHDOG`, `MTK_WD_KICKER` | yes | The kernel feeds the watchdog itself; confirmed, our `init` ignores it |
 | ext2/3/4, vfat | yes | |
 | Device tree | appended to the kernel image | No separate dtb to manage |
 
@@ -38,11 +38,24 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
   the powered-off phone. Or `adb reboot bootloader` from Android.
 - **Buttons:** Volume Up + Power should open a boot menu, but the user never got it
   to appear. Holding Power resets the phone over and over.
-- **Recovery:** the bootloader has `fastboot oem reboot-recovery`. Not tried yet.
+- **Recovery:** `fastboot oem reboot-recovery`. Works.
 - Every start shows an "Orange State" warning for 5 seconds.
 - `fastboot boot` is accepted but restarts the phone, even with the stock image.
 - Android puts the stock recovery back each time it starts
   (`/system/bin/install-recovery.sh`), so our image is lost once Android boots.
+
+## Our system
+Runs from `recovery` since 2026-12-31. The shell starts about 5 seconds after the
+kernel does, as root, and uses about 24 MB of the 1969 MB RAM.
+
+- Put it on the phone, from fastboot: `fastboot flash recovery
+  build/maphone-recovery.img`, then `fastboot oem reboot-recovery`
+- Shell: `tools/venv/bin/pyserial-miniterm /dev/ttyACM0` (Ctrl+] quits)
+- One command: `tools/venv/bin/python scripts/run_on_phone.py 'uname -a'`
+- USB ID `0e8d:2007`, name "maphone". The laptop's udev rules must cover USB and tty
+- The screen keeps showing the bootloader's orange message, as nothing draws to it
+- All 30 `mmcblk0*` nodes are marked read-only. The battery charges
+- The Wi-Fi nodes (`stpwmt`, `wmtdetect`) are missing without Android's setup
 
 ## Boot images
 Read from the backup. `boot` and `recovery` hold the same kernel, byte for byte.
@@ -62,7 +75,7 @@ writes 1 to `/sys/module/musb_hdrc/parameters/kernel_init_done` early on.
 ## Hardware interfaces
 | Part | Interface |
 |---|---|
-| Screen | `/dev/graphics/fb0` (29:0); panel driver `hct_st7703_dsi_vdo_qhd_ivo_55_dzx` |
+| Screen | `/dev/graphics/fb0` (29:0), `/dev/fb0` in our system; virtual size 544x3396, 32-bit, stride 2176, so probably three buffers; panel driver `hct_st7703_dsi_vdo_qhd_ivo_55_dzx` |
 | GPU | Mali-400 MP2, `/dev/mali` |
 | Headset detect | `event0` (`ACCDET`) |
 | Buttons | `event1` (`mtk-kpd`) |
