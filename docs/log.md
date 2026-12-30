@@ -64,3 +64,11 @@
 - `fastboot boot build/maphone-recovery.img` (writes nothing to flash) was
   accepted, but the phone restarted about 7 seconds later and went on to Android's
   first start. Cause not known yet. `recovery` still holds the stock image.
+
+### Fastboot without buttons, and the comparison test
+- The boot menu buttons did not work for the user. Wrote
+  `scripts/enter_fastboot.py`, which asks the preloader for fastboot over USB. It
+  worked first time.
+- `fastboot boot` with the stock recovery image restarted the phone after 7 seconds,
+  the same as ours. So `fastboot boot` is broken here, and our image is still
+  untested. Android starts normally afterwards.

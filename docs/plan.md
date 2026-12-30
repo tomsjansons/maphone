@@ -36,9 +36,11 @@ files are in `rootfs/`.
 - [x] `fastboot flashing unlock`, confirmed on the phone
 
 ## 4. First boot
-- [ ] Try `fastboot boot` first, which leaves flash alone. First try restarted the
-      phone; next, send the stock recovery image the same way as a comparison
-- [ ] Otherwise flash `recovery` only, then boot into recovery
+- [x] Try `fastboot boot` first, which leaves flash alone. Doesn't work here: even
+      the stock recovery image restarts the phone after 7 seconds
+- [ ] Flash `recovery` only, then go straight there with `fastboot oem
+      reboot-recovery`. Don't start Android in between, see
+      [device.md](device.md#getting-into-each-mode)
 - [ ] Connect from the laptop, probably on `/dev/ttyACM0`. Needs a udev rule for
       the serial port, and `tools/venv/bin/pyserial-miniterm` works as a terminal
 
@@ -52,8 +54,6 @@ flash `backup/a30/critical/recovery.bin` to `recovery`.
 - [ ] Build our own 3.18 kernel, or try mainline
 
 ## Open questions
-- Does `fastboot boot` really work here? The bootloader accepts the image and has
-  the code for it, but our first try ended in a restart after about 7 seconds.
 - Does USB serial work from our `init`? The kernel has the driver and MediaTek's
   factory mode uses it the same way, but we have not run it.
 - Does the watchdog leave us alone? The kernel has its own feeder

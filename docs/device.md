@@ -33,6 +33,17 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
 | ext2/3/4, vfat | yes | |
 | Device tree | appended to the kernel image | No separate dtb to manage |
 
+## Getting into each mode
+- **Fastboot:** run `tools/venv/bin/python scripts/enter_fastboot.py`, then plug in
+  the powered-off phone. Or `adb reboot bootloader` from Android.
+- **Buttons:** Volume Up + Power should open a boot menu, but the user never got it
+  to appear. Holding Power resets the phone over and over.
+- **Recovery:** the bootloader has `fastboot oem reboot-recovery`. Not tried yet.
+- Every start shows an "Orange State" warning for 5 seconds.
+- `fastboot boot` is accepted but restarts the phone, even with the stock image.
+- Android puts the stock recovery back each time it starts
+  (`/system/bin/install-recovery.sh`), so our image is lost once Android boots.
+
 ## Boot images
 Read from the backup. `boot` and `recovery` hold the same kernel, byte for byte.
 
