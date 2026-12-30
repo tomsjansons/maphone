@@ -9,9 +9,9 @@ Read over adb on 2026-12-31 unless marked otherwise.
 - USB in Android with adb: `0e8d:201c`
 
 ## Boot state
-- Locked: `ro.boot.flash.locked=1`, verified boot `green`
-- Unlocking is supported (`ro.oem_unlock_supported=1`) but not enabled yet
-  (`sys.oem_unlock_allowed=0`). Enable it in Developer options; needs the PIN.
+- Bootloader **unlocked** on 2026-12-31 with `fastboot flashing unlock`. It was
+  locked before, with verified boot `green`.
+- Fastboot shows up as `0bb4:0c01`, product `K80_BSP`, largest download 128 MB
 - Userdata is not encrypted
 
 ## Kernel

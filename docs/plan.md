@@ -15,8 +15,7 @@ Commands: [backup.md](backup.md).
 - [x] Read `boot`, `recovery`, `lk`, `nvram`, `nvdata`, `protect1`, `protect2`,
       `proinfo`, `seccfg` and both `preloader` areas twice
 - [x] Run `scripts/verify_backup.py`, which checks sizes and compares hashes
-- [ ] Copy the backup somewhere other than this laptop (uploading to
-      `devinator-share`; compare with `rclone check --download` before ticking)
+- [x] Copy the backup somewhere other than this laptop (`devinator-share/maphone`)
 
 ## 2. Build the first image (laptop only)
 Build with `scripts/build_image.py`, test with `scripts/test_emulator.sh`. Our
@@ -28,16 +27,17 @@ files are in `rootfs/`.
       serial, start a shell on `ttyGS0`
 - [x] Repack with the stock kernel; must fit in 16 MB (it is 6.6 MB)
 - [x] Boot the RAM disk in an emulator, with a different kernel
-- [ ] Optionally try BusyBox under Android first, from `/data/local/tmp`
+- [x] Optionally try BusyBox under Android first, from `/data/local/tmp`
 
 ## 3. Unlock (wipes userdata)
-- [ ] User checks they still know the Google account password, in case Android
+- [x] User checks they still know the Google account password, in case Android
       asks for it after the wipe
-- [ ] Turn on OEM unlocking in Developer options
-- [ ] `fastboot flashing unlock`, confirmed on the phone
+- [x] Turn on OEM unlocking in Developer options
+- [x] `fastboot flashing unlock`, confirmed on the phone
 
 ## 4. First boot
-- [ ] Try `fastboot boot` first, which leaves flash alone. May not be supported
+- [ ] Try `fastboot boot` first, which leaves flash alone. First try restarted the
+      phone; next, send the stock recovery image the same way as a comparison
 - [ ] Otherwise flash `recovery` only, then boot into recovery
 - [ ] Connect from the laptop, probably on `/dev/ttyACM0`. Needs a udev rule for
       the serial port, and `tools/venv/bin/pyserial-miniterm` works as a terminal
@@ -52,7 +52,8 @@ flash `backup/a30/critical/recovery.bin` to `recovery`.
 - [ ] Build our own 3.18 kernel, or try mainline
 
 ## Open questions
-- Does Blackview's bootloader accept `fastboot boot`?
+- Does `fastboot boot` really work here? The bootloader accepts the image and has
+  the code for it, but our first try ended in a restart after about 7 seconds.
 - Does USB serial work from our `init`? The kernel has the driver and MediaTek's
   factory mode uses it the same way, but we have not run it.
 - Does the watchdog leave us alone? The kernel has its own feeder

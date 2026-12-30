@@ -52,3 +52,15 @@
   restarts it after `exit`. It used Alpine's kernel, so USB serial, the vibrator
   and the phone's own kernel are untested.
 - The image is `build/maphone-recovery.img`. It has not been put on the phone.
+
+### Unlock and first boot attempt
+- The backup copy on `devinator-share` is complete: all 44 files were downloaded
+  again and matched.
+- Ran our BusyBox from `/data/local/tmp` under Android. It works on the phone's
+  kernel, and the USB serial and vibrator paths our `init` uses exist. RNDIS and
+  EEM (USB networking) are there too.
+- Unlocked the bootloader with the user's go-ahead, confirmed on the phone. This
+  wiped userdata.
+- `fastboot boot build/maphone-recovery.img` (writes nothing to flash) was
+  accepted, but the phone restarted about 7 seconds later and went on to Android's
+  first start. Cause not known yet. `recovery` still holds the stock image.
