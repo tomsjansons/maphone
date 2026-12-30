@@ -77,9 +77,14 @@ eMMC `mmcblk0`, 15,267,840 KiB. By-name links are in
 | userdata | p24 | 11.8 GB | Nothing worth keeping |
 | sdrpmb, flashinfo | p25, p26 | 24, 16 MB | |
 
+Blank in the backup: `preloader_b`, `seccfg` (both blank in two reads), `expdb`,
+`metadata`, `oemkeystore` and `keystore`.
+
 ## Download modes
 Two programs on the phone can talk to mtkclient over USB before Android starts.
-Read from mtkclient's source at `f591dcff`; not tried on this phone.
+Read from mtkclient's source at `f591dcff`. Preloader mode was used for the backup
+on 2026-12-31 and worked first time with no buttons; the screen stays black. BROM
+mode has not been tried.
 
 | | Preloader mode (use this) | BROM mode (fallback) |
 |---|---|---|
@@ -92,9 +97,10 @@ Read from mtkclient's source at `f591dcff`; not tried on this phone.
   it can, or else from another phone's preloader with the same memory chip.
   Preloader mode avoids that.
 - mtkclient doesn't say which volume button this model needs.
-- If the phone only accepts signed helpers (`sbc`), mtkclient crashes the
-  preloader on purpose to reach BROM mode, then uses an exploit. This changes RAM
-  only, not flash.
+- The phone reports secure boot (`sbc`), `sla` and `daa` all off, so mtkclient
+  loads its helper directly and needs no exploit. This is separate from the
+  Android bootloader lock, which is still on.
+- Reads run at about 2.4 MB/s.
 - MT6580 (`0x6580`) uses the "legacy" protocol and the helper in `MTK_DA_V5.bin`.
   The MT6580 exploit doesn't need the patched laptop kernel in the README.
 

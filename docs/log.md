@@ -29,3 +29,14 @@
   replaced. The verifier passed the good copy and caught a changed byte, a short
   file and a missing file.
 - mtkclient has not been connected to the phone, and nothing was written to it.
+
+### Backup done
+- User added the udev rule, powered the phone off and plugged it in with no
+  buttons. mtkclient connected in preloader mode.
+- Dumped every partition except `userdata` and `cache` to `backup/a30` (2.6 GB),
+  plus a separate first read of the critical partitions. Only read commands ran.
+- `scripts/verify_backup.py` passed: 38 files, sizes match the partition table,
+  and all 11 critical areas were the same in both reads.
+- `e2fsck -fn` on the `system` and `vendor` dumps found only unset bitmap padding.
+  That checks filesystem structure, not file contents.
+- Still to do: copy `backup/a30` off this laptop.

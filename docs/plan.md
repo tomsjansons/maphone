@@ -7,14 +7,14 @@ draw on the screen, then touch, then Wi-Fi.
 Commands: [backup.md](backup.md).
 
 - [x] Install mtkclient and confirm its source supports MT6580
-- [ ] User adds the udev rule (sudo)
-- [ ] Start mtkclient, then plug in the powered-off phone with no buttons held
-- [ ] Check the partition table against [device.md](device.md)
-- [ ] Dump everything except `userdata` and `cache` (about 2.6 GB) to `backup/`,
+- [x] User adds the udev rule (sudo)
+- [x] Start mtkclient, then plug in the powered-off phone with no buttons held
+- [x] Check the partition table against [device.md](device.md)
+- [x] Dump everything except `userdata` and `cache` (about 2.6 GB) to `backup/`,
       including both `preloader` areas
-- [ ] Read `boot`, `recovery`, `lk`, `nvram`, `nvdata`, `protect1`, `protect2`,
+- [x] Read `boot`, `recovery`, `lk`, `nvram`, `nvdata`, `protect1`, `protect2`,
       `proinfo`, `seccfg` and both `preloader` areas twice
-- [ ] Run `scripts/verify_backup.py`, which checks sizes and compares hashes
+- [x] Run `scripts/verify_backup.py`, which checks sizes and compares hashes
 - [ ] Copy the backup somewhere other than this laptop
 
 ## 2. Build the first image (laptop only)
@@ -43,10 +43,6 @@ Commands: [backup.md](backup.md).
 - [ ] Build our own 3.18 kernel, or try mainline
 
 ## Open questions
-- Does mtkclient work with this phone? Its source supports the chip, and the
-  no-button mode should do, but neither is tried yet.
-- Does the phone only accept signed helper programs (`sbc`)? mtkclient prints
-  this on connecting.
 - Does Blackview's bootloader accept `fastboot boot`?
 - Does the stock kernel's Android USB driver give us serial without Android's
   own setup steps?
