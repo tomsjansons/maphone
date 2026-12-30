@@ -13,10 +13,11 @@ BusyBox and our own `init`.
 | Memory / storage | 2 GB RAM, 16 GB eMMC |
 | Screen | 540x1132 |
 
-**Status:** adb works. The bootloader is still locked, there is no backup yet,
-and nothing has been flashed.
+**Status:** it boots. Our system runs from the `recovery` partition and gives a
+root shell over USB. Nothing draws on the screen yet.
 
 - [docs/device.md](docs/device.md): what we know about the hardware and software
 - [docs/plan.md](docs/plan.md): steps, risks and open questions
+- [docs/backup.md](docs/backup.md): how the phone was backed up
 - [docs/log.md](docs/log.md): what was done, in order
 - [device-info/](device-info/): raw output from the phone, serial and IMEIs redacted

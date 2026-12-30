@@ -50,7 +50,7 @@ kernel does, as root, and uses about 24 MB of the 1969 MB RAM.
 
 - Put it on the phone, from fastboot: `fastboot flash recovery
   build/maphone-recovery.img`, then `fastboot oem reboot-recovery`
-- Shell: `tools/venv/bin/pyserial-miniterm /dev/ttyACM0` (Ctrl+] quits)
+- Shell: `tools/venv/bin/pyserial-miniterm --raw /dev/ttyACM0` (Ctrl+] quits)
 - One command: `tools/venv/bin/python scripts/run_on_phone.py 'uname -a'`
 - USB ID `0e8d:2007`, name "maphone". The laptop's udev rules must cover USB and tty
 - The screen keeps showing the bootloader's orange message, as nothing draws to it

@@ -2,7 +2,7 @@
 """Run a command in the phone's shell over USB serial and print what it says.
 
 Usage: tools/venv/bin/python scripts/run_on_phone.py 'uname -a'
-For an interactive shell: tools/venv/bin/pyserial-miniterm /dev/ttyACM0
+For an interactive shell: tools/venv/bin/pyserial-miniterm --raw /dev/ttyACM0
 """
 import re
 import sys
