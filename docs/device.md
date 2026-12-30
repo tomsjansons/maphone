@@ -53,7 +53,18 @@ kernel does, as root, and uses about 24 MB of the 1969 MB RAM.
 - Shell: `tools/venv/bin/pyserial-miniterm --raw /dev/ttyACM0` (Ctrl+] quits)
 - One command: `tools/venv/bin/python scripts/run_on_phone.py 'uname -a'`
 - USB ID `0e8d:2007`, name "maphone". The laptop's udev rules must cover USB and tty
-- The screen keeps showing the bootloader's orange message, as nothing draws to it
+- The screen keeps showing the bootloader's orange message until something draws
+- Build a program: `zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os
+  -s -o build/tap src/tap.c`. Send it into RAM: `tools/venv/bin/python
+  scripts/push_to_phone.py build/tap /tmp/tap`
+- Only one program at a time can use the serial port, so quit miniterm first
+
+### Screen and touch
+- `fb0` shows 540x1132 pixels, 32 bits each, 2176 bytes per line. It reports red at
+  bit 0, green at 8, blue at 16 and alpha at 24
+- Set `/sys/class/leds/lcd-backlight/brightness` (0-255) for the backlight
+- Touch is `mtk-tpd`, in screen pixels (0-540, 0-1132). Each report lists every
+  finger, ending with `SYN_MT_REPORT`, then `SYN_REPORT`
 - All 30 `mmcblk0*` nodes are marked read-only. The battery charges
 - The Wi-Fi nodes (`stpwmt`, `wmtdetect`) are missing without Android's setup
 

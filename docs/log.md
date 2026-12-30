@@ -80,3 +80,10 @@
   16 seconds after the restart command.
 - Still up when last checked, 90 seconds in, with the kernel feeding the watchdog.
 - Wrote `scripts/run_on_phone.py` to run commands from the laptop.
+
+### Tap to draw a circle
+- Merged `backup-prep` into `main` and pushed. New work is on the `draw` branch.
+- Wrote `src/tap.c`, which draws a circle at each tap, and
+  `scripts/push_to_phone.py`, which sends files into the phone's RAM. No flash write.
+- It ran on the phone and logged 26 taps with sensible coordinates. The user has
+  yet to confirm how it looks.
