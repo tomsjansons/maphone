@@ -1,0 +1,21 @@
+ls: /system/etc/firmware: No such file or directory
+/vendor/etc/wifi:
+total 12
+-rw-r--r-- 1 root root 135 2008-12-31 18:00 p2p_supplicant_overlay.conf
+-rw-r--r-- 1 root root 312 2008-12-31 18:00 wpa_supplicant.conf
+-rw-r--r-- 1 root root 102 2008-12-31 18:00 wpa_supplicant_overlay.conf
+
+/vendor/firmware:
+total 6048
+-rw-r--r-- 1 root root  179855 2008-12-31 18:00 ROMv2_lm_patch_1_0_hdr.bin
+-rw-r--r-- 1 root root  319764 2008-12-31 18:00 ROMv2_lm_patch_1_1_hdr.bin
+-rw-r--r-- 1 root root  442192 2008-12-31 18:00 WIFI_RAM_CODE_6580
+-rw-r--r-- 1 root root      80 2008-12-31 18:00 WMT_SOC.cfg
+-rw-r--r-- 1 root root    1472 2008-12-31 18:00 catcher_filter_1_wg_n.bin
+-rw-r--r-- 1 root root     304 2008-12-31 18:00 fm_cust.cfg
+-rw-r--r-- 1 root root 5212992 2008-12-31 18:00 modem_1_wg_n.img
+-rw-r--r-- 1 root root    2813 2008-12-31 18:00 pcm_deepidle.bin
+-rw-r--r-- 1 root root    2764 2008-12-31 18:00 pcm_sodi.bin
+-rw-r--r-- 1 root root    2828 2008-12-31 18:00 pcm_suspend.bin
+-rw-r--r-- 1 root root    1092 2008-12-31 18:00 soc_fm_v1_coeff.bin
+-rw-r--r-- 1 root root    1028 2008-12-31 18:00 soc_fm_v1_patch.bin

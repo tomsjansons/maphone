@@ -1,0 +1,11 @@
+# Partition dumps and anything carrying the IMEI or radio calibration. Never commit these.
+/backup/
+*.bin
+*.img
+*.dump
+# Build products and third-party checkouts
+/build/
+/out/
+/tools/
+.venv/
+__pycache__/

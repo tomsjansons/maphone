@@ -1,0 +1,200 @@
+ls: /vendor/bin/aee_aedv: Permission denied
+ls: /vendor/bin/aee_core_forwarder: Permission denied
+ls: /vendor/bin/ccci_fsd: Permission denied
+ls: /vendor/bin/ccci_mdinit: Permission denied
+ls: /vendor/bin/ccci_rpcd: Permission denied
+ls: /vendor/bin/fuelgauged: Permission denied
+ls: /vendor/bin/gsm0710muxd: Permission denied
+ls: /vendor/bin/hostapd: Permission denied
+ls: /vendor/bin/md_ctrl: Permission denied
+ls: /vendor/bin/mnld: Permission denied
+ls: /vendor/bin/mtk_agpsd: Permission denied
+ls: /vendor/bin/mtkrild: Permission denied
+ls: /vendor/bin/muxreport: Permission denied
+ls: /vendor/bin/netdagent: Permission denied
+ls: /vendor/bin/nvram_daemon: Permission denied
+ls: /vendor/bin/sh: Permission denied
+ls: /vendor/bin/spm_loader: Permission denied
+ls: /vendor/bin/stp_dump3: Permission denied
+ls: /vendor/bin/sysenv_daemon: Permission denied
+ls: /vendor/bin/teed: Permission denied
+ls: /vendor/bin/thermal: Permission denied
+ls: /vendor/bin/thermal_manager: Permission denied
+ls: /vendor/bin/toybox_vendor: Permission denied
+ls: /vendor/bin/vndservicemanager: Permission denied
+ls: /vendor/bin/wifi2agps: Permission denied
+ls: /vendor/bin/wmt_launcher: Permission denied
+ls: /vendor/bin/wmt_loader: Permission denied
+total 1536
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 acpi -> toybox_vendor
+-rwxr-xr-x 1 root shell  21928 2008-12-31 18:00 aee_archivev
+-rwxr-xr-x 1 root shell 181884 2008-12-31 18:00 aee_dumpstatev
+-rwxr-xr-x 1 root shell  26024 2008-12-31 18:00 aeev
+-rwxr-xr-x 1 root shell  25088 2008-12-31 18:00 autobt
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 base64 -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 basename -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 blockdev -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 cal -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 cat -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 chcon -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 chgrp -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 chmod -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 chown -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 chroot -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 chrt -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 cksum -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 clear -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 cmp -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 comm -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 cp -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 cpio -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 cut -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 date -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 dd -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 df -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 diff -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 dirname -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 dmesg -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 dos2unix -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 du -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 echo -> toybox_vendor
+lrwxr-xr-x 1 root shell      4 2008-12-31 18:00 egrep -> grep
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 env -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 expand -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 expr -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 fallocate -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 false -> toybox_vendor
+lrwxr-xr-x 1 root shell      4 2008-12-31 18:00 fgrep -> grep
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 file -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 find -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 flock -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 free -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 getenforce -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 getprop -> toybox_vendor
+-rwxr-xr-x 1 root shell  29808 2008-12-31 18:00 grep
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 groups -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 gunzip -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 gzip -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 head -> toybox_vendor
+-rwxr-xr-x 1 root shell  55984 2008-12-31 18:00 hostapd_cli
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 hostname -> toybox_vendor
+drwxr-xr-x 2 root shell   4096 2008-12-31 18:00 hw
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 hwclock -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 id -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 ifconfig -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 inotifyd -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 insmod -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 ionice -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 iorenice -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 kill -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 killall -> toybox_vendor
+-rwxr-xr-x 1 root shell 780052 2008-12-31 18:00 kph
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 ln -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 load_policy -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 log -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 logname -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 losetup -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 ls -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 lsmod -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 lsof -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 lspci -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 lsusb -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 md5sum -> toybox_vendor
+-rwxr-xr-x 1 root shell  17772 2008-12-31 18:00 memsicp
+-rwxr-xr-x 1 root shell 116752 2008-12-31 18:00 mfv_ut
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 microcom -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 mkdir -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 mkfifo -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 mknod -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 mkswap -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 mktemp -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 modinfo -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 modprobe -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 more -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 mount -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 mountpoint -> toybox_vendor
+-rwxr-xr-x 1 root shell  37404 2008-12-31 18:00 mrdump_tool
+-rwxr-xr-x 1 root shell  20496 2008-12-31 18:00 mtkcam-debug
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 mv -> toybox_vendor
+-rwxr-xr-x 1 root shell  20336 2008-12-31 18:00 netdc
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 netstat -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 nice -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 nl -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 nohup -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 od -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 paste -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 patch -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 pgrep -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 pidof -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 pkill -> toybox_vendor
+-rwxr-xr-x 1 root shell  18136 2008-12-31 18:00 pld
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 pmap -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 printenv -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 printf -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 ps -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 pwd -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 readlink -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 realpath -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 renice -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 restorecon -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 rm -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 rmdir -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 rmmod -> toybox_vendor
+-rwxr-xr-x 1 root shell  13736 2008-12-31 18:00 rttv
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 runcon -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sed -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sendevent -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 seq -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 setenforce -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 setprop -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 setsid -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sha1sum -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sha224sum -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sha256sum -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sha384sum -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sha512sum -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sleep -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sort -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 split -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 start -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 stat -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 stop -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 strings -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 swapoff -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 swapon -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sync -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 sysctl -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 tac -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 tail -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 tar -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 taskset -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 tee -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 time -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 timeout -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 top -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 touch -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 tr -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 true -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 truncate -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 tty -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 ulimit -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 umount -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 uname -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 uniq -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 unix2dos -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 uptime -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 usleep -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 uudecode -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 uuencode -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 vmstat -> toybox_vendor
+-rwxr-xr-x 1 root shell  33268 2008-12-31 18:00 vndservice
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 wc -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 which -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 whoami -> toybox_vendor
+-rwxr-xr-x 1 root shell  16392 2008-12-31 18:00 wmt_concurrency
+-rwxr-xr-x 1 root shell  16204 2008-12-31 18:00 wmt_loopback
+-rwxr-xr-x 1 root shell  90728 2008-12-31 18:00 wpa_cli
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 xargs -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 xxd -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 yes -> toybox_vendor
+lrwxr-xr-x 1 root shell     13 2008-12-31 18:00 zcat -> toybox_vendor

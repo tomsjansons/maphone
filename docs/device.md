@@ -1,0 +1,96 @@
+# Device: Blackview A30
+
+Read over adb on 2026-12-31 unless marked otherwise.
+
+## Identity
+- Fingerprint: `Blackview/A30/A30:8.1.0/O11019/1543486136:user/release-keys`
+- Security patch 2018-11-05, kernel built 2019-03-26
+- Announced July 2018 (web listing)
+- USB in Android with adb: `0e8d:201c`
+
+## Boot state
+- Locked: `ro.boot.flash.locked=1`, verified boot `green`
+- Unlocking is supported (`ro.oem_unlock_supported=1`) but not enabled yet
+  (`sys.oem_unlock_allowed=0`). Enable it in Developer options; needs the PIN.
+- Userdata is not encrypted
+
+## Kernel
+`Linux 3.18.79+ #2 SMP PREEMPT armv7l`, built with Linaro GCC 6.3.1.
+Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
+
+| Feature | State | What it means for us |
+|---|---|---|
+| initramfs, gzip | yes | We can boot from a RAM disk |
+| `DEVTMPFS` | **no** | Create `/dev` nodes ourselves (mdev or mknod) |
+| `VT`, framebuffer console | **no** | No text console on screen; draw to `fb0` |
+| `USB_G_ANDROID`, `USB_F_ACM` | yes | USB serial shell should be possible |
+| `USB_CONFIGFS` | **no** | Use the older `android_usb` sysfs interface |
+| RNDIS function | not seen as its own option | USB networking is unconfirmed |
+| `UNIX98_PTYS`, `INPUT_EVDEV` | yes | Terminals and touch/buttons work normally |
+| `NAMESPACES`, `SYSVIPC`, `FHANDLE`, `OVERLAY_FS` | **no** | No containers, no systemd |
+| `DEVMEM`, `KEXEC` | **no** | |
+| `MTK_WATCHDOG` | yes | May reboot the phone if nothing feeds it; unconfirmed |
+| ext2/3/4, vfat | yes | |
+| Device tree | appended to the kernel image | No separate dtb to manage |
+
+## Hardware interfaces
+| Part | Interface |
+|---|---|
+| Screen | `/dev/graphics/fb0` (29:0); panel driver `hct_st7703_dsi_vdo_qhd_ivo_55_dzx` |
+| GPU | Mali-400 MP2, `/dev/mali` |
+| Headset detect | `event0` (`ACCDET`) |
+| Buttons | `event1` (`mtk-kpd`) |
+| Touch | `event3` (`mtk-tpd`); config selects GSL968 |
+| USB serial (phone side) | `/dev/ttyGS0` (234:0 under Android; the major may be dynamic, so check `/proc/devices`) |
+| UART | `ttyMT0` (204:209), `ttyMT1`; default cmdline names `ttyMT3,921600n1` |
+| Wi-Fi / Bluetooth / GPS | `CONSYS_6580`, via `/dev/stpwmt`, `/dev/wmtdetect`, `/dev/wmtWifi` |
+
+Wi-Fi probably needs `/vendor/firmware/{ROMv2_lm_patch_1_*_hdr.bin,WIFI_RAM_CODE_6580,WMT_SOC.cfg}`
+and the vendor programs `wmt_loader` and `wmt_launcher`.
+
+## Partitions
+eMMC `mmcblk0`, 15,267,840 KiB. By-name links are in
+`/dev/block/platform/mtk-msdc.0/11120000.msdc0/by-name/`.
+
+| Name | Device | Size | Notes |
+|---|---|---|---|
+| preloader_a, preloader_b | boot0, boot1 | 4 MB each | First-stage loader. **Never touch** |
+| proinfo | p1 | 3 MB | Device-specific |
+| nvram | p2 | 5 MB | IMEI and radio calibration. **Irreplaceable** |
+| protect1, protect2 | p3, p4 | 10 MB each | Radio data. **Irreplaceable** |
+| seccfg | p5 | 256 KB | Bootloader lock state |
+| lk | p6 | 384 KB | Bootloader. **Never touch** |
+| boot | p7 | 16 MB | Stock kernel + ramdisk |
+| recovery | p8 | 16 MB | **Where our system goes** |
+| para | p9 | 512 KB | |
+| logo | p10 | 8 MB | |
+| odmdtbo | p11 | 16 MB | |
+| expdb | p12 | 10 MB | |
+| vendor | p13 | 512 MB | Firmware and vendor programs |
+| frp | p14 | 1 MB | Android account lock |
+| tee1, tee2 | p15, p16 | 5 MB each | |
+| nvdata | p17 | 32 MB | Radio data. **Irreplaceable** |
+| metadata | p18 | 37 MB | |
+| oemkeystore, secro, keystore | p19-p21 | 2, 6, 8 MB | |
+| system | p22 | 1.8 GB | Android |
+| cache | p23 | 256 MB | |
+| userdata | p24 | 11.8 GB | Nothing worth keeping |
+| sdrpmb, flashinfo | p25, p26 | 24, 16 MB | |
+
+## Known fault: damaged data on flash
+- The Play services APK fails its own zip CRC check (`classes2.dex`). Two reads
+  gave the same hash, so the damage is stored, not a flaky read.
+- Gboard's APK is intact, but Android's compiler aborts reading its saved
+  compiled data, so that is probably damaged too.
+- Both apps crash in a loop. Likely cause: flash losing charge while unpowered
+  since about 2021. That is a guess.
+- Consequence: read important partitions twice and compare, and don't rely on
+  the flash more than we need to.
+
+## Outside references
+- [postmarketOS: MT6580](https://wiki.postmarketos.org/wiki/MediaTek_MT6580M).
+  Mainline is partial; Wi-Fi, Bluetooth, modem and suspend are listed as broken.
+- [MT6580 3.18 kernel source from a Wiko Lenny 3](https://www.github.com/docs007/MT6580-Kernel-3.18).
+  No A30 source found. Not tried.
+- [mtkclient](https://github.com/bkerler/mtkclient). Related tools list MT6580;
+  support in mtkclient itself is not confirmed yet.

@@ -1,0 +1,173 @@
+ls: /dev/event-log-tags: Permission denied
+ls: /dev/.coldboot_done: Permission denied
+/dev:
+total 0
+crw------- 1 root      root         254,   0 2018-01-01 05:13 BOOT
+crw-rw---- 1 system    camera       237,   0 2018-01-01 05:13 MAINAF
+crw-rw---- 1 media     media        250,   0 2018-01-01 05:13 MTK_SMI
+crw------- 1 root      root         231,   0 2018-01-01 05:13 MT_pmic_adc_cali
+crw------- 1 system    system        10,  57 2018-01-01 05:13 RT_Monitor
+crw-rw---- 1 media     system       160,   0 2018-01-01 05:13 Vcodec
+drwx--x--x 2 root      root             2320 2018-01-01 05:13 __properties__
+crw-rw---- 1 system    system        10,  39 2018-01-01 05:13 aal_als
+crw------- 1 root      root         244,   0 2018-01-01 05:13 accdet
+crw------- 1 root      root          10,  59 2018-01-01 05:13 aed0
+crw------- 1 root      root          10,  58 2018-01-01 05:13 aed1
+crw-rw-r-- 1 system    radio         10,  48 2018-01-01 05:13 alarm
+crw-rw---- 1 radio     system        10,  40 2018-01-01 05:13 als_ps
+crw-rw-rw- 1 root      root          10,  49 2018-01-01 05:13 ashmem
+crw-rw-rw- 1 root      root          10,  52 2018-01-01 05:13 binder
+drwxr-xr-x 4 root      root              880 2018-01-01 05:13 block
+crw------- 1 system    system       235,   0 2018-01-01 05:13 btif
+drwxr-xr-x 3 root      root               60 2018-01-01 05:13 bus
+crw-rw---- 1 system    camera       242,   0 2018-01-01 05:13 camera-isp
+crw-rw---- 1 system    camera       241,   0 2018-01-01 05:13 camera-pipemgr
+crw-rw---- 1 system    camera       240,   0 2018-01-01 05:13 camera-sysram
+crw-rw---- 1 radio     radio        184,  64 2018-01-01 05:13 ccci_fs
+crw-rw---- 1 radio     radio        184,  75 2018-01-01 05:13 ccci_ioctl0
+crw-rw---- 1 radio     radio        184,  76 2018-01-01 05:13 ccci_ioctl1
+crw-rw---- 1 radio     radio        184,  77 2018-01-01 05:13 ccci_ioctl2
+crw-rw---- 1 radio     radio        184,  78 2018-01-01 05:13 ccci_ioctl3
+crw-rw---- 1 radio     radio        184,  79 2018-01-01 05:13 ccci_ioctl4
+crw-rw---- 1 radio     radio        184,  44 2018-01-01 05:13 ccci_ipc_1220_0
+crw-rw---- 1 radio     radio        184,  46 2018-01-01 05:13 ccci_ipc_2
+crw-rw---- 1 radio     radio        249,   1 2018-01-01 05:13 ccci_md1_sta
+crw-rw---- 1 radio     radio        249,   2 2018-01-01 05:13 ccci_md2_sta
+crw-rw---- 1 radio     radio        249,   3 2018-01-01 05:13 ccci_md3_sta
+crw-rw---- 1 radio     radio        184,  42 2018-01-01 05:13 ccci_md_log_rx
+crw-rw---- 1 radio     radio        184,  43 2018-01-01 05:13 ccci_md_log_tx
+crw-rw---- 1 radio     radio        249,   0 2018-01-01 05:13 ccci_mdx_sta
+crw-rw---- 1 radio     radio        184,  74 2018-01-01 05:13 ccci_monitor
+crw-rw---- 1 audio     audio        184,   4 2018-01-01 05:13 ccci_pcm_rx
+crw-rw---- 1 audio     audio        184,   5 2018-01-01 05:13 ccci_pcm_tx
+crw-rw---- 1 radio     radio        184,  18 2018-01-01 05:13 ccci_uem_rx
+crw-rw---- 1 radio     radio        184,  19 2018-01-01 05:13 ccci_uem_tx
+crw------- 1 root      root           5,   1 2018-01-01 05:13 console
+crw------- 1 root      root          10,  45 2018-01-01 05:13 cpu_dma_latency
+dr-xr-xr-x 2 system    system              0 2018-01-01 05:13 cpuctl
+drwxr-xr-x 6 system    system            120 2018-01-01 05:13 cpuset
+crw------- 1 root      root          10, 236 2018-01-01 05:13 device-mapper
+cr--r--r-- 1 root      media        196,   0 2018-01-01 05:13 devmap
+crw-rw---- 1 media     media         10,  56 2018-01-01 05:13 ebc
+crw------- 1 root      root         230,   0 2018-01-01 05:13 emmcrpmb0
+lrwxrwxrwx 1 root      root               13 2018-01-01 05:13 fd -> /proc/self/fd
+crw-rw-rw- 1 media     media        229,   0 2018-01-01 05:13 fm
+drwxrwx--- 2 root      system             40 2018-01-01 05:15 fscklogs
+crw-rw-rw- 1 root      root           1,   7 2018-01-01 05:13 full
+crw------- 1 root      root          10, 229 2018-01-01 05:13 fuse
+crw-rw---- 1 gps       system       228,   0 2018-01-01 05:13 gps
+drwxr-xr-x 2 root      root               60 2018-01-01 05:13 graphics
+crw-rw---- 1 system    system        10,  38 2018-01-01 05:13 gsensor
+crw-rw-rw- 1 root      root          10,  51 2018-01-01 05:13 hwbinder
+crw-rw---- 1 system    system        10,  41 2018-01-01 05:13 hwmsensor
+drwxr-xr-x 2 root      root              120 2018-01-01 05:13 input
+crw-rw-rw- 1 system    graphics      10,  62 2018-01-01 05:13 ion
+crw-rw---- 1 system    camera       236,   0 2018-01-01 05:13 kd_camera_flashlight
+crw-rw---- 1 system    camera       239,   0 2018-01-01 05:13 kd_camera_hw
+crw-rw---- 1 system    camera       238,   0 2018-01-01 05:13 kd_camera_hw_bus2
+crw------- 1 root      root           1,  11 2018-01-01 05:13 kmsg
+crw------- 1 root      root          10, 237 2018-01-01 05:13 loop-control
+crw-rw---- 1 system    system       252,   0 2018-01-01 05:13 m_acc_misc
+crw-rw---- 1 system    system       252,   4 2018-01-01 05:13 m_als_misc
+crw-rw---- 1 system    system       252,   7 2018-01-01 05:13 m_ps_misc
+crw-rw-rw- 1 system    graphics      10,  60 2018-01-01 05:13 mali
+drwx------ 4 root      system             80 2018-01-01 05:13 memcg
+crw------- 1 root      root          10,  42 2018-01-01 05:13 memory_bandwidth
+crw-rw-r-- 1 root      system        10,  53 2018-01-01 05:13 misc-sd
+crw------- 1 radio     root          10,  63 2018-01-01 05:13 mtgpio
+crw------- 1 root      root         245,   0 2018-01-01 05:13 mtk-adc-cali
+crw------- 1 root      root          10,  55 2018-01-01 05:13 mtk-kpd
+crw-r--r-- 1 system    system       251,   0 2018-01-01 05:13 mtk_cmdq
+crw-rw---- 1 system    graphics     243,   0 2018-01-01 05:13 mtk_disp_mgr
+crw-rw---- 1 system    media        246,   0 2018-01-01 05:13 mtk_sched
+crw-rw---- 1 root      mtp           10,  37 2018-01-01 05:13 mtp_usb
+crw------- 1 root      root          10,  44 2018-01-01 05:13 network_latency
+crw------- 1 root      root          10,  43 2018-01-01 05:13 network_throughput
+crw-rw-rw- 1 root      root           1,   3 2018-01-01 05:13 null
+crw------- 1 root      root         247,   0 2018-01-01 05:13 pmic_ftm
+c-w--w--w- 1 root      log          253,   0 2018-01-01 05:13 pmsg0
+crw-rw---- 1 radio     vpn          108,   0 2018-01-01 05:13 ppp
+crw-rw-rw- 1 root      radio          5,   2 2018-01-01 05:39 ptmx
+drwxr-xr-x 2 root      root                0 1970-01-01 02:00 pts
+crw------- 1 root      root           2,   0 2018-01-01 05:13 ptyp0
+crw------- 1 root      root           2,   1 2018-01-01 05:13 ptyp1
+crw------- 1 root      root           2,   2 2018-01-01 05:13 ptyp2
+crw------- 1 root      root           2,   3 2018-01-01 05:13 ptyp3
+crw------- 1 root      root           2,   4 2018-01-01 05:13 ptyp4
+crw------- 1 root      root           2,   5 2018-01-01 05:13 ptyp5
+crw------- 1 root      root           2,   6 2018-01-01 05:13 ptyp6
+crw------- 1 root      root           2,   7 2018-01-01 05:13 ptyp7
+crw------- 1 root      root           2,   8 2018-01-01 05:13 ptyp8
+crw------- 1 root      root           2,   9 2018-01-01 05:13 ptyp9
+crw------- 1 root      root           2,  10 2018-01-01 05:13 ptypa
+crw------- 1 root      root           2,  11 2018-01-01 05:13 ptypb
+crw------- 1 root      root           2,  12 2018-01-01 05:13 ptypc
+crw------- 1 root      root           2,  13 2018-01-01 05:13 ptypd
+crw------- 1 root      root           2,  14 2018-01-01 05:13 ptype
+crw------- 1 root      root           2,  15 2018-01-01 05:13 ptypf
+drwxrwx--- 2 radio     radio             280 2018-01-01 05:13 radio
+crw-rw-rw- 1 root      root           1,   8 2018-01-01 05:13 random
+crw-r----- 1 system    system       248,   0 2018-01-01 05:13 rtc0
+crw-rw---- 1 root      system       182,   0 2018-01-01 05:13 sec
+drwxr-xr-x 2 root      root              900 2018-01-01 05:13 snd
+drwxr-xr-x 2 root      root             1040 2018-01-01 05:14 socket
+crw-rw---- 1 bluetooth bluetooth    192,   0 2018-01-01 05:13 stpbt
+crw-rw---- 1 gps       gps          191,   0 2018-01-01 05:13 stpgps
+crw-rw---- 1 system    system       190,   0 2018-01-01 05:13 stpwmt
+drwxr-xr-x 6 system    system            120 2018-01-01 05:13 stune
+crw-rw---- 1 system    graphics      10,  47 2018-01-01 05:13 sw_sync
+crw-rw-rw- 1 root      root          10,  61 2018-01-01 05:13 tkcoredrv
+crw-rw---- 1 root      system        10,  35 2018-01-01 05:13 touch
+crw------- 1 root      root          10,  54 2018-01-01 05:13 tpd_em_log
+crw-rw-rw- 1 root      root           5,   0 2018-01-01 05:13 tty
+crw-rw---- 1 radio     radio        184,  84 2018-01-01 05:13 ttyC0
+crw-rw---- 1 radio     radio        184,  85 2018-01-01 05:13 ttyC1
+crw-rw---- 1 radio     radio        184,  86 2018-01-01 05:13 ttyC2
+crw-rw---- 1 system    radio        234,   0 2018-01-01 05:13 ttyGS0
+crw-rw---- 1 system    radio        234,   1 2018-01-01 05:13 ttyGS1
+crw-rw---- 1 system    radio        234,   2 2018-01-01 05:13 ttyGS2
+crw-rw---- 1 system    radio        234,   3 2018-01-01 05:13 ttyGS3
+crw------- 1 root      root         234,   4 2018-01-01 05:13 ttyGS4
+crw------- 1 root      root         234,   5 2018-01-01 05:13 ttyGS5
+crw------- 1 root      root         234,   6 2018-01-01 05:13 ttyGS6
+crw------- 1 root      root         234,   7 2018-01-01 05:13 ttyGS7
+crw------- 1 root      root         204, 209 2018-01-01 05:13 ttyMT0
+crw-rw---- 1 system    system       204, 210 2018-01-01 05:13 ttyMT1
+crw------- 1 root      root           3,   0 2018-01-01 05:13 ttyp0
+crw------- 1 root      root           3,   1 2018-01-01 05:13 ttyp1
+crw------- 1 root      root           3,   2 2018-01-01 05:13 ttyp2
+crw------- 1 root      root           3,   3 2018-01-01 05:13 ttyp3
+crw------- 1 root      root           3,   4 2018-01-01 05:13 ttyp4
+crw------- 1 root      root           3,   5 2018-01-01 05:13 ttyp5
+crw------- 1 root      root           3,   6 2018-01-01 05:13 ttyp6
+crw------- 1 root      root           3,   7 2018-01-01 05:13 ttyp7
+crw------- 1 root      root           3,   8 2018-01-01 05:13 ttyp8
+crw------- 1 root      root           3,   9 2018-01-01 05:13 ttyp9
+crw------- 1 root      root           3,  10 2018-01-01 05:13 ttypa
+crw------- 1 root      root           3,  11 2018-01-01 05:13 ttypb
+crw------- 1 root      root           3,  12 2018-01-01 05:13 ttypc
+crw------- 1 root      root           3,  13 2018-01-01 05:13 ttypd
+crw------- 1 root      root           3,  14 2018-01-01 05:13 ttype
+crw------- 1 root      root           3,  15 2018-01-01 05:13 ttypf
+crw-rw---- 1 system    vpn           10, 200 2018-01-01 05:13 tun
+crw-rw---- 1 uhid      uhid          10, 239 2018-01-01 05:13 uhid
+crw-rw---- 1 system    net_bt_admin  10, 223 2018-01-01 05:13 uinput
+crw-rw-rw- 1 root      root           1,   9 2018-01-01 05:13 urandom
+drwxrwx--- 3 shell     shell              60 2018-01-01 05:13 usb-ffs
+crw-rw---- 1 root      usb           10,  36 2018-01-01 05:13 usb_accessory
+crw-rw-rw- 1 root      root          10,  50 2018-01-01 05:13 vndbinder
+crw-rw---- 1 wifi      wifi         153,   0 2018-01-01 05:13 wmtWifi
+crw-rw---- 1 system    system       154,   0 2018-01-01 05:13 wmtdetect
+crw-r--r-- 1 root      root          10,  46 2018-01-01 05:13 xt_qtaguid
+crw-rw-rw- 1 root      root           1,   5 2018-01-01 05:13 zero
+
+/dev/graphics:
+total 0
+crw-rw---- 1 system graphics 29,   0 2018-01-01 05:13 fb0
+
+/dev/input:
+total 0
+crw-rw---- 1 root input 13,  64 2018-01-01 05:13 event0
+crw-rw---- 1 root input 13,  65 2018-01-01 05:13 event1
+crw-rw---- 1 root input 13,  66 2018-01-01 05:13 event2
+crw-rw---- 1 root input 13,  67 2018-01-01 05:13 event3
