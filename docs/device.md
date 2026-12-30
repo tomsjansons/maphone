@@ -23,15 +23,30 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
 | initramfs, gzip | yes | We can boot from a RAM disk |
 | `DEVTMPFS` | **no** | Create `/dev` nodes ourselves (mdev or mknod) |
 | `VT`, framebuffer console | **no** | No text console on screen; draw to `fb0` |
-| `USB_G_ANDROID`, `USB_F_ACM` | yes | USB serial shell should be possible |
+| `USB_G_ANDROID`, `USB_F_ACM` | yes | USB serial shell should be possible, see below |
 | `USB_CONFIGFS` | **no** | Use the older `android_usb` sysfs interface |
 | RNDIS function | not seen as its own option | USB networking is unconfirmed |
 | `UNIX98_PTYS`, `INPUT_EVDEV` | yes | Terminals and touch/buttons work normally |
 | `NAMESPACES`, `SYSVIPC`, `FHANDLE`, `OVERLAY_FS` | **no** | No containers, no systemd |
 | `DEVMEM`, `KEXEC` | **no** | |
-| `MTK_WATCHDOG` | yes | May reboot the phone if nothing feeds it; unconfirmed |
+| `MTK_WATCHDOG`, `MTK_WD_KICKER` | yes | The kernel feeds the watchdog itself; unconfirmed |
 | ext2/3/4, vfat | yes | |
 | Device tree | appended to the kernel image | No separate dtb to manage |
+
+## Boot images
+Read from the backup. `boot` and `recovery` hold the same kernel, byte for byte.
+
+- Android boot image, header version 0, 2048-byte pages, no separate device tree
+- Addresses: kernel `0x80008000`, RAM disk `0x84000000`, tags `0x8e000000`
+- Command line: `bootopt=64S3,32S1,32S1 buildvariant=user`
+- A 256-byte signature follows the image. Ours has none, so it needs the unlock
+- If our `init` exits, the kernel panics and restarts after 1 second
+
+## USB serial recipe
+From MediaTek's factory mode, `/vendor/etc/init/hw/meta_init.rc`. Write under
+`/sys/class/android_usb/android0/`: `enable` 0, `idVendor` 0e8d, `idProduct` 2007,
+`f_acm/instances` 1, `functions` acm, `bDeviceClass` 02, `enable` 1. Android also
+writes 1 to `/sys/module/musb_hdrc/parameters/kernel_init_done` early on.
 
 ## Hardware interfaces
 | Part | Interface |

@@ -40,3 +40,15 @@
 - `e2fsck -fn` on the `system` and `vendor` dumps found only unset bitmap padding.
   That checks filesystem structure, not file contents.
 - Still to do: copy `backup/a30` off this laptop.
+
+### First image built, laptop only
+- Unpacked `boot` and `recovery` and found MediaTek's USB serial recipe in the
+  `vendor` dump (see [device.md](device.md)).
+- Wrote `rootfs/` and `scripts/build_image.py`. BusyBox 1.37.0 is Alpine's static
+  ARMv7 build, pinned by hash. `--check` repacks the stock images and gets the same
+  bytes up to their signature.
+- `rootfs/init` marks the flash read-only at startup and mounts nothing from it.
+- `scripts/test_emulator.sh` passed: the RAM disk boots, gives a shell and
+  restarts it after `exit`. It used Alpine's kernel, so USB serial, the vibrator
+  and the phone's own kernel are untested.
+- The image is `build/maphone-recovery.img`. It has not been put on the phone.

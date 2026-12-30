@@ -1,0 +1,2 @@
+# /init adds the shell line. Without an inittab BusyBox would use its defaults.
+::ctrlaltdel:/bin/reboot

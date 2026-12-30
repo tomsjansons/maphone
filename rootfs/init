@@ -1,0 +1,59 @@
+#!/bin/busybox sh
+# First program the kernel starts. It must never exit: the kernel would panic
+# and restart the phone. The last line hands over to BusyBox init for good.
+#
+# One buzz: our system is running. Two more buzzes: USB serial is switched on.
+
+/bin/busybox mkdir -p /proc /sys /dev /tmp /root
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox --install -s /bin
+export PATH=/bin
+
+log() { echo "maphone: $*" >/dev/kmsg; }
+# Write a setting only if this kernel has it.
+put() { if [ -e "$1" ]; then echo "$2" >"$1" || log "could not set $1"; else log "missing $1"; fi; }
+buzz() { [ -e /sys/class/timed_output/vibrator/enable ] && echo 150 >/sys/class/timed_output/vibrator/enable; }
+
+# The kernel has no devtmpfs, so create the device nodes ourselves.
+mdev -s
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+hostname maphone
+log "started"
+buzz
+
+# Guard against accidents: mark the flash read-only. Undo with blockdev --setrw.
+for dev in /dev/mmcblk0*; do
+	[ -b "$dev" ] && blockdev --setro "$dev"
+done
+
+# USB serial, set up the way MediaTek's factory mode does it (meta_init.rc).
+usb=/sys/class/android_usb/android0
+put /sys/module/musb_hdrc/parameters/kernel_init_done 1
+if [ -d $usb ]; then
+	put $usb/enable 0
+	put $usb/iManufacturer maphone
+	put $usb/iProduct maphone
+	put $usb/iSerial maphone
+	put $usb/idVendor 0e8d
+	put $usb/idProduct 2007
+	put $usb/f_acm/instances 1
+	put $usb/functions acm
+	put $usb/bDeviceClass 02
+	put $usb/enable 1
+	log "USB serial on"
+	sleep 1; buzz; sleep 1; buzz
+else
+	log "no android_usb"
+fi
+
+# maphone.tty= on the kernel command line moves the shell, for the emulator.
+tty=ttyGS0
+for arg in $(cat /proc/cmdline); do
+	case $arg in maphone.tty=*) tty=${arg#maphone.tty=} ;; esac
+done
+echo "$tty::respawn:-/bin/sh" >>/etc/inittab
+log "shell on $tty"
+exec /bin/init
