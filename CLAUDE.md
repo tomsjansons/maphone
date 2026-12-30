@@ -15,6 +15,7 @@ Custom mini Linux for a Blackview A30 (MT6580). Read `docs/device.md` and
   which is gitignored.
 
 ## Tools
+- mtkclient: run it as described in `docs/backup.md`, from `backup/a30`
 - adb and fastboot: `~/Android/Sdk/platform-tools/` (not on PATH)
 - The adb server may stop between agent commands. The laptop is authorised, so
   it reconnects by itself.

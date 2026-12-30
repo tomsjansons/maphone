@@ -77,6 +77,27 @@ eMMC `mmcblk0`, 15,267,840 KiB. By-name links are in
 | userdata | p24 | 11.8 GB | Nothing worth keeping |
 | sdrpmb, flashinfo | p25, p26 | 24, 16 MB | |
 
+## Download modes
+Two programs on the phone can talk to mtkclient over USB before Android starts.
+Read from mtkclient's source at `f591dcff`; not tried on this phone.
+
+| | Preloader mode (use this) | BROM mode (fallback) |
+|---|---|---|
+| What answers | First-stage loader, on flash | Boot ROM, fixed in the chip |
+| How to enter | Phone off, no buttons, plug in | Phone off, hold a volume button, plug in |
+| USB ID | `0e8d:2000` and similar | `0e8d:0003` |
+| RAM | Already set up by the preloader | mtkclient must supply RAM settings |
+
+- In BROM mode mtkclient takes the RAM settings from the phone's own preloader if
+  it can, or else from another phone's preloader with the same memory chip.
+  Preloader mode avoids that.
+- mtkclient doesn't say which volume button this model needs.
+- If the phone only accepts signed helpers (`sbc`), mtkclient crashes the
+  preloader on purpose to reach BROM mode, then uses an exploit. This changes RAM
+  only, not flash.
+- MT6580 (`0x6580`) uses the "legacy" protocol and the helper in `MTK_DA_V5.bin`.
+  The MT6580 exploit doesn't need the patched laptop kernel in the README.
+
 ## Known fault: damaged data on flash
 - The Play services APK fails its own zip CRC check (`classes2.dex`). Two reads
   gave the same hash, so the damage is stored, not a flaky read.
@@ -92,5 +113,5 @@ eMMC `mmcblk0`, 15,267,840 KiB. By-name links are in
   Mainline is partial; Wi-Fi, Bluetooth, modem and suspend are listed as broken.
 - [MT6580 3.18 kernel source from a Wiko Lenny 3](https://www.github.com/docs007/MT6580-Kernel-3.18).
   No A30 source found. Not tried.
-- [mtkclient](https://github.com/bkerler/mtkclient). Related tools list MT6580;
-  support in mtkclient itself is not confirmed yet.
+- [mtkclient](https://github.com/bkerler/mtkclient). Supports MT6580 in its source.
+  Its device list names only one MT6580 phone, the Wiko Lenny 4.

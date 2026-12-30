@@ -14,3 +14,18 @@
 - Decided to leave the Google account in place. The lock only affects Android's
   setup, and the user has the PIN.
 - User confirmed there is nothing on the phone worth saving.
+
+### Backup preparation, laptop only
+- Cloned mtkclient 2.1.4 (`f591dcff`) to `tools/mtkclient` and installed its locked
+  packages in `tools/venv`. Its Linux setup is only packages, groups and udev
+  rules; none of its setup commands were run.
+- Confirmed from its source that MT6580 is supported and that no button should be
+  needed (see [device.md](device.md#download-modes)).
+- The laptop needs one udev rule. Android's adb mode already has access through
+  systemd, but nothing matches the download modes. `libusb` and `cdc_acm` are
+  present, and ModemManager, which can interfere, is not installed.
+- Wrote [backup.md](backup.md) and `scripts/verify_backup.py`. Ran the exact dump
+  commands through mtkclient's command code against a fake flash image, with USB
+  replaced. The verifier passed the good copy and caught a changed byte, a short
+  file and a missing file.
+- mtkclient has not been connected to the phone, and nothing was written to it.
