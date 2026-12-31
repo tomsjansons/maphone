@@ -39,12 +39,17 @@ class Preloader:
 
     def connect(self):
         """Switch to command mode. The phone may still be sending READY."""
-        for byte in b"\xa0\x0a\x50\x05":
+        # The first byte is often swallowed, so repeat it until it is answered.
+        deadline = time.monotonic() + 2
+        while b"\x5f" not in self.port.read(64):
+            if time.monotonic() > deadline:
+                raise OSError("no answer to the connect sequence")
+            self.port.write(b"\xa0")
+        for byte in b"\x0a\x50\x05":
             self.port.write(bytes([byte]))
-            deadline = time.monotonic() + 2
             while self.port.read(1) != bytes([byte ^ 0xFF]):
                 if time.monotonic() > deadline:
-                    raise OSError("no answer to the connect sequence")
+                    raise OSError(f"no answer to connect byte {byte:#x}")
 
     def read(self, address, words):
         self._echo(b"\xd1")
