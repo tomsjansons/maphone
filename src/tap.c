@@ -94,10 +94,11 @@ static int scale(int v, const struct input_absinfo *a, int size)
 static void write_file(const char *path, const char *text)
 {
 	int fd = open(path, O_WRONLY);
-	if (fd < 0 || write(fd, text, strlen(text)) < 0)
+	if (fd < 0)
+		return;	/* the stock and the new kernel have different files */
+	if (write(fd, text, strlen(text)) < 0)
 		perror(path);
-	if (fd >= 0)
-		close(fd);
+	close(fd);
 }
 
 static int has_axis(int fd, int axis)
@@ -150,7 +151,8 @@ int main(void)
 	printf("touch x %d..%d, y %d..%d\n", ax.minimum, ax.maximum, ay.minimum, ay.maximum);
 
 	clear();
-	write_file("/sys/class/leds/lcd-backlight/brightness", "160");
+	write_file("/sys/class/leds/lcd-backlight/brightness", "160");		/* of 255 */
+	write_file("/sys/class/backlight/backlight/brightness", "400");		/* of 1023 */
 	puts("ready");
 
 	/* Drivers report fingers in one of two ways. The old way lists every finger in

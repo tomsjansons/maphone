@@ -15,7 +15,7 @@ source=${SOURCE:-build/k/wt/all}
 out=out-$kind${SMP:+-smp}
 log=build/k/$out.log
 docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/$out" \
-	-e PARTS="$*" -e SMP="${SMP:-}" -e TOUCH="${TOUCH:-a}" -e FINAL="${FINAL:+ }" -e SRC="/w/$source" maphone-kbuild sh -euc '
+	-e PARTS="$*" -e SMP="${SMP:-}" -e TOUCH="${TOUCH:-a}" -e FINAL="${FINAL:+loglevel=4}" -e SRC="/w/$source" maphone-kbuild sh -euc '
 	mk() { make -s O=$OUT ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- "$@"; }
 	mkdir -p $OUT
 	configs="/w/kernel/base.config /w/kernel/$KIND.config ${SMP:+/w/kernel/smp.config}"
@@ -33,7 +33,7 @@ docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/
 		{ cat /w/kernel/blackview-a30.dts; for p in $PARTS; do cat /w/kernel/parts/$p.dtsi; done; } >all.dts
 		arm-linux-gnueabihf-cpp -nostdinc -undef -x assembler-with-cpp -DINITRD_END=$end \
 			-I$SRC/arch/arm/boot/dts/mediatek -I$SRC/include all.dts >a30.dts
-		sed -i "s/TOUCH_KIND/$TOUCH/; s/ TEST_BUILD/${FINAL:+ }${FINAL:- maphone.test}/" a30.dts
+		sed -i "s/TOUCH_KIND/$TOUCH/; s/BUILD_OPTIONS/${FINAL:-loglevel=8 ignore_loglevel maphone.test}/" a30.dts
 		dtc -q -I dts -O dtb -o a30.dtb a30.dts
 		cat arch/arm/boot/zImage a30.dtb >payload; truncate -s %4096 payload
 		arm-linux-gnueabihf-gcc -nostdlib -static -DWATCHDOG_SECONDS=30 \

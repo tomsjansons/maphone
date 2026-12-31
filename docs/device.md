@@ -47,6 +47,9 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
 - After a crash `lk` may also write a dump to `expdb`.
 - The preloader accepts memory reads and writes over USB (`scripts/preloader.py`).
 - `fastboot boot` is accepted but restarts the phone, even with the stock image.
+- Fastboot refuses to flash below 3.5 V, and `lk` charges only up to 3.45 V. If the
+  phone gets stuck there: `scripts/charge_from_laptop.py`.
+- Touch panel kind: `HSD-915`, called `a` in `kernel/parts/touch.dtsi`.
 - Android puts the stock recovery back each time it starts
   (`/system/bin/install-recovery.sh`), so our image is lost once Android boots.
 

@@ -77,6 +77,12 @@ else
 	log "no USB gadget support"
 fi
 
+# The drawing program, unless this is a test build.
+if [ -x /bin/tap ] && [ -e /dev/fb0 ] && ! grep -qw maphone.test /proc/cmdline; then
+	[ -e /sys/class/graphics/fbcon/cursor_blink ] && echo 0 >/sys/class/graphics/fbcon/cursor_blink
+	echo "::respawn:/bin/tap" >>/etc/inittab
+fi
+
 # maphone.tty= on the kernel command line moves the shell, for the emulator.
 tty=ttyGS0
 for arg in $(cat /proc/cmdline); do

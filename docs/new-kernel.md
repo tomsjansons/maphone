@@ -1,8 +1,45 @@
-# Plan: a current kernel
+# Linux 7.4 on the A30
 
-Goal: replace the stock 3.18.79 kernel with a small build of the current one, and
-bring the hardware back piece by piece. Researched on 2026-12-31; nothing here has
-been built or tried yet.
+Runs on the phone since 2026-12-31. The kernel is 1.3 MB, against 6 MB for the stock
+one. It starts by itself at power on and runs `src/tap.c`.
+
+| Part | State |
+|---|---|
+| Four cores, timer, watchdog, restart | Works |
+| USB serial shell | Works, after fixing a lost packet in the USB driver |
+| Screen, through `simple-framebuffer` | The kernel draws; not yet confirmed by eye |
+| Backlight | Accepts values; not yet confirmed by eye |
+| Storage | Works, read only. `boot` and `vendor` match the backup |
+| Battery measuring and charging | Works, about 470 mA, up to 4.20 V |
+| Touch | Chip answers and takes its firmware; needs a finger to confirm |
+| Volume and Power buttons | Devices are there; need a finger to confirm |
+| Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
+| Memory | 512 of 2048 MB used, on purpose |
+| Processor temperature | No sensor driver. One minute of full load was fine |
+| Wi-Fi, Bluetooth, modem, GPU, sound, cameras | Not planned so far |
+| Real screen driver (off and on, sleep) | Not started |
+
+Build and start it:
+
+```sh
+python3 -I scripts/extract_touch.py build/stock/vmlinux.raw build/touch-firmware
+python3 scripts/build_image.py
+NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc backlight touch smp
+tools/venv/bin/python scripts/try_kernel.py build/k/final.img
+```
+
+The source is `build/k/linux-7.4` with `kernel/patches` applied, in a git worktree at
+`build/k/wt/all`. Leave out `FINAL=1` for a test build, which restarts by itself after
+a minute unless the laptop reaches it.
+
+**The phone no longer starts Android by itself.** `para` holds a note that makes the
+bootloader start `recovery`. To get Android back, from fastboot:
+`fastboot flash para backup/a30/full/para.bin`. Android then restores its own
+`recovery`.
+
+# The plan it came from
+
+Researched before anything was built. Kept for the parts still to do.
 
 ## Starting point
 Linux 7.4 (released 2026-12-20) has very little for this chip. "Similar" means the

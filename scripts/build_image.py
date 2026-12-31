@@ -99,6 +99,9 @@ def build_ramdisk():
     for path in sorted(p for p in source.rglob("*") if p.is_file()):
         name = str(path.relative_to(source))
         entries.append((name, program if name == "init" else plain, (0, 0), path.read_bytes()))
+    tap = BUILD / "tap"  # from src/tap.c; init starts it if it is there
+    if tap.exists():
+        entries.append(("bin/tap", program, (0, 0), tap.read_bytes()))
     return gzip.compress(cpio(entries), 9, mtime=0)
 
 

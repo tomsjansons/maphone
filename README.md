@@ -2,9 +2,8 @@
 
 Building a tiny Linux system from scratch for an old Blackview A30 phone, for fun.
 
-The idea: keep the phone's stock Linux 3.18.79 kernel, because it already has
-drivers for this exact hardware, and replace all of Android above it with
-BusyBox and our own `init`.
+The idea: start with the phone's stock Linux 3.18.79 kernel, replace all of
+Android above it with BusyBox and our own `init`, then replace the kernel too.
 
 | | |
 |---|---|
@@ -13,12 +12,13 @@ BusyBox and our own `init`.
 | Memory / storage | 2 GB RAM, 16 GB eMMC |
 | Screen | 540x1132 |
 
-**Status:** it boots. Our system runs from the `recovery` partition and gives a
-root shell over USB. Nothing draws on the screen yet.
+**Status:** it runs Linux 7.4 with a 1.3 MB kernel, our own `init`, and a program that
+draws a circle where you tap. The phone starts it by itself. See
+[docs/new-kernel.md](docs/new-kernel.md).
 
 - [docs/device.md](docs/device.md): what we know about the hardware and software
 - [docs/plan.md](docs/plan.md): steps, risks and open questions
 - [docs/backup.md](docs/backup.md): how the phone was backed up
-- [docs/new-kernel.md](docs/new-kernel.md): plan for replacing the stock kernel
+- [docs/new-kernel.md](docs/new-kernel.md): the current kernel, what works and how to build it
 - [docs/log.md](docs/log.md): what was done, in order
 - [device-info/](device-info/): raw output from the phone, serial and IMEIs redacted

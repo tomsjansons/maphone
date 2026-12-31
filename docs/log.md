@@ -126,3 +126,18 @@
 - With the user asleep, wrote drivers with four subagents: clocks and SMP, pins and
   Volume Up, power chip with charging, eMMC (read only), I2C and touch. They compile
   and passed emulator tests with imitation hardware. None has run on the phone yet.
+
+### All drivers running on Linux 7.4
+- Overnight the battery ran flat, since the stuck build did not charge it. That freed
+  the phone. Fastboot then refused to flash, so `scripts/charge_from_laptop.py`
+  charged it to 3.7 V through mtkclient's helper. Two hours were lost to a script that
+  repeated a request the preloader refuses.
+- Tested the drivers one stage at a time. Clocks, pins, power chip, charging, storage,
+  touch start-up and all four cores worked on the first try.
+- USB lost 512 bytes whenever the phone was busy. The cause is in mainline:
+  `musb_ep_restart()` flushes a packet that arrived early. Fixed in patch 17.
+- 13 minutes of running, one minute of full load on four cores, and a check of the
+  `vendor` partition during that load showed no errors.
+- The finished image is on the phone. `para` was read back and holds the note; an
+  ordinary restart comes back to our system in 15 seconds.
+- Waiting for the user: touch, buttons, screen, backlight and vibrator.

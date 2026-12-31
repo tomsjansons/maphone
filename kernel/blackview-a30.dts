@@ -15,7 +15,7 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
-		bootargs = "console=tty0 loglevel=8 ignore_loglevel clk_ignore_unused TEST_BUILD";
+		bootargs = "console=tty0 BUILD_OPTIONS";
 		linux,initrd-start = <0x84000000>;	/* where the bootloader puts it */
 		linux,initrd-end = <INITRD_END>;
 
