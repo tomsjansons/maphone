@@ -19,18 +19,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Wi-Fi, Bluetooth, modem, GPU, sound, cameras | Not planned so far |
 | Real screen driver (off and on, sleep) | Not started |
 
-Build and start it:
-
-```sh
-python3 -I scripts/extract_touch.py build/stock/vmlinux.raw build/touch-firmware
-python3 scripts/build_image.py
-NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc backlight touch smp
-tools/venv/bin/python scripts/try_kernel.py build/k/final.img
-```
-
-The source is `build/k/linux-7.4` with `kernel/patches` applied, in a git worktree at
-`build/k/wt/all`. Leave out `FINAL=1` for a test build, which restarts by itself after
-a minute unless the laptop reaches it.
+To build and start it, see [build.md](build.md).
 
 **The phone no longer starts Android by itself.** `para` holds a note that makes the
 bootloader start `recovery`. To get Android back, from fastboot:

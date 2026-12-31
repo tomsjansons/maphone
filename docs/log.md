@@ -164,3 +164,12 @@
 - Prepared the repository for going public: rewrote its history to remove a board
   serial number and a mobile network code from `device-info/getprop.txt`, and added the
   GPL-2.0 licence. Commit hashes from before this date no longer match.
+
+### Building from a fresh clone, laptop only
+- Linux 7.4 is now a submodule, `kernel/linux`, pinned to the `v7.4` commit. It replaces
+  the unpacked tarball in `build/k/linux-7.4` and the worktree `build/k/wt/all`.
+- Wrote `scripts/setup_kernel.sh` and `scripts/extract_stock.py` for the steps that had
+  been done by hand, and wrote down how `build/tap` is compiled. All steps are in
+  [build.md](build.md).
+- Ran them in a fresh clone. The kernel passed the emulator test and matches the one on
+  the phone except for its build date and the like. The new image was not put on the phone.

@@ -1,0 +1,120 @@
+# Build it from a fresh clone
+
+Run everything from the repository's top folder. Nothing here touches the phone until
+the last step.
+
+You need git, `docker` (Podman's stand-in for it works too), Python 3 and about 6 GB of
+disk. For the drawing program also `zig` (we use 0.17.1).
+
+## 1. Linux and the compiler, once
+
+```sh
+scripts/setup_kernel.sh
+```
+
+This makes:
+
+| | |
+|---|---|
+| `kernel/linux` | Linux 7.4 as a git submodule, commit `87b69755cfd30f028f8f8822a7f1ea88036f7d88` (tag `v7.4`). Leave it as it is |
+| `build/linux` | A second checkout of the same commit with `kernel/patches` applied. The kernel is built from here |
+| `maphone-kbuild` | Container image from `kernel/Containerfile`: Debian 13, GCC 14.2, binutils 2.44, dtc 1.7.2, QEMU 10 |
+
+Don't download the submodule with a plain `git submodule update`: git would skip it, as
+`.gitmodules` tells it to. Forced without `--depth 1`, it fetches all of Linux's history.
+
+## 2. Files from the phone, once
+These are not ours to publish, so they are not in the repository. They come from the
+backup described in [backup.md](backup.md); only `backup/a30/critical/recovery.bin` is
+needed.
+
+```sh
+python3 scripts/extract_stock.py
+python3 -I scripts/extract_touch.py build/stock/vmlinux.raw build/touch-firmware
+```
+
+The first takes the stock kernel and its device tree out of `recovery.bin`. The second
+takes the touch controller's firmware out of that kernel, and refuses any other kernel
+version.
+
+## 3. The RAM disk
+Again after changing `rootfs/` or `src/tap.c`.
+
+```sh
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/tap src/tap.c
+python3 scripts/build_image.py
+```
+
+Without `build/tap` the system still works, but nothing draws on the screen.
+`build_image.py` downloads BusyBox, checks its hash, and writes
+`build/maphone-ramdisk.cpio.gz`. It also makes `build/maphone-recovery.img`, our system
+on the stock kernel.
+
+## 4. The kernel
+Again after changing `kernel/` or the RAM disk.
+
+```sh
+NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc backlight touch smp
+```
+
+The result is `build/k/final.img`, about 2 MB. The words after `phone` are files in
+`kernel/parts`, so a driver can be left out while looking for a fault. Leave out
+`FINAL=1` for a test build, which restarts by itself after a minute unless the laptop
+reaches it. The other settings are at the top of `scripts/build_kernel.sh`.
+
+To try the kernel without the phone:
+
+```sh
+scripts/build_kernel.sh emulator
+scripts/test_kernel_emulator.sh
+```
+
+That checks the kernel, `init` and the shell, but none of the phone's drivers.
+
+## 5. Put it on the phone
+**This writes to the phone's `recovery` partition.** It needs the unlocked bootloader
+and verified backup from [plan.md](plan.md), `fastboot` in
+`~/Android/Sdk/platform-tools`, and the Python packages in `tools/venv` from
+[backup.md](backup.md#once-laptop-setup).
+
+```sh
+tools/venv/bin/python scripts/try_kernel.py build/k/final.img
+```
+
+# Changing things
+
+**A patch.** Commit the change in `build/linux`, then write all patches again:
+
+```sh
+rm kernel/patches/*.patch
+git -C build/linux format-patch --zero-commit -N --no-signature --abbrev=7 -o "$PWD/kernel/patches" 87b69755cfd3
+```
+
+`scripts/setup_kernel.sh` compares `build/linux` with `kernel/patches` and says so if
+they differ. It never throws away your work. Never commit our patches inside
+`kernel/linux`: other clones could not download that commit.
+
+**The Linux version.** Shown here for a made-up `v7.5`:
+
+```sh
+git -C kernel/linux fetch --depth 1 origin tag v7.5
+git -C kernel/linux checkout v7.5
+git add kernel/linux
+git -C kernel/linux worktree remove --force "$PWD/build/linux"
+scripts/setup_kernel.sh
+```
+
+If a patch no longer applies, it stops there. Finish with `git am` in `build/linux`,
+write the patches again as above from the new commit, and update the commit in this
+file.
+
+# How we know the pin is right
+Checked on 2027-01-01:
+
+- `v7.4` is this commit on git.kernel.org (Linus's and the stable repository) and on
+  both of their GitHub copies.
+- The first builds used `linux-7.4.tar.xz` from kernel.org. The pinned commit has the
+  same files, plus one documentation file our import had missed.
+- The steps above, run in a fresh clone, gave the same RAM disk, configuration, device
+  tree and launcher as the image running on the phone. The uncompressed kernels differ
+  only in the build date, build number, container name and the checksum over those.

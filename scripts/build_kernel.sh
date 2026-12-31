@@ -1,19 +1,27 @@
 #!/bin/sh
-# Build Linux 7.4 with our patches.
+# Build Linux 7.4 with our patches. First time: see docs/build.md
 #
 # scripts/build_kernel.sh emulator
 # scripts/build_kernel.sh phone [PART...]   parts are files in kernel/parts
 #
 # Environment: SMP=1 for all four cores, TOUCH=a or b for the panel kind,
 # FINAL=1 for an image that also runs without a laptop,
-# NAME for the output (default: phone), SOURCE for the kernel tree.
+# NAME for the output (default: phone), SOURCE for the kernel tree (default:
+# build/linux, made by scripts/setup_kernel.sh).
 # Result: build/k/out-KIND/ and build/k/NAME.img
 set -eu
 cd "$(dirname "$0")/.."
 kind=$1; shift
-source=${SOURCE:-build/k/wt/all}
+source=${SOURCE:-build/linux}
 out=out-$kind${SMP:+-smp}
 log=build/k/$out.log
+needs="$source/Makefile"
+[ "$kind" != phone ] || needs="$needs build/maphone-ramdisk.cpio.gz build/stock/boot/dt.dtb
+	build/touch-firmware/silead/gsl968-a.fw backup/a30/critical/recovery.bin"
+for file in $needs; do
+	[ -e "$file" ] || { echo "$file is missing, see docs/build.md"; exit 1; }
+done
+mkdir -p build/k
 docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/$out" \
 	-e PARTS="$*" -e SMP="${SMP:-}" -e TOUCH="${TOUCH:-a}" -e FINAL="${FINAL:+loglevel=4}" -e SRC="/w/$source" maphone-kbuild sh -euc '
 	mk() { make -s O=$OUT ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- "$@"; }

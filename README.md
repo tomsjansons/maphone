@@ -19,7 +19,8 @@ draws a circle where you tap. The phone starts it by itself. See
 - [docs/device.md](docs/device.md): what we know about the hardware and software
 - [docs/plan.md](docs/plan.md): steps, risks and open questions
 - [docs/backup.md](docs/backup.md): how the phone was backed up
-- [docs/new-kernel.md](docs/new-kernel.md): the current kernel, what works and how to build it
+- [docs/build.md](docs/build.md): how to build it all from a fresh clone
+- [docs/new-kernel.md](docs/new-kernel.md): the current kernel and what works
 - [docs/log.md](docs/log.md): what was done, in order
 - [device-info/](device-info/): raw output from the phone, serial and IMEIs redacted
 
