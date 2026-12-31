@@ -45,8 +45,34 @@ if [ -d $usb ]; then
 	put $usb/enable 1
 	log "USB serial on"
 	sleep 1; buzz; sleep 1; buzz
+elif mount -t configfs configfs /sys/kernel/config 2>/dev/null; then
+	# Newer kernels: describe the same device through configfs.
+	g=/sys/kernel/config/usb_gadget/maphone
+	mkdir -p $g/strings/0x409 $g/configs/c.1 $g/functions/acm.0
+	put $g/idVendor 0x0e8d
+	put $g/idProduct 0x2007
+	put $g/bDeviceClass 2
+	for name in manufacturer product serialnumber; do put $g/strings/0x409/$name maphone; done
+	ln -s $g/functions/acm.0 $g/configs/c.1/
+	udc=$(ls /sys/class/udc | head -1)
+	if [ -n "$udc" ]; then put $g/UDC "$udc"; log "USB serial on, controller $udc"; else log "no USB controller"; fi
+	mdev -s  # the serial port exists only now
+
+	# The launcher started a 30 second watchdog. Feed it for the first minute, and
+	# after that only if someone reached the shell and created /tmp/keep. So a phone
+	# we can't talk to restarts by itself.
+	if [ -c /dev/watchdog ]; then
+		{
+			exec 3>/dev/watchdog
+			while [ -e /tmp/keep ] || [ "$(cut -d. -f1 /proc/uptime)" -lt 60 ]; do
+				echo >&3
+				sleep 5
+			done
+			log "nobody created /tmp/keep, letting the watchdog restart the phone"
+		} &
+	fi
 else
-	log "no android_usb"
+	log "no USB gadget support"
 fi
 
 # maphone.tty= on the kernel command line moves the shell, for the emulator.

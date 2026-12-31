@@ -3,8 +3,9 @@
  * 1. Starts the hardware watchdog, so a frozen kernel restarts the phone.
  * 2. Silences the bootloader's timers, which would crash the new kernel, and
  *    starts the one the processor's own timer depends on.
- * 3. Paints a bar at the top of the screen, as a sign of life.
- * 4. Starts the real kernel that follows, with our own device tree.
+ * 3. Turns on the USB clocks, as there is no clock driver for this chip yet.
+ * 4. Paints a bar at the top of the screen, as a sign of life.
+ * 5. Starts the real kernel that follows, with our own device tree.
  *
  * The bootloader insists on finding a device tree it knows behind the kernel.
  * So the stock one goes last and "end" below points to it, but we ignore it.
@@ -44,6 +45,14 @@ start:
 	str	r5, [r4, #0x64]		/* timer 6: 13 MHz */
 	mov	r5, #0x31
 	str	r5, [r4, #0x60]		/* run freely; it drives the processor's own timer */
+
+	ldr	r4, =0x10018140		/* USB clocks: 48 MHz sources on */
+	ldr	r5, [r4]
+	orr	r5, r5, #0x30000000
+	str	r5, [r4]
+	ldr	r4, =0x10000084		/* and the gate of the USB controller open */
+	mov	r5, #0x2000
+	str	r5, [r4]
 
 	ldr	r4, =0x83f10000		/* wipe the crash log, so we never read an old one */
 	mov	r5, #0

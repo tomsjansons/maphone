@@ -21,7 +21,7 @@ def main():
     device = next((p.device for p in list_ports.comports() if (p.vid, p.pid) == PHONE), None)
     if not device:
         sys.exit("the phone's USB serial port is not there")
-    with serial.Serial(device, 115200, timeout=0.2) as port:
+    with serial.Serial(device, 115200, timeout=0.2, write_timeout=5) as port:
         port.write(b"\x03\n")  # drop anything half typed
         time.sleep(0.3)
         port.reset_input_buffer()

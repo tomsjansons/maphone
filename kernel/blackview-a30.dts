@@ -2,6 +2,7 @@
 /* Blackview A30 on a current kernel. Grows as hardware is brought up. */
 /dts-v1/;
 #include "mt6580.dtsi"
+#include <dt-bindings/phy/phy.h>
 
 / {
 	model = "Blackview A30";
@@ -53,6 +54,49 @@
 			     <GIC_PPI 11 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
 			     <GIC_PPI 10 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>;
 		clock-frequency = <13000000>;
+	};
+};
+
+/ {
+	/* kernel/launcher.S leaves the USB clocks running, so this is a stand-in until
+	 * there is a clock driver for this chip. */
+	usb_clk: usb-clock {
+		compatible = "fixed-clock";
+		clock-frequency = <48000000>;
+		#clock-cells = <0>;
+	};
+
+	watchdog@10007000 {
+		compatible = "mediatek,mt6589-wdt";
+		reg = <0x10007000 0x100>;
+	};
+
+	/* Same layout as MT2701, at other addresses. */
+	usb@11100000 {
+		compatible = "mediatek,mtk-musb";
+		reg = <0x11100000 0x1000>;
+		interrupts = <GIC_SPI 32 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-names = "mc";
+		phys = <&usb_phy PHY_TYPE_USB2>;
+		dr_mode = "peripheral";
+		clocks = <&usb_clk>, <&usb_clk>, <&usb_clk>;
+		clock-names = "main", "mcu", "univpll";
+	};
+
+	t-phy@11110000 {
+		compatible = "mediatek,generic-tphy-v1";
+		reg = <0x11110000 0x800>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		usb_phy: usb-phy@11110800 {
+			reg = <0x11110800 0x100>;
+			clocks = <&usb_clk>;
+			clock-names = "ref";
+			#phy-cells = <1>;
+			mediatek,eye-src = <4>;	/* skips a calibration that needs MT2701 registers */
+		};
 	};
 };
 

@@ -169,6 +169,11 @@ def main():
         print("now in fastboot" if caught else "NOT caught")
         sys.exit(2 if caught else 3)
     print(f"UP after {after:.1f} s")
+    # Tell our init that the shell can be reached, or it restarts the phone.
+    time.sleep(2)
+    done = subprocess.run([sys.executable, str(Path(__file__).with_name("run_on_phone.py")),
+                           "touch /tmp/keep; uname -r"], capture_output=True, text=True, timeout=60)
+    print("shell: " + (done.stdout or done.stderr).strip().splitlines()[-1])
 
 
 if __name__ == "__main__":
