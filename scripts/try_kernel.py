@@ -10,6 +10,7 @@ fastboot, or restarts by itself. Ends with one of:
          kernel's last messages are saved next to the image as IMAGE.log
   LOST   nothing seen for SECONDS (default 90); it may need a long press on Power
 """
+import struct
 import subprocess
 import sys
 import time
@@ -24,7 +25,7 @@ from preloader import Preloader
 
 FASTBOOT_TOOL = Path.home() / "Android/Sdk/platform-tools/fastboot"
 FASTBOOT, PRELOADER, OURS = (0x0BB4, 0x0C01), (0x0E8D, 0x2000), (0x0E8D, 0x2007)
-LOG_ADDRESS, LOG_SIZE = 0x83F10000, 0x10000  # start of the stock pstore area
+LOG_ADDRESS, LOG_SIZE = 0x83F10000, 0x10000  # see ramoops in kernel/blackview-a30.dts
 
 
 def present(ident):
@@ -62,8 +63,8 @@ def catch_preloader(seconds):
     return False
 
 
-def rescue(log):
-    """After a crash: save the kernel's messages, then restart cleanly."""
+def clean_restart():
+    """After a crash, restart in a way the bootloader doesn't treat as a crash."""
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         device = port_of(PRELOADER)
@@ -72,21 +73,31 @@ def rescue(log):
                 with serial.Serial(device, 115200, timeout=0.05) as port:
                     phone = Preloader(port)
                     phone.connect()
-                    phone.stop_watchdog()
-                    print(f"  watchdog status {phone.read(0x1000700C, 1)[::-1].hex()}", flush=True)
-                    try:
-                        data = b"".join(phone.read(LOG_ADDRESS + at, 256)
-                                        for at in range(0, LOG_SIZE, 1024))
-                        log.write_bytes(data)
-                        print(f"  saved {len(data)} bytes of kernel messages to {log}", flush=True)
-                    except OSError as error:
-                        print(f"  could not read the messages: {error}", flush=True)
                     phone.software_restart()
                 return wait(lambda: not present(PRELOADER), 10)
             except OSError as error:
                 print(f"  {error}", flush=True)
         time.sleep(0.05)
     return False
+
+
+def start_ram_reader(target):
+    """Waits for the next restart, saves the log area, then restarts cleanly."""
+    return subprocess.Popen(
+        [sys.executable, str(Path(__file__).with_name("read_ram.py")),
+         hex(LOG_ADDRESS), hex(LOG_SIZE), str(target)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+
+
+def readable(raw):
+    """The log area is a 12 byte header and a ring of text. Return it in order."""
+    magic, start, size = struct.unpack_from("<III", raw)
+    if magic != 0x43474244:
+        return f"(no log found, the area starts with {raw[:12].hex()})\n"
+    ring = raw[12:12 + size]
+    if size == len(raw) - 12:
+        ring = ring[start:] + ring[:start]
+    return ring.decode(errors="replace")
 
 
 def fastboot(*args):
@@ -131,12 +142,31 @@ def main():
             result.append("DIED")
         return bool(result)
 
+    log = image.with_suffix(".log")
+    log.unlink(missing_ok=True)
+    raw = image.with_suffix(".ram")
+    raw.unlink(missing_ok=True)
+    reader = start_ram_reader(raw)
     if not wait(changed, seconds):
+        reader.kill()
         sys.exit(f"LOST: nothing on USB for {seconds:.0f} seconds")
     after = time.monotonic() - start
-    if result[0] == "DIED":
-        caught = rescue(image.with_suffix(".log")) and catch_preloader(60)
-        print(f"DIED after {after:.1f} s, " + ("now in fastboot" if caught else "NOT caught"))
+    if result[0] == "UP":
+        reader.kill()
+    else:
+        print(f"DIED after {after:.1f} s", flush=True)
+        try:
+            reader.communicate(timeout=25)
+        except subprocess.TimeoutExpired:
+            reader.kill()
+        if raw.exists():
+            log.write_text(readable(raw.read_bytes()))
+            print(f"  kernel messages saved to {log}", flush=True)
+        else:
+            print("  could not read the kernel messages", flush=True)
+            clean_restart()
+        caught = catch_preloader(60)
+        print("now in fastboot" if caught else "NOT caught")
         sys.exit(2 if caught else 3)
     print(f"UP after {after:.1f} s")
 

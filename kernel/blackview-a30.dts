@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0
+/* Blackview A30 on a current kernel. Grows as hardware is brought up. */
+/dts-v1/;
+#include "mt6580.dtsi"
+
+/ {
+	model = "Blackview A30";
+	compatible = "blackview,a30", "mediatek,mt6580";
+
+	chosen {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		bootargs = "console=tty0 loglevel=8 ignore_loglevel clk_ignore_unused";
+		linux,initrd-start = <0x84000000>;	/* where the bootloader puts it */
+		linux,initrd-end = <INITRD_END>;
+
+		/* The bootloader leaves the panel running from this memory. */
+		framebuffer@bf500000 {
+			compatible = "simple-framebuffer";
+			reg = <0xbf500000 (2176 * 1132)>;
+			width = <540>;
+			height = <1132>;
+			stride = <2176>;
+			format = "a8b8g8r8";
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x20000000>;		/* 512 of 2048 MB, enough for now */
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* Survives a restart; scripts/try_kernel.py reads it after a crash. */
+		ramoops@83f10000 {
+			compatible = "ramoops";
+			reg = <0x83f10000 0x10000>;
+			console-size = <0x10000>;
+		};
+	};
+
+	/* Fed by MediaTek timer 6, which kernel/launcher.S starts. */
+	timer {
+		compatible = "arm,armv7-timer";
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_PPI 13 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 14 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 11 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 10 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>;
+		clock-frequency = <13000000>;
+	};
+};
+
+&timer {
+	status = "disabled";	/* the processor's own timer is enough */
+};

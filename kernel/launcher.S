@@ -1,8 +1,10 @@
 /* Runs before the kernel, straight from the phone's bootloader.
  *
  * 1. Starts the hardware watchdog, so a frozen kernel restarts the phone.
- * 2. Paints a bar at the top of the screen, as a sign of life.
- * 3. Starts the real kernel that follows, with our own device tree.
+ * 2. Silences the bootloader's timers, which would crash the new kernel, and
+ *    starts the one the processor's own timer depends on.
+ * 3. Paints a bar at the top of the screen, as a sign of life.
+ * 4. Starts the real kernel that follows, with our own device tree.
  *
  * The bootloader insists on finding a device tree it knows behind the kernel.
  * So the stock one goes last and "end" below points to it, but we ignore it.
@@ -29,6 +31,23 @@ start:
 	str	r5, [r4, #8]		/* start counting from zero */
 	ldr	r5, =0x22000015		/* on, reset the whole phone, no button needed */
 	str	r5, [r4, #0]
+	dsb
+
+	ldr	r4, =0x10008000		/* timers the bootloader left running */
+	mov	r5, #0
+	str	r5, [r4, #0x00]		/* no more signals */
+	str	r5, [r4, #0x10]		/* stop timer 1 */
+	str	r5, [r4, #0x20]		/* stop timer 2 */
+	mov	r5, #0x3f
+	str	r5, [r4, #0x08]		/* forget signals already sent */
+	mov	r5, #0
+	str	r5, [r4, #0x64]		/* timer 6: 13 MHz */
+	mov	r5, #0x31
+	str	r5, [r4, #0x60]		/* run freely; it drives the processor's own timer */
+
+	ldr	r4, =0x83f10000		/* wipe the crash log, so we never read an old one */
+	mov	r5, #0
+	str	r5, [r4]
 	dsb
 
 	ldr	r4, =0xbf500000		/* screen memory set up by the bootloader */
