@@ -6,7 +6,8 @@ Usage: tools/venv/bin/python scripts/try_kernel.py IMAGE [SECONDS]
 Needs no button presses as long as the phone is running our system, is in
 fastboot, or restarts by itself. Ends with one of:
   UP     our USB serial port appeared
-  DIED   the phone restarted; it is caught and left in fastboot
+  DIED   the phone restarted; it is caught and left in fastboot, and the
+         kernel's last messages are saved next to the image as IMAGE.log
   LOST   nothing seen for SECONDS (default 90); it may need a long press on Power
 """
 import subprocess
@@ -19,9 +20,11 @@ import usb.core
 from serial.tools import list_ports
 
 from enter_fastboot import request_fastboot
+from preloader import Preloader
 
 FASTBOOT_TOOL = Path.home() / "Android/Sdk/platform-tools/fastboot"
 FASTBOOT, PRELOADER, OURS = (0x0BB4, 0x0C01), (0x0E8D, 0x2000), (0x0E8D, 0x2007)
+LOG_ADDRESS, LOG_SIZE = 0x83F10000, 0x10000  # start of the stock pstore area
 
 
 def present(ident):
@@ -54,6 +57,33 @@ def catch_preloader(seconds):
                 if accepted and wait(lambda: present(FASTBOOT), 15):
                     return True
             except OSError as error:  # not ready yet, or gone already
+                print(f"  {error}", flush=True)
+        time.sleep(0.05)
+    return False
+
+
+def rescue(log):
+    """After a crash: save the kernel's messages, then restart cleanly."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        device = port_of(PRELOADER)
+        if device:
+            try:
+                with serial.Serial(device, 115200, timeout=0.05) as port:
+                    phone = Preloader(port)
+                    phone.connect()
+                    phone.stop_watchdog()
+                    print(f"  watchdog status {phone.read(0x1000700C, 1)[::-1].hex()}", flush=True)
+                    try:
+                        data = b"".join(phone.read(LOG_ADDRESS + at, 256)
+                                        for at in range(0, LOG_SIZE, 1024))
+                        log.write_bytes(data)
+                        print(f"  saved {len(data)} bytes of kernel messages to {log}", flush=True)
+                    except OSError as error:
+                        print(f"  could not read the messages: {error}", flush=True)
+                    phone.software_restart()
+                return wait(lambda: not present(PRELOADER), 10)
+            except OSError as error:
                 print(f"  {error}", flush=True)
         time.sleep(0.05)
     return False
@@ -105,7 +135,7 @@ def main():
         sys.exit(f"LOST: nothing on USB for {seconds:.0f} seconds")
     after = time.monotonic() - start
     if result[0] == "DIED":
-        caught = catch_preloader(180)
+        caught = rescue(image.with_suffix(".log")) and catch_preloader(60)
         print(f"DIED after {after:.1f} s, " + ("now in fastboot" if caught else "NOT caught"))
         sys.exit(2 if caught else 3)
     print(f"UP after {after:.1f} s")

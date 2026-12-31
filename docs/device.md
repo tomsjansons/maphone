@@ -40,6 +40,12 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
   to appear. Holding Power resets the phone over and over.
 - **Recovery:** `fastboot oem reboot-recovery`. Works.
 - Every start shows an "Orange State" warning for 5 seconds.
+- `lk` decides the mode at `0x1f04` (load address `0x81e00000`). It checks, in order:
+  crash, preloader request, the fastboot flag, `boot-recovery` in `para`, buttons.
+  After a watchdog restart the first check wins and Android starts. A software
+  restart is not treated as a crash.
+- After a crash `lk` may also write a dump to `expdb`.
+- The preloader accepts memory reads and writes over USB (`scripts/preloader.py`).
 - `fastboot boot` is accepted but restarts the phone, even with the stock image.
 - Android puts the stock recovery back each time it starts
   (`/system/bin/install-recovery.sh`), so our image is lost once Android boots.

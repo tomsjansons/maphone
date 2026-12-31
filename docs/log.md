@@ -104,6 +104,11 @@
 - Flashed an image that freezes on purpose. The watchdog restarted the phone after
   10 seconds, but the script missed the catch and the phone went on to Android,
   which needs the user to get out of.
-- Proposed fix, not applied: set `boot-recovery` at the start of `para`, so every
-  missed restart comes back to `recovery` instead of Android. Undo by flashing
+- With the user's go-ahead, wrote `boot-recovery` to the start of `para`. The run was
+  interrupted, so the write is unconfirmed. Undo by flashing
   `backup/a30/full/para.bin`.
+- It did not help. Disassembling `lk` showed why: after a watchdog restart it
+  assumes a crash and skips every start mode check (see
+  [device.md](device.md#getting-into-each-mode)).
+- New approach in `scripts/preloader.py`: after a crash, save the RAM log over USB,
+  then ask for a software restart. Tested only against a simulated phone so far.
