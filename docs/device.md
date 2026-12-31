@@ -171,5 +171,15 @@ mode has not been tried.
   Mainline is partial; Wi-Fi, Bluetooth, modem and suspend are listed as broken.
 - [MT6580 3.18 kernel source from a Wiko Lenny 3](https://www.github.com/docs007/MT6580-Kernel-3.18).
   No A30 source found. Not tried.
+- Kernel source, looked up on 2026-12-31, nothing built or tried:
+  - No official A30 source found. The build path in our kernel is
+    `/code/code/hct_6580_o/03/kernel-3.18`, so a company called HCT probably built it.
+  - Closest: [obraxys/kernel_3.18.79](https://github.com/obraxys/kernel_3.18.79),
+    same version and same `k80_bsp` base. 480 of its 501 default settings match our
+    phone. It lacks our screen (`hct_st7703_dsi_vdo_qhd_ivo_55_dzx`) and touch
+    (`GSL968`) drivers.
+  - [bv9100/android_kernel_blackview_mt6765](https://github.com/bv9100/android_kernel_blackview_mt6765),
+    unofficial and for another Blackview phone, has a `GSL968` driver and an HCT
+    driver for a different ST7703 screen.
 - [mtkclient](https://github.com/bkerler/mtkclient). Supports MT6580 in its source.
   Its device list names only one MT6580 phone, the Wiko Lenny 4.
