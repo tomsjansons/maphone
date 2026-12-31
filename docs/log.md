@@ -159,3 +159,8 @@
   With a fixed short exposure (`v4l2-ctl -c auto_exposure=1 -c exposure_time_absolute=100`)
   the reflections disappear; set `auto_exposure=3` afterwards.
 - Ten taps were recorded and match the circles. No volume press was recorded yet.
+
+## 2027-01-01
+- Prepared the repository for going public: rewrote its history to remove a board
+  serial number and a mobile network code from `device-info/getprop.txt`, and added the
+  GPL-2.0 licence. Commit hashes from before this date no longer match.

@@ -22,3 +22,8 @@ draws a circle where you tap. The phone starts it by itself. See
 - [docs/new-kernel.md](docs/new-kernel.md): the current kernel, what works and how to build it
 - [docs/log.md](docs/log.md): what was done, in order
 - [device-info/](device-info/): raw output from the phone, serial and IMEIs redacted
+
+## Licence
+
+[GPL-2.0-only](LICENSE), the same as Linux. `device-info/` is output from the phone and
+is there for reference.
