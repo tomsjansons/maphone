@@ -67,6 +67,19 @@ start:
 	bne	1b
 	dsb
 
+	/* The display chip stacks three pictures: ours at the bottom, then two with the
+	 * bootloader's logo and text. Turn those off, but only between two frames:
+	 * doing it in the middle of one stops the display. */
+	ldr	r4, =0x14007000
+	bl	frame_end
+	moveq	r5, #1
+	streq	r5, [r4, #0x2c]		/* show only the bottom picture */
+	bleq	frame_end
+	moveq	r5, #0
+	streq	r5, [r4, #0xe0]		/* and stop reading the other two from memory */
+	streq	r5, [r4, #0x100]
+	dsb
+
 #ifdef FREEZE
 2:	b	2b
 #else
@@ -75,6 +88,22 @@ start:
 	mov	r2, #0			/* the kernel finds its device tree behind itself */
 	b	kernel
 #endif
+
+/* Wait for the display to finish a frame. "Equal" means it did; otherwise it never
+ * came, and we leave the display alone. */
+frame_end:
+	mov	r5, #0
+	str	r5, [r4, #8]		/* forget earlier signals */
+	dsb
+	ldr	r6, =1000000		/* tries, well over one frame */
+1:	ldr	r5, [r4, #8]
+	and	r5, r5, #2
+	cmp	r5, #2
+	bxeq	lr
+	subs	r6, r6, #1
+	bne	1b
+	cmp	r6, #1			/* not equal */
+	bx	lr
 	.ltorg
 	.balign 4096
 kernel:

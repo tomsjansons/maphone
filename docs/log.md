@@ -141,3 +141,16 @@
 - The finished image is on the phone. `para` was read back and holds the note; an
   ordinary restart comes back to our system in 15 seconds.
 - Waiting for the user: touch, buttons, screen, backlight and vibrator.
+
+### First tap on Linux 7.4
+- The user tapped once and got one circle. Their photo showed three faults:
+  - Red and blue were swapped: the screen memory is `a8r8g8b8`, not `a8b8g8r8`.
+  - "Orange State" covered our text. The display chip (OVL, `0x14007000`) stacks three
+    pictures: ours, then two from the bootloader at `0xbf764000` and `0xbfdab0c0`. The
+    launcher now turns those two off, between two frames; doing it in the middle of a
+    frame stops the display until a restart.
+  - The text console drew over the circles. `src/tap.c` now switches it off. Its
+    messages are still in `/dev/vcs1`.
+- Checked by reading the display chip: 60 frames a second, only our picture shown.
+- The I/O errors for `mmcblk0boot0` and `boot1` at start are our write protection:
+  reading those areas needs a switch command that it refuses.

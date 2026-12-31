@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/input.h>
+#include <linux/kd.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -150,6 +151,11 @@ int main(void)
 	}
 	printf("touch x %d..%d, y %d..%d\n", ax.minimum, ax.maximum, ay.minimum, ay.maximum);
 
+	/* Keep the text console from drawing over us. The stock kernel has none. The
+	 * messages can still be read from /dev/vcs1. */
+	int console = open("/dev/tty0", O_RDWR | O_NOCTTY);
+	if (console >= 0 && ioctl(console, KDSETMODE, KD_GRAPHICS))
+		perror("/dev/tty0");
 	clear();
 	write_file("/sys/class/leds/lcd-backlight/brightness", "160");		/* of 255 */
 	write_file("/sys/class/backlight/backlight/brightness", "400");		/* of 1023 */
