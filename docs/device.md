@@ -65,6 +65,8 @@ kernel does, as root, and uses about 24 MB of the 1969 MB RAM.
 - Set `/sys/class/leds/lcd-backlight/brightness` (0-255) for the backlight
 - Touch is `mtk-tpd`, in screen pixels (0-540, 0-1132). Each report lists every
   finger, ending with `SYN_MT_REPORT`, then `SYN_REPORT`
+- Buttons all arrive on `mtk-kpd`. Volume Up (115) comes through the chip's keypad
+  circuit; Volume Down (114) and Power (116) come through the power chip
 - All 30 `mmcblk0*` nodes are marked read-only. The battery charges
 - The Wi-Fi nodes (`stpwmt`, `wmtdetect`) are missing without Android's setup
 

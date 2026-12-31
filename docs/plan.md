@@ -47,7 +47,7 @@ One buzz means our `init` started; two more mean USB serial is on. To go back,
 flash `backup/a30/critical/recovery.bin` to `recovery`.
 
 ## Later
-- [ ] Draw to `fb0`, read touch events
+- [x] Draw to `fb0`, read touch events (`src/tap.c`)
 - [ ] Bigger root filesystem on `userdata`
 - [ ] Wi-Fi using the vendor firmware
 - [ ] Build our own 3.18 kernel, or try mainline
