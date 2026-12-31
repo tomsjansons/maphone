@@ -1,0 +1,43 @@
+/* Clocks. Include from blackview-a30.dts, after the nodes it refers to. */
+#include <dt-bindings/clock/mediatek,mt6580-clk.h>
+
+/ {
+	clk26m: clock-26000000 {
+		compatible = "fixed-clock";
+		clock-frequency = <26000000>;
+		clock-output-names = "clk26m";	/* the driver looks for this name */
+		#clock-cells = <0>;
+	};
+
+	topckgen: clock-controller@10000000 {
+		compatible = "mediatek,mt6580-topckgen", "syscon";
+		reg = <0x10000000 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	apmixedsys: clock-controller@10018000 {
+		compatible = "mediatek,mt6580-apmixedsys", "syscon";
+		reg = <0x10018000 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	/* These replace the usb_clk stand-in, which can then be deleted. */
+	usb@11100000 {
+		clocks = <&topckgen CLK_TOP_USB>, <&apmixedsys CLK_APMIXED_UNIV48M>,
+			 <&apmixedsys CLK_APMIXED_USB48M>;
+	};
+
+	t-phy@11110000 {
+		usb-phy@11110800 {
+			clocks = <&apmixedsys CLK_APMIXED_USB48M>;
+		};
+	};
+};
+
+&uart0 {
+	clocks = <&topckgen CLK_TOP_UART0>;
+};
+
+&uart1 {
+	clocks = <&topckgen CLK_TOP_UART1>;
+};

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
-/* Blackview A30 on a current kernel. Grows as hardware is brought up. */
+/* Blackview A30 on a current kernel. scripts/build_kernel.sh adds kernel/parts. */
 /dts-v1/;
 #include "mt6580.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
 #include <dt-bindings/phy/phy.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
 
 / {
 	model = "Blackview A30";
@@ -12,7 +15,7 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
-		bootargs = "console=tty0 loglevel=8 ignore_loglevel clk_ignore_unused";
+		bootargs = "console=tty0 loglevel=8 ignore_loglevel clk_ignore_unused TEST_BUILD";
 		linux,initrd-start = <0x84000000>;	/* where the bootloader puts it */
 		linux,initrd-end = <INITRD_END>;
 

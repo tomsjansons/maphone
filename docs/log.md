@@ -112,3 +112,17 @@
   [device.md](device.md#getting-into-each-mode)).
 - New approach in `scripts/preloader.py`: after a crash, save the RAM log over USB,
   then ask for a software restart. Tested only against a simulated phone so far.
+
+### Linux 7.4 on the phone
+- Linux 7.4 boots to our `init` and shows up as a USB serial port. On the way: the
+  bootloader leaves a timer interrupt pending, MediaTek timer 6 must run for the
+  processor's timer to count, and the USB clocks need switching on.
+  `kernel/launcher.S` does all three.
+- After a crash, `scripts/try_kernel.py` reads the kernel's messages out of RAM and
+  restarts the phone cleanly. No buttons needed.
+- An early build left the phone alive but unreachable: no `/dev/ttyGS0`, and a
+  watchdog that was always fed. Fixed in later builds. The phone needs one restart by
+  hand to get out of it.
+- With the user asleep, wrote drivers with four subagents: clocks and SMP, pins and
+  Volume Up, power chip with charging, eMMC (read only), I2C and touch. They compile
+  and passed emulator tests with imitation hardware. None has run on the phone yet.

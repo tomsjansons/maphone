@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:35:07 +0200
+Subject: [PATCH] regulator: add MT6350, without voltage control
+
+Rails without a device tree node are shown but never touched.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/regulator/Kconfig            |   7 ++
+ drivers/regulator/Makefile           |   1 +
+ drivers/regulator/mt6350-regulator.c | 151 +++++++++++++++++++++++++++
+ 3 files changed, 159 insertions(+)
+ create mode 100644 drivers/regulator/mt6350-regulator.c
+
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
+index 83a76b7..7ee0bbb 100644
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -948,6 +948,13 @@ config REGULATOR_MT6332
+ 	  This driver supports the control of different power rails of device
+ 	  through regulator interface
+ 
++config REGULATOR_MT6350
++	bool "MediaTek MT6350 PMIC"
++	depends on MFD_MT6397
++	help
++	  Say Y here to switch and show the power rails of the MediaTek MT6350
++	  PMIC, as used with MT6580. Voltages can't be changed.
++
+ config REGULATOR_MT6357
+ 	tristate "MediaTek MT6357 PMIC"
+ 	depends on MFD_MT6397
+diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
+index 6aabcc5..115c606 100644
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -112,6 +112,7 @@ obj-$(CONFIG_REGULATOR_MT6315)  += mt6316-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6323)	+= mt6323-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6331)	+= mt6331-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6332)	+= mt6332-regulator.o
++obj-$(CONFIG_REGULATOR_MT6350)	+= mt6350-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6357)	+= mt6357-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6358)	+= mt6358-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6359)	+= mt6359-regulator.o
+diff --git a/drivers/regulator/mt6350-regulator.c b/drivers/regulator/mt6350-regulator.c
+new file mode 100644
+index 0000000..bcdf31e
+--- /dev/null
++++ b/drivers/regulator/mt6350-regulator.c
+@@ -0,0 +1,151 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Power rails of the MediaTek MT6350 PMIC: switch them on and off, and show
++ * their voltages. Voltages can't be changed, on purpose: the bootloader sets
++ * them, and a wrong one can damage the hardware.
++ *
++ * Only a rail with a device tree node can be switched. The others are shown in
++ * /sys/class/regulator but never touched.
++ */
++
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/regulator/driver.h>
++#include <linux/regulator/of_regulator.h>
++
++static const unsigned int va_volts[] = { 1800000, 2500000 };
++static const unsigned int vcama_volts[] = { 1500000, 1800000, 2500000, 2800000 };
++static const unsigned int vcn33_volts[] = { 3300000, 3400000, 3500000, 3600000 };
++static const unsigned int vsim_volts[] = { 1800000, 3000000 };
++static const unsigned int vmc_volts[] = { 1800000, 3300000 };
++static const unsigned int vemc_volts[] = { 3000000, 3300000 };
++static const unsigned int vm_volts[] = { 1200000, 1350000, 1500000, 1800000 };
++static const unsigned int vcamd_volts[] = { 1200000, 1300000, 1500000, 1800000 };
++static const unsigned int vgp1_volts[] = {
++	1200000, 1300000, 1500000, 1800000, 2000000, 2800000, 3000000, 3300000,
++};
++static const unsigned int vgp2_volts[] = {
++	1200000, 1300000, 1500000, 1800000, 2000000, 2500000, 2800000, 3000000,
++};
++
++static const struct regulator_ops mt6350_fixed_ops = {
++	.enable = regulator_enable_regmap,
++	.disable = regulator_disable_regmap,
++	.is_enabled = regulator_is_enabled_regmap,
++};
++
++static const struct regulator_ops mt6350_table_ops = {
++	.enable = regulator_enable_regmap,
++	.disable = regulator_disable_regmap,
++	.is_enabled = regulator_is_enabled_regmap,
++	.list_voltage = regulator_list_voltage_table,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++};
++
++static const struct regulator_ops mt6350_view_ops = {
++	.is_enabled = regulator_is_enabled_regmap,
++	.list_voltage = regulator_list_voltage_linear,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++};
++
++#define MT6350_LDO(_name, _en_reg, _en_bit)				\
++	.name = _name,							\
++	.of_match = _name,						\
++	.regulators_node = "regulators",				\
++	.type = REGULATOR_VOLTAGE,					\
++	.owner = THIS_MODULE,						\
++	.enable_reg = _en_reg,						\
++	.enable_mask = BIT(_en_bit),					\
++	.enable_time = 264
++
++#define FIXED(_name, _en_reg, _en_bit, _uV)				\
++{									\
++	MT6350_LDO(_name, _en_reg, _en_bit),				\
++	.ops = &mt6350_fixed_ops,					\
++	.n_voltages = 1,						\
++	.fixed_uV = _uV,						\
++}
++
++#define TABLE(_name, _en_reg, _en_bit, _volts, _sel_reg, _sel_mask)	\
++{									\
++	MT6350_LDO(_name, _en_reg, _en_bit),				\
++	.ops = &mt6350_table_ops,					\
++	.n_voltages = ARRAY_SIZE(_volts),				\
++	.volt_table = _volts,						\
++	.vsel_reg = _sel_reg,						\
++	.vsel_mask = _sel_mask,						\
++}
++
++static const struct regulator_desc mt6350_regulators[] = {
++	{	/* the processor's supply */
++		.name = "vproc",
++		.type = REGULATOR_VOLTAGE,
++		.owner = THIS_MODULE,
++		.ops = &mt6350_view_ops,
++		.enable_reg = 0x21a,
++		.enable_mask = BIT(13),
++		.n_voltages = 128,
++		.min_uV = 700000,
++		.uV_step = 6250,
++		.vsel_reg = 0x224,
++		.vsel_mask = 0x7f,
++	},
++	FIXED("vcn28", 0x41c, 12, 2800000),
++	FIXED("vtcxo", 0x402, 10, 2200000),
++	TABLE("va", 0x404, 14, va_volts, 0x410, BIT(6)),
++	TABLE("vcama", 0x408, 15, vcama_volts, 0x412, GENMASK(6, 5)),
++	TABLE("vcn33-bt", 0x416, 7, vcn33_volts, 0x416, GENMASK(3, 2)),
++	TABLE("vcn33-wifi", 0x418, 12, vcn33_volts, 0x416, GENMASK(3, 2)),
++	FIXED("vio28", 0x500, 14, 2800000),
++	TABLE("vsim1", 0x516, 15, vsim_volts, 0x53c, BIT(5)),
++	TABLE("vsim2", 0x518, 15, vsim_volts, 0x53e, BIT(5)),
++	FIXED("vusb", 0x502, 14, 3300000),
++	TABLE("vgp1", 0x50a, 15, vgp1_volts, 0x530, GENMASK(7, 5)),
++	TABLE("vgp2", 0x50c, 15, vgp2_volts, 0x532, GENMASK(7, 5)),
++	TABLE("vgp3", 0x50e, 15, vcamd_volts, 0x534, GENMASK(6, 5)),
++	TABLE("vemc-3v3", 0x508, 14, vemc_volts, 0x52e, BIT(7)),
++	TABLE("vcamaf", 0x536, 15, vgp1_volts, 0x538, GENMASK(7, 5)),
++	TABLE("vmc", 0x504, 12, vmc_volts, 0x52a, BIT(4)),
++	TABLE("vmch", 0x506, 14, vemc_volts, 0x52c, BIT(7)),
++	TABLE("vibr", 0x542, 15, vgp1_volts, 0x544, GENMASK(7, 5)),
++	FIXED("vrtc", 0x51a, 8, 2800000),
++	TABLE("vm", 0x552, 14, vm_volts, 0x554, GENMASK(5, 4)),
++	FIXED("vrf18", 0x54e, 15, 1800000),
++	FIXED("vio18", 0x556, 14, 1800000),
++	TABLE("vcamd", 0x55a, 14, vcamd_volts, 0x55c, GENMASK(6, 5)),
++	FIXED("vcamio", 0x55e, 14, 1800000),
++	FIXED("vcn18", 0x512, 14, 1800000),
++};
++
++static int mt6350_regulator_probe(struct platform_device *pdev)
++{
++	struct regulator_config config = {
++		.dev = pdev->dev.parent,
++		.regmap = dev_get_regmap(pdev->dev.parent->parent, NULL),
++	};
++	struct regulator_dev *rdev;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(mt6350_regulators); i++) {
++		rdev = devm_regulator_register(&pdev->dev, &mt6350_regulators[i],
++					       &config);
++		if (IS_ERR(rdev))
++			return dev_err_probe(&pdev->dev, PTR_ERR(rdev),
++					     "%s\n", mt6350_regulators[i].name);
++	}
++
++	return 0;
++}
++
++static struct platform_driver mt6350_regulator_driver = {
++	.driver = {
++		.name = "mt6350-regulator",
++	},
++	.probe = mt6350_regulator_probe,
++};
++module_platform_driver(mt6350_regulator_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6350 PMIC power rails, without voltage control");
++MODULE_LICENSE("GPL");

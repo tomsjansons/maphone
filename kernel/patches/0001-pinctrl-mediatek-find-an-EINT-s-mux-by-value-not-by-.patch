@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:32:04 +0200
+Subject: [PATCH] pinctrl: mediatek: find an EINT's mux by value, not by
+ position
+
+mtk_is_virt_gpio() indexed a pin's function list by mux value. That reads
+past the end when the list skips values, as it does on MT6580, where the
+EINT function is usually 6 or 7.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ .../pinctrl/mediatek/pinctrl-mtk-common-v2.c   | 18 +++++++++---------
+ 1 file changed, 9 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c b/drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c
+index ca8782f..4ece72f 100644
+--- a/drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c
++++ b/drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c
+@@ -261,19 +261,19 @@ static int mtk_xt_find_eint_num(struct mtk_pinctrl *hw, unsigned long eint_n)
+ 
+ bool mtk_is_virt_gpio(struct mtk_pinctrl *hw, unsigned int gpio_n)
+ {
+-	const struct mtk_pin_desc *desc;
+-	bool virt_gpio = false;
+-
+-	desc = (const struct mtk_pin_desc *)&hw->soc->pins[gpio_n];
++	const struct mtk_pin_desc *desc = &hw->soc->pins[gpio_n];
++	const struct mtk_func_desc *func;
+ 
+ 	/* if the GPIO is not supported for eint mode */
+-	if (desc->eint.eint_m == NO_EINT_SUPPORT)
+-		return virt_gpio;
++	if (desc->eint.eint_m == NO_EINT_SUPPORT || !desc->funcs)
++		return false;
+ 
+-	if (desc->funcs && !desc->funcs[desc->eint.eint_m].name)
+-		virt_gpio = true;
++	/* The list may skip mux values, so it can't be indexed by eint_m */
++	for (func = desc->funcs; func->name; func++)
++		if (func->muxval == desc->eint.eint_m)
++			return false;
+ 
+-	return virt_gpio;
++	return true;
+ }
+ EXPORT_SYMBOL_GPL(mtk_is_virt_gpio);
+ 

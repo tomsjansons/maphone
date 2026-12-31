@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:35:41 +0200
+Subject: [PATCH] i2c: mt65xx: Add MT6580 support
+
+The registers match MT6577, but the length of the second message of a
+write-then-read goes into its own register, as on MT8173. The vendor's driver
+for this chip never uses the automatic restart feature, so leave it off.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ .../devicetree/bindings/i2c/i2c-mt65xx.yaml   |  1 +
+ drivers/i2c/busses/i2c-mt65xx.c               | 24 +++++++++++++++++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/i2c/i2c-mt65xx.yaml b/Documentation/devicetree/bindings/i2c/i2c-mt65xx.yaml
+index ecd5783..b41be0c 100644
+--- a/Documentation/devicetree/bindings/i2c/i2c-mt65xx.yaml
++++ b/Documentation/devicetree/bindings/i2c/i2c-mt65xx.yaml
+@@ -21,6 +21,7 @@ properties:
+     oneOf:
+       - const: mediatek,mt2712-i2c
+       - const: mediatek,mt6577-i2c
++      - const: mediatek,mt6580-i2c
+       - const: mediatek,mt6589-i2c
+       - const: mediatek,mt7622-i2c
+       - const: mediatek,mt7981-i2c
+diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
+index 516a80e..ad8d0a7 100644
+--- a/drivers/i2c/busses/i2c-mt65xx.c
++++ b/drivers/i2c/busses/i2c-mt65xx.c
+@@ -355,6 +355,15 @@ static const struct i2c_adapter_quirks mt6577_i2c_quirks = {
+ 	.max_comb_2nd_msg_len = 31,
+ };
+ 
++static const struct i2c_adapter_quirks mt6580_i2c_quirks = {
++	.flags = I2C_AQ_COMB_WRITE_THEN_READ,
++	.max_num_msgs = 1,
++	.max_write_len = 65532,
++	.max_read_len = 65532,
++	.max_comb_1st_msg_len = 255,
++	.max_comb_2nd_msg_len = 255,
++};
++
+ static const struct i2c_adapter_quirks mt7622_i2c_quirks = {
+ 	.max_num_msgs = 255,
+ };
+@@ -390,6 +399,20 @@ static const struct mtk_i2c_compatible mt6577_compat = {
+ 	.max_dma_support = 32,
+ };
+ 
++static const struct mtk_i2c_compatible mt6580_compat = {
++	.quirks = &mt6580_i2c_quirks,
++	.regs = mt_i2c_regs_v1,
++	.pmic_i2c = 0,
++	.dcm = 1,
++	.auto_restart = 0,
++	.aux_len_reg = 1,
++	.timing_adjust = 0,
++	.dma_sync = 0,
++	.ltiming_adjust = 0,
++	.apdma_sync = 0,
++	.max_dma_support = 32,
++};
++
+ static const struct mtk_i2c_compatible mt6589_compat = {
+ 	.quirks = &mt6577_i2c_quirks,
+ 	.regs = mt_i2c_regs_v1,
+@@ -526,6 +549,7 @@ static const struct mtk_i2c_compatible mt8192_compat = {
+ static const struct of_device_id mtk_i2c_of_match[] = {
+ 	{ .compatible = "mediatek,mt2712-i2c", .data = &mt2712_compat },
+ 	{ .compatible = "mediatek,mt6577-i2c", .data = &mt6577_compat },
++	{ .compatible = "mediatek,mt6580-i2c", .data = &mt6580_compat },
+ 	{ .compatible = "mediatek,mt6589-i2c", .data = &mt6589_compat },
+ 	{ .compatible = "mediatek,mt7622-i2c", .data = &mt7622_compat },
+ 	{ .compatible = "mediatek,mt7981-i2c", .data = &mt7981_compat },

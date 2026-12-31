@@ -58,13 +58,15 @@ elif mount -t configfs configfs /sys/kernel/config 2>/dev/null; then
 	if [ -n "$udc" ]; then put $g/UDC "$udc"; log "USB serial on, controller $udc"; else log "no USB controller"; fi
 	mdev -s  # the serial port exists only now
 
-	# The launcher started a 30 second watchdog. Feed it for the first minute, and
-	# after that only if someone reached the shell and created /tmp/keep. So a phone
-	# we can't talk to restarts by itself.
+	# The launcher started a 30 second watchdog: keep feeding it. Test builds have
+	# maphone.test on the kernel command line. They stop after a minute unless
+	# someone reached the shell and created /tmp/keep, so a phone we can't talk to
+	# restarts by itself.
 	if [ -c /dev/watchdog ]; then
 		{
 			exec 3>/dev/watchdog
-			while [ -e /tmp/keep ] || [ "$(cut -d. -f1 /proc/uptime)" -lt 60 ]; do
+			while ! grep -qw maphone.test /proc/cmdline || [ -e /tmp/keep ] ||
+			      [ "$(cut -d. -f1 /proc/uptime)" -lt 60 ]; do
 				echo >&3
 				sleep 5
 			done

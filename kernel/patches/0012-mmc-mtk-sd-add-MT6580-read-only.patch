@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:35:07 +0200
+Subject: [PATCH] mmc: mtk-sd: add MT6580, read only
+
+Only a list of reading commands passes, and the block devices can't be made writable.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/mmc/host/mtk-sd.c | 97 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 96 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
+index c9c6367..2b69a43 100644
+--- a/drivers/mmc/host/mtk-sd.c
++++ b/drivers/mmc/host/mtk-sd.c
+@@ -33,6 +33,7 @@
+ #include <linux/mmc/sdio.h>
+ #include <linux/mmc/slot-gpio.h>
+ 
++#include "../core/card.h"
+ #include "cqhci.h"
+ #include "mmc_hsq.h"
+ 
+@@ -450,6 +451,7 @@ struct mtk_mmc_compatible {
+ 	bool support_new_tx;
+ 	bool support_new_rx;
+ 	bool support_spm_res_release;
++	bool read_only; /* refuse any command that could change the card */
+ };
+ 
+ struct msdc_tune_para {
+@@ -553,6 +555,16 @@ static const struct mtk_mmc_compatible mt2712_compat = {
+ 	.support_64g = true,
+ };
+ 
++/*
++ * Used in phones, where the eMMC holds data that can't be replaced, such as
++ * radio calibration. So this one only reads.
++ */
++static const struct mtk_mmc_compatible mt6580_compat = {
++	.clk_div_bits = 12,
++	.pad_tune_reg = MSDC_PAD_TUNE0,
++	.read_only = true,
++};
++
+ static const struct mtk_mmc_compatible mt6779_compat = {
+ 	.clk_div_bits = 12,
+ 	.recheck_sdio_irq = false,
+@@ -715,6 +727,7 @@ static const struct mtk_mmc_compatible mt8196_compat = {
+ static const struct of_device_id msdc_of_ids[] = {
+ 	{ .compatible = "mediatek,mt2701-mmc", .data = &mt2701_compat},
+ 	{ .compatible = "mediatek,mt2712-mmc", .data = &mt2712_compat},
++	{ .compatible = "mediatek,mt6580-mmc", .data = &mt6580_compat},
+ 	{ .compatible = "mediatek,mt6779-mmc", .data = &mt6779_compat},
+ 	{ .compatible = "mediatek,mt6795-mmc", .data = &mt6795_compat},
+ 	{ .compatible = "mediatek,mt7620-mmc", .data = &mt7620_compat},
+@@ -1503,10 +1516,73 @@ static void msdc_cmd_next(struct msdc_host *host,
+ 		msdc_start_data(host, cmd, cmd->data);
+ }
+ 
++/*
++ * Lists what may pass, so that anything unknown is refused. Commands that write,
++ * erase, lock or write-protect are absent. SWITCH may only change settings that
++ * the card forgets at power off.
++ */
++static bool msdc_command_only_reads(const struct mmc_command *cmd)
++{
++	if (!cmd)
++		return true;
++
++	if (cmd->data && !(cmd->data->flags & MMC_DATA_READ))
++		return false;
++
++	switch (cmd->opcode) {
++	case MMC_GO_IDLE_STATE:
++	case MMC_SEND_OP_COND:
++	case MMC_ALL_SEND_CID:
++	case MMC_SET_RELATIVE_ADDR:
++	case MMC_SELECT_CARD:
++	case MMC_SEND_EXT_CSD:
++	case MMC_SEND_CSD:
++	case MMC_SEND_CID:
++	case MMC_STOP_TRANSMISSION:
++	case MMC_SEND_STATUS:
++	case MMC_SET_BLOCKLEN:
++	case MMC_READ_SINGLE_BLOCK:
++	case MMC_READ_MULTIPLE_BLOCK:
++	case MMC_SET_BLOCK_COUNT:
++		return true;
++	case MMC_SWITCH:
++		if (((cmd->arg >> 24) & 0x3) != MMC_SWITCH_MODE_WRITE_BYTE)
++			return false;
++
++		switch ((cmd->arg >> 16) & 0xff) {
++		case EXT_CSD_ERASE_GROUP_DEF:
++		case EXT_CSD_BUS_WIDTH:
++		case EXT_CSD_HS_TIMING:
++		case EXT_CSD_POWER_CLASS:
++			return true;
++		}
++		return false;
++	default:
++		return false;
++	}
++}
++
++static bool msdc_request_only_reads(const struct mmc_request *mrq)
++{
++	return msdc_command_only_reads(mrq->sbc) &&
++	       msdc_command_only_reads(mrq->cmd) &&
++	       msdc_command_only_reads(mrq->stop) &&
++	       (!mrq->data || (mrq->data->flags & MMC_DATA_READ));
++}
++
+ static void msdc_ops_request(struct mmc_host *mmc, struct mmc_request *mrq)
+ {
+ 	struct msdc_host *host = mmc_priv(mmc);
+ 
++	if (host->dev_comp->read_only && !msdc_request_only_reads(mrq)) {
++		dev_info_ratelimited(host->dev, "read only: refused CMD%u 0x%08x\n",
++				     mrq->cmd->opcode, mrq->cmd->arg);
++		/* The MMC core takes this as "the card can't do that" */
++		mrq->cmd->error = -EBADMSG;
++		mmc_request_done(mmc, mrq);
++		return;
++	}
++
+ 	host->error = 0;
+ 	WARN_ON(!host->hsq_en && host->mrq);
+ 	host->mrq = mrq;
+@@ -2860,6 +2936,15 @@ static void msdc_cqe_post_disable(struct mmc_host *mmc)
+ 	cqhci_writel(cq_host, reg, CQHCI_CFG);
+ }
+ 
++/* Makes the block devices read only, which user space can't undo. */
++static void msdc_init_card(struct mmc_host *mmc, struct mmc_card *card)
++{
++	struct msdc_host *host = mmc_priv(mmc);
++
++	if (host->dev_comp->read_only)
++		mmc_card_set_readonly(card);
++}
++
+ static const struct mmc_host_ops mt_msdc_ops = {
+ 	.post_req = msdc_post_req,
+ 	.pre_req = msdc_pre_req,
+@@ -2867,6 +2952,7 @@ static const struct mmc_host_ops mt_msdc_ops = {
+ 	.set_ios = msdc_ops_set_ios,
+ 	.get_ro = mmc_gpio_get_ro,
+ 	.get_cd = msdc_get_cd,
++	.init_card = msdc_init_card,
+ 	.hs400_enhanced_strobe = msdc_hs400_enhanced_strobe,
+ 	.enable_sdio_irq = msdc_enable_sdio_irq,
+ 	.ack_sdio_irq = msdc_ack_sdio_irq,
+@@ -3071,6 +3157,15 @@ static int msdc_drv_probe(struct platform_device *pdev)
+ 
+ 	msdc_of_property_parse(pdev, host);
+ 
++	if (host->dev_comp->read_only) {
++		/* The hardware queue would bypass msdc_ops_request() */
++		host->cqhci = false;
++		mmc->caps2 &= ~MMC_CAP2_NO_WRITE_PROTECT;
++		/* Without a supply, the bootloader left the eMMC's on */
++		if (!mmc->ocr_avail)
++			mmc->ocr_avail = MMC_VDD_32_33 | MMC_VDD_33_34;
++	}
++
+ 	host->dev = &pdev->dev;
+ 	host->src_clk_freq = clk_get_rate(host->src_clk);
+ 	/* Set host parameters to mmc */
+@@ -3152,7 +3247,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
+ 		mmc->max_seg_size = 64 * 1024;
+ 		/* Reduce CIT to 0x40 that corresponds to 2.35us */
+ 		msdc_cqe_cit_cal(host, 2350);
+-	} else if (mmc->caps2 & MMC_CAP2_NO_SDIO) {
++	} else if ((mmc->caps2 & MMC_CAP2_NO_SDIO) && !host->dev_comp->read_only) {
+ 		/* Use HSQ on eMMC/SD (but not on SDIO) if HW CQE not supported */
+ 		struct mmc_hsq *hsq = devm_kzalloc_obj(&pdev->dev, *hsq);
+ 		if (!hsq) {

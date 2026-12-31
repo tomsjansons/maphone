@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:35:06 +0200
+Subject: [PATCH] mfd: mt6397: add MT6350
+
+The PMIC interrupt is optional, since the pin controller may not be there yet.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/mfd/mt6397-core.c       | 76 ++++++++++++++++++++++++++++++---
+ drivers/mfd/mt6397-irq.c        |  1 +
+ include/linux/mfd/mt6397/core.h |  1 +
+ 3 files changed, 71 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/mfd/mt6397-core.c b/drivers/mfd/mt6397-core.c
+index 16dbcc7..c003e11 100644
+--- a/drivers/mfd/mt6397-core.c
++++ b/drivers/mfd/mt6397-core.c
+@@ -45,6 +45,8 @@
+ #define MT6323_PWRC_BASE	0x8000
+ #define MT6323_PWRC_SIZE	0x40
+ 
++#define MT6350_INTRP_CK_PDN	BIT(10)
++
+ static const struct resource mt6323_rtc_resources[] = {
+ 	DEFINE_RES_MEM(MT6323_RTC_BASE, MT6323_RTC_SIZE),
+ 	DEFINE_RES_IRQ(MT6323_IRQ_STATUS_RTC),
+@@ -166,6 +168,29 @@ static const struct mfd_cell mt6328_devs[] = {
+ 	},
+ };
+ 
++/* A close relative of MT6323; the registers used here are all the same. */
++static const struct mfd_cell mt6350_devs[] = {
++	{
++		.name = "mt6323-auxadc",
++		.of_compatible = "mediatek,mt6323-auxadc",
++	}, {
++		.name = "mt6350-regulator",
++	}, {
++		.name = "mt6350-charger",
++		.of_compatible = "mediatek,mt6350-charger"
++	}, {
++		.name = "mt6350-keys",
++		.num_resources = ARRAY_SIZE(mt6323_keys_resources),
++		.resources = mt6323_keys_resources,
++		.of_compatible = "mediatek,mt6350-keys"
++	}, {
++		.name = "mt6350-pwrc",
++		.num_resources = ARRAY_SIZE(mt6323_pwrc_resources),
++		.resources = mt6323_pwrc_resources,
++		.of_compatible = "mediatek,mt6350-pwrc"
++	},
++};
++
+ static const struct mfd_cell mt6357_devs[] = {
+ 	{
+ 		.name = "mt6359-auxadc",
+@@ -288,12 +313,28 @@ static const struct mfd_cell mt6397_devs[] = {
+ 	}
+ };
+ 
++static int mt6350_irq_init(struct mt6397_chip *chip)
++{
++	int ret;
++
++	chip->chip_id = MT6350_CHIP_ID;
++
++	/* Interrupts are only noticed while this clock runs */
++	ret = regmap_clear_bits(chip->regmap, MT6323_TOP_CKPDN0,
++				MT6350_INTRP_CK_PDN);
++	if (ret)
++		return ret;
++
++	return mt6397_irq_init(chip);
++}
++
+ struct chip_data {
+ 	u32 cid_addr;
+ 	u32 cid_shift;
+ 	const struct mfd_cell *cells;
+ 	int cell_size;
+ 	int (*irq_init)(struct mt6397_chip *chip);
++	bool irq_optional;
+ };
+ 
+ static const struct chip_data mt6323_core = {
+@@ -312,6 +353,15 @@ static const struct chip_data mt6328_core = {
+ 	.irq_init = mt6397_irq_init,
+ };
+ 
++static const struct chip_data mt6350_core = {
++	.cid_addr = MT6323_CID,
++	.cid_shift = 0,
++	.cells = mt6350_devs,
++	.cell_size = ARRAY_SIZE(mt6350_devs),
++	.irq_init = mt6350_irq_init,
++	.irq_optional = true,
++};
++
+ static const struct chip_data mt6357_core = {
+ 	.cid_addr = MT6357_SWCID,
+ 	.cid_shift = 8,
+@@ -387,19 +437,28 @@ static int mt6397_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, pmic);
+ 
+-	pmic->irq = platform_get_irq(pdev, 0);
+-	if (pmic->irq <= 0)
+-		return pmic->irq;
++	if (pmic_core->irq_optional)
++		pmic->irq = platform_get_irq_optional(pdev, 0);
++	else
++		pmic->irq = platform_get_irq(pdev, 0);
+ 
+-	ret = pmic_core->irq_init(pmic);
+-	if (ret)
+-		return ret;
++	if (pmic_core->irq_optional && pmic->irq == -ENXIO) {
++		dev_info(&pdev->dev, "chip id 0x%x, no interrupt\n", id);
++	} else {
++		if (pmic->irq <= 0)
++			return pmic->irq;
++
++		ret = pmic_core->irq_init(pmic);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ret = devm_mfd_add_devices(&pdev->dev, PLATFORM_DEVID_NONE,
+ 				   pmic_core->cells, pmic_core->cell_size,
+ 				   NULL, 0, pmic->irq_domain);
+ 	if (ret) {
+-		irq_domain_remove(pmic->irq_domain);
++		if (pmic->irq_domain)
++			irq_domain_remove(pmic->irq_domain);
+ 		dev_err(&pdev->dev, "failed to add child devices: %d\n", ret);
+ 	}
+ 
+@@ -416,6 +475,9 @@ static const struct of_device_id mt6397_of_match[] = {
+ 	}, {
+ 		.compatible = "mediatek,mt6331",
+ 		.data = &mt6331_mt6332_core,
++	}, {
++		.compatible = "mediatek,mt6350",
++		.data = &mt6350_core,
+ 	}, {
+ 		.compatible = "mediatek,mt6357",
+ 		.data = &mt6357_core,
+diff --git a/drivers/mfd/mt6397-irq.c b/drivers/mfd/mt6397-irq.c
+index 5d2e545..5c6b5e4 100644
+--- a/drivers/mfd/mt6397-irq.c
++++ b/drivers/mfd/mt6397-irq.c
+@@ -177,6 +177,7 @@ int mt6397_irq_init(struct mt6397_chip *chip)
+ 
+ 	switch (chip->chip_id) {
+ 	case MT6323_CHIP_ID:
++	case MT6350_CHIP_ID:
+ 		chip->int_con[0] = MT6323_INT_CON0;
+ 		chip->int_con[1] = MT6323_INT_CON1;
+ 		chip->int_status[0] = MT6323_INT_STATUS0;
+diff --git a/include/linux/mfd/mt6397/core.h b/include/linux/mfd/mt6397/core.h
+index 340fc72..84da360 100644
+--- a/include/linux/mfd/mt6397/core.h
++++ b/include/linux/mfd/mt6397/core.h
+@@ -15,6 +15,7 @@ enum chip_id {
+ 	MT6328_CHIP_ID = 0x28,
+ 	MT6331_CHIP_ID = 0x31,
+ 	MT6332_CHIP_ID = 0x32,
++	MT6350_CHIP_ID = 0x50,
+ 	MT6357_CHIP_ID = 0x57,
+ 	MT6358_CHIP_ID = 0x58,
+ 	MT6359_CHIP_ID = 0x59,

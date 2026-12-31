@@ -1,0 +1,419 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:52:59 +0200
+Subject: [PATCH] clk: mediatek: Add a small MT6580 clock driver
+
+Gates and muxes for USB, I2C, AP DMA, MSDC0, UART, the ADC, the power chip
+interface and the display backlight. PLLs are read only. Clocks that are not
+listed keep the bootloader's setting.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ .../bindings/clock/mediatek,apmixedsys.yaml   |   1 +
+ .../bindings/clock/mediatek,topckgen.yaml     |   1 +
+ drivers/clk/mediatek/Kconfig                  |   8 +
+ drivers/clk/mediatek/Makefile                 |   1 +
+ drivers/clk/mediatek/clk-mt6580.c             | 279 ++++++++++++++++++
+ .../dt-bindings/clock/mediatek,mt6580-clk.h   |  52 ++++
+ 6 files changed, 342 insertions(+)
+ create mode 100644 drivers/clk/mediatek/clk-mt6580.c
+ create mode 100644 include/dt-bindings/clock/mediatek,mt6580-clk.h
+
+diff --git a/Documentation/devicetree/bindings/clock/mediatek,apmixedsys.yaml b/Documentation/devicetree/bindings/clock/mediatek,apmixedsys.yaml
+index 438723d..e7d91f7 100644
+--- a/Documentation/devicetree/bindings/clock/mediatek,apmixedsys.yaml
++++ b/Documentation/devicetree/bindings/clock/mediatek,apmixedsys.yaml
+@@ -34,6 +34,7 @@ properties:
+           - enum:
+               - mediatek,mt2701-apmixedsys
+               - mediatek,mt2712-apmixedsys
++              - mediatek,mt6580-apmixedsys
+               - mediatek,mt6735-apmixedsys
+               - mediatek,mt6765-apmixedsys
+               - mediatek,mt6779-apmixed
+diff --git a/Documentation/devicetree/bindings/clock/mediatek,topckgen.yaml b/Documentation/devicetree/bindings/clock/mediatek,topckgen.yaml
+index 6594d49..14fb756 100644
+--- a/Documentation/devicetree/bindings/clock/mediatek,topckgen.yaml
++++ b/Documentation/devicetree/bindings/clock/mediatek,topckgen.yaml
+@@ -31,6 +31,7 @@ properties:
+           - enum:
+               - mediatek,mt2701-topckgen
+               - mediatek,mt2712-topckgen
++              - mediatek,mt6580-topckgen
+               - mediatek,mt6735-topckgen
+               - mediatek,mt6765-topckgen
+               - mediatek,mt6779-topckgen
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+index ba1ca9c..fd335ab 100644
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -124,6 +124,14 @@ config COMMON_CLK_MT2712_VENCSYS
+ 	help
+ 	  This driver supports MediaTek MT2712 vencsys clocks.
+ 
++config COMMON_CLK_MT6580
++	bool "Clock driver for MediaTek MT6580"
++	depends on ARCH_MEDIATEK || COMPILE_TEST
++	select COMMON_CLK_MEDIATEK
++	help
++	  This driver supports the MediaTek MT6580 clocks for USB, I2C, MMC,
++	  UART, ADC, the power chip interface and the display backlight.
++
+ config COMMON_CLK_MT6735
+ 	tristate "Main clock drivers for MediaTek MT6735"
+ 	depends on ARCH_MEDIATEK || COMPILE_TEST
+diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
+index 892a54e..9623196 100644
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -2,6 +2,7 @@
+ obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-mtk.o clk-pll.o clk-gate.o clk-apmixed.o clk-cpumux.o reset.o clk-mux.o
+ obj-$(CONFIG_COMMON_CLK_MEDIATEK_FHCTL) += clk-fhctl.o clk-pllfh.o
+ 
++obj-$(CONFIG_COMMON_CLK_MT6580) += clk-mt6580.o
+ obj-$(CONFIG_COMMON_CLK_MT6735) += clk-mt6735-apmixedsys.o clk-mt6735-infracfg.o clk-mt6735-pericfg.o clk-mt6735-topckgen.o
+ obj-$(CONFIG_COMMON_CLK_MT6735_IMGSYS) += clk-mt6735-imgsys.o
+ obj-$(CONFIG_COMMON_CLK_MT6735_MFGCFG) += clk-mt6735-mfgcfg.o
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+new file mode 100644
+index 0000000..a1fdeed
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -0,0 +1,279 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Clocks of the MediaTek MT6580, limited to what a small phone system needs.
++ * Register details are from MediaTek's 3.18 kernel (mt_clkmgr.c).
++ *
++ * Clocks missing from the tables (memory, CPU, display pipeline, GPU, modem...)
++ * keep whatever state the bootloader chose: Linux doesn't know them, so it can't
++ * turn them off as "unused". Clocks that are listed but have to stay on, are
++ * marked CLK_IS_CRITICAL.
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/err.h>
++#include <linux/mfd/syscon.h>
++#include <linux/mod_devicetable.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++
++#include "clk-gate.h"
++#include "clk-mtk.h"
++#include "clk-pll.h"
++
++#include <dt-bindings/clock/mediatek,mt6580-clk.h>
++
++/* Never change a divider, mux or PLL just because a consumer asks for a rate. */
++#define FIXED_DIV(_id, _name, _parent, _div) \
++	FACTOR_FLAGS(_id, _name, _parent, 1, _div, 0)
++#define FIXED_MUX(_id, _name, _parents, _reg, _shift, _width) \
++	MUX_FLAGS(_id, _name, _parents, _reg, _shift, _width, \
++		  CLK_SET_RATE_NO_REPARENT)
++
++/* The bootloader starts the PLLs. Read their rate, but never touch them. */
++static const struct clk_ops mt6580_pll_ops = {
++	.is_prepared	= mtk_pll_is_prepared,
++	.recalc_rate	= mtk_pll_recalc_rate,
++};
++
++#define PLL(_id, _name, _reg, _pcwbits) {	\
++		.id = _id,			\
++		.name = _name,			\
++		.reg = _reg,			\
++		.pwr_reg = _reg + 0x10,		\
++		.pd_reg = _reg + 0x4,		\
++		.pd_shift = 24,			\
++		.pcw_reg = _reg + 0x4,		\
++		.pcwbits = _pcwbits,		\
++		.ops = &mt6580_pll_ops,		\
++	}
++
++static const struct mtk_pll_data apmixed_plls[] = {
++	PLL(CLK_APMIXED_ARMPLL, "armpll", 0x100, 21),
++	PLL(CLK_APMIXED_MAINPLL, "mainpll", 0x120, 21),
++	PLL(CLK_APMIXED_UNIVPLL, "univpll", 0x140, 7),
++};
++
++static const struct mtk_fixed_factor apmixed_divs[] = {
++	FIXED_DIV(CLK_APMIXED_UNIVPLL_D26, "univpll_d26", "univpll", 26),
++};
++
++/* UNIVPLL_CON0 has no separate set and clear registers. A set bit means on. */
++static const struct mtk_gate_regs apmixed_cg_regs = {
++	.set_ofs = 0x140,
++	.clr_ofs = 0x140,
++	.sta_ofs = 0x140,
++};
++
++static const struct mtk_gate apmixed_gates[] = {
++	GATE_MTK(CLK_APMIXED_UNIV48M, "univ48m", "univpll_d26", &apmixed_cg_regs,
++		 29, &mtk_clk_gate_ops_no_setclr_inv),
++	GATE_MTK(CLK_APMIXED_USB48M, "usb48m", "univpll_d26", &apmixed_cg_regs,
++		 28, &mtk_clk_gate_ops_no_setclr_inv),
++};
++
++static int clk_mt6580_apmixed_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct clk_hw_onecell_data *clk_data;
++	int ret;
++
++	clk_data = mtk_devm_alloc_clk_data(dev, CLK_APMIXED_NR_CLK);
++	if (!clk_data)
++		return -ENOMEM;
++
++	ret = mtk_clk_register_plls(dev, apmixed_plls, ARRAY_SIZE(apmixed_plls),
++				    clk_data);
++	if (ret)
++		return ret;
++
++	ret = mtk_clk_register_factors(apmixed_divs, ARRAY_SIZE(apmixed_divs),
++				       clk_data);
++	if (ret)
++		goto unregister_plls;
++
++	ret = mtk_clk_register_gates(dev, dev->of_node, apmixed_gates,
++				     ARRAY_SIZE(apmixed_gates), clk_data);
++	if (ret)
++		goto unregister_divs;
++
++	ret = of_clk_add_hw_provider(dev->of_node, of_clk_hw_onecell_get,
++				     clk_data);
++	if (ret)
++		goto unregister_gates;
++
++	return 0;
++
++unregister_gates:
++	mtk_clk_unregister_gates(apmixed_gates, ARRAY_SIZE(apmixed_gates),
++				 clk_data);
++unregister_divs:
++	mtk_clk_unregister_factors(apmixed_divs, ARRAY_SIZE(apmixed_divs),
++				   clk_data);
++unregister_plls:
++	mtk_clk_unregister_plls(apmixed_plls, ARRAY_SIZE(apmixed_plls), clk_data);
++
++	return ret;
++}
++
++static const struct mtk_fixed_clk top_fixed_clks[] = {
++	FIXED_CLK(CLK_TOP_CLK_NULL, "clk_null", NULL, 0),
++};
++
++/*
++ * Each divider also has an on/off switch, in the registers below. The probe
++ * function turns them all on for good, so here they are plain dividers.
++ */
++#define SET_MPLL_FREDIV_EN	0x60
++#define SET_UPLL_FREDIV_EN	0x64
++#define MPLL_DIVIDERS		0x038f0f1f
++#define UPLL_DIVIDERS		0x0307070f
++
++static const struct mtk_fixed_factor top_divs[] = {
++	FIXED_DIV(CLK_TOP_MAINPLL_D7, "mainpll_d7", "mainpll", 7),
++	FIXED_DIV(CLK_TOP_MAINPLL_D8, "mainpll_d8", "mainpll", 8),
++	FIXED_DIV(CLK_TOP_MAINPLL_D10, "mainpll_d10", "mainpll", 10),
++	FIXED_DIV(CLK_TOP_MAINPLL_D11, "mainpll_d11", "mainpll", 11),
++	FIXED_DIV(CLK_TOP_MAINPLL_D12, "mainpll_d12", "mainpll", 12),
++	FIXED_DIV(CLK_TOP_MAINPLL_D20, "mainpll_d20", "mainpll", 20),
++	FIXED_DIV(CLK_TOP_UNIVPLL_D6, "univpll_d6", "univpll", 6),
++	FIXED_DIV(CLK_TOP_UNIVPLL_D7, "univpll_d7", "univpll", 7),
++	FIXED_DIV(CLK_TOP_UNIVPLL_D12, "univpll_d12", "univpll", 12),
++	FIXED_DIV(CLK_TOP_UNIVPLL_D16, "univpll_d16", "univpll", 16),
++	FIXED_DIV(CLK_TOP_UNIVPLL_D20, "univpll_d20", "univpll", 20),
++	FIXED_DIV(CLK_TOP_UNIVPLL_D24, "univpll_d24", "univpll", 24),
++};
++
++static const char * const uart_parents[] = { "clk26m", "univpll_d24" };
++
++/* 0xc is also valid and selects the memory PLL, whose rate we don't know. */
++static const char * const axi_parents[] = {
++	"clk_null", "clk26m", "mainpll_d11", "clk_null", "mainpll_d12",
++};
++
++static const char * const msdc_parents[] = {
++	"mainpll_d12", "mainpll_d10", "mainpll_d8", "univpll_d7",
++	"mainpll_d7", "mainpll_d8", "clk26m", "univpll_d6",
++};
++
++static const char * const pwm_mm_parents[] = { "clk26m", "univpll_d12" };
++
++static const char * const pmicspi_parents[] = {
++	"univpll_d20", "usb48m", "univpll_d16", "clk26m",
++};
++
++static const char * const usb_parents[] = {
++	"clk_null", "clk26m", "univpll_d16", "clk_null", "mainpll_d20",
++};
++
++static const struct mtk_composite top_muxes[] = {
++	FIXED_MUX(CLK_TOP_UART0_SEL, "uart0_sel", uart_parents, 0x0, 0, 1),
++	FIXED_MUX(CLK_TOP_AXI_SEL, "axi_sel", axi_parents, 0x0, 4, 4),
++	FIXED_MUX(CLK_TOP_MSDC0_SEL, "msdc0_sel", msdc_parents, 0x0, 11, 3),
++	FIXED_MUX(CLK_TOP_PWM_MM_SEL, "pwm_mm_sel", pwm_mm_parents, 0x0, 18, 1),
++	FIXED_MUX(CLK_TOP_UART1_SEL, "uart1_sel", uart_parents, 0x0, 19, 1),
++	FIXED_MUX(CLK_TOP_PMICSPI_SEL, "pmicspi_sel", pmicspi_parents, 0x0, 24, 2),
++	FIXED_MUX(CLK_TOP_USB_SEL, "usb_sel", usb_parents, 0x4, 20, 3),
++};
++
++static const struct mtk_gate_regs top0_cg_regs = {
++	.set_ofs = 0x50,
++	.clr_ofs = 0x80,
++	.sta_ofs = 0x20,
++};
++
++static const struct mtk_gate_regs top1_cg_regs = {
++	.set_ofs = 0x54,
++	.clr_ofs = 0x84,
++	.sta_ofs = 0x24,
++};
++
++#define GATE_TOP1(_id, _name, _parent, _shift) \
++	GATE_MTK(_id, _name, _parent, &top1_cg_regs, _shift, \
++		 &mtk_clk_gate_ops_setclr)
++#define GATE_TOP1_CRITICAL(_id, _name, _parent, _shift) \
++	GATE_MTK_FLAGS(_id, _name, _parent, &top1_cg_regs, _shift, \
++		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL)
++
++static const struct mtk_gate top_gates[] = {
++	/* The backlight, which the bootloader leaves on. */
++	GATE_MTK_FLAGS(CLK_TOP_PWM_MM, "pwm_mm", "pwm_mm_sel", &top0_cg_regs, 0,
++		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL),
++
++	GATE_TOP1(CLK_TOP_APDMA, "apdma", "axi_sel", 2),
++	GATE_TOP1(CLK_TOP_I2C0, "i2c0", "axi_sel", 3),
++	GATE_TOP1(CLK_TOP_I2C1, "i2c1", "axi_sel", 4),
++	GATE_TOP1(CLK_TOP_UART0, "uart0", "uart0_sel", 10),
++	GATE_TOP1(CLK_TOP_UART1, "uart1", "uart1_sel", 11),
++	GATE_TOP1(CLK_TOP_USB, "usb", "usb_sel", 13),
++	GATE_TOP1(CLK_TOP_I2C2, "i2c2", "axi_sel", 16),
++	GATE_TOP1(CLK_TOP_MSDC0, "msdc0", "msdc0_sel", 17),
++
++	/*
++	 * The ADC has three gates. They are chained, so that a driver which
++	 * only knows one clock ("aux_adc") opens all of them.
++	 */
++	GATE_TOP1(CLK_TOP_AUXADC1, "auxadc1", "clk26m", 5),
++	GATE_TOP1(CLK_TOP_AUXADC2, "auxadc2", "auxadc1", 15),
++	GATE_TOP1(CLK_TOP_AUX_ADC, "aux_adc", "auxadc2", 30),
++
++	/* The way to the power chip, which feeds everything else. */
++	GATE_TOP1_CRITICAL(CLK_TOP_PMIC_AP, "pmic_ap", "pmicspi_sel", 20),
++	GATE_TOP1_CRITICAL(CLK_TOP_PMIC_26M, "pmic_26m", "clk26m", 29),
++	/* MediaTek timer 6, which drives the timers inside the CPU cores. */
++	GATE_TOP1_CRITICAL(CLK_TOP_APXGPT, "apxgpt", "clk26m", 24),
++};
++
++/* No spinlock: the clock core changes one mux at a time. */
++static const struct mtk_clk_desc topck_desc = {
++	.fixed_clks = top_fixed_clks,
++	.num_fixed_clks = ARRAY_SIZE(top_fixed_clks),
++	.factor_clks = top_divs,
++	.num_factor_clks = ARRAY_SIZE(top_divs),
++	.composite_clks = top_muxes,
++	.num_composite_clks = ARRAY_SIZE(top_muxes),
++	.clks = top_gates,
++	.num_clks = ARRAY_SIZE(top_gates),
++};
++
++static int clk_mt6580_topck_probe(struct platform_device *pdev)
++{
++	struct regmap *regmap = device_node_to_regmap(pdev->dev.of_node);
++
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	regmap_write(regmap, SET_MPLL_FREDIV_EN, MPLL_DIVIDERS);
++	regmap_write(regmap, SET_UPLL_FREDIV_EN, UPLL_DIVIDERS);
++
++	return mtk_clk_simple_probe(pdev);
++}
++
++static const struct of_device_id of_match_clk_mt6580_apmixed[] = {
++	{ .compatible = "mediatek,mt6580-apmixedsys" },
++	{ /* sentinel */ }
++};
++
++static struct platform_driver clk_mt6580_apmixed_drv = {
++	.probe = clk_mt6580_apmixed_probe,
++	.driver = {
++		.name = "clk-mt6580-apmixed",
++		.of_match_table = of_match_clk_mt6580_apmixed,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(clk_mt6580_apmixed_drv);
++
++static const struct of_device_id of_match_clk_mt6580_topck[] = {
++	{ .compatible = "mediatek,mt6580-topckgen", .data = &topck_desc },
++	{ /* sentinel */ }
++};
++
++static struct platform_driver clk_mt6580_topck_drv = {
++	.probe = clk_mt6580_topck_probe,
++	.driver = {
++		.name = "clk-mt6580",
++		.of_match_table = of_match_clk_mt6580_topck,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(clk_mt6580_topck_drv);
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+new file mode 100644
+index 0000000..2e917ad
+--- /dev/null
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -0,0 +1,52 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_CLK_MT6580_H
++#define _DT_BINDINGS_CLK_MT6580_H
++
++/* APMIXEDSYS */
++#define CLK_APMIXED_ARMPLL		0
++#define CLK_APMIXED_MAINPLL		1
++#define CLK_APMIXED_UNIVPLL		2
++#define CLK_APMIXED_UNIVPLL_D26		3
++#define CLK_APMIXED_UNIV48M		4
++#define CLK_APMIXED_USB48M		5
++#define CLK_APMIXED_NR_CLK		6
++
++/* TOPCKGEN */
++#define CLK_TOP_CLK_NULL		0
++#define CLK_TOP_MAINPLL_D7		1
++#define CLK_TOP_MAINPLL_D8		2
++#define CLK_TOP_MAINPLL_D10		3
++#define CLK_TOP_MAINPLL_D11		4
++#define CLK_TOP_MAINPLL_D12		5
++#define CLK_TOP_MAINPLL_D20		6
++#define CLK_TOP_UNIVPLL_D6		7
++#define CLK_TOP_UNIVPLL_D7		8
++#define CLK_TOP_UNIVPLL_D12		9
++#define CLK_TOP_UNIVPLL_D16		10
++#define CLK_TOP_UNIVPLL_D20		11
++#define CLK_TOP_UNIVPLL_D24		12
++#define CLK_TOP_UART0_SEL		13
++#define CLK_TOP_AXI_SEL			14
++#define CLK_TOP_MSDC0_SEL		15
++#define CLK_TOP_PWM_MM_SEL		16
++#define CLK_TOP_UART1_SEL		17
++#define CLK_TOP_PMICSPI_SEL		18
++#define CLK_TOP_USB_SEL			19
++#define CLK_TOP_PWM_MM			20
++#define CLK_TOP_APDMA			21
++#define CLK_TOP_I2C0			22
++#define CLK_TOP_I2C1			23
++#define CLK_TOP_AUXADC1			24
++#define CLK_TOP_UART0			25
++#define CLK_TOP_UART1			26
++#define CLK_TOP_USB			27
++#define CLK_TOP_AUXADC2			28
++#define CLK_TOP_I2C2			29
++#define CLK_TOP_MSDC0			30
++#define CLK_TOP_PMIC_AP			31
++#define CLK_TOP_APXGPT			32
++#define CLK_TOP_PMIC_26M		33
++#define CLK_TOP_AUX_ADC			34
++
++#endif

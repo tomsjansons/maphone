@@ -1,0 +1,330 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:35:41 +0200
+Subject: [PATCH] Input: silead - Support GSL968, polling and coordinate maps
+
+GSL968 speaks the same protocol as its sister chips. Its firmware reports
+positions in units of the sensor's lines, 64 per line, and the vendor's driver
+turns them into pixels. The result only depends on the position along one axis,
+so take it from a table that is loaded next to the firmware.
+
+Poll every 15 ms if no interrupt is given. Probe in the background, as
+uploading the firmware takes about a second.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ .../input/touchscreen/silead,gsl1680.yaml     |  11 +-
+ drivers/input/touchscreen/silead.c            | 129 ++++++++++++++++--
+ 2 files changed, 128 insertions(+), 12 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/input/touchscreen/silead,gsl1680.yaml b/Documentation/devicetree/bindings/input/touchscreen/silead,gsl1680.yaml
+index 5381a96..5e10fde 100644
+--- a/Documentation/devicetree/bindings/input/touchscreen/silead,gsl1680.yaml
++++ b/Documentation/devicetree/bindings/input/touchscreen/silead,gsl1680.yaml
+@@ -15,6 +15,7 @@ allOf:
+ properties:
+   compatible:
+     enum:
++      - silead,gsl968
+       - silead,gsl1680
+       - silead,gsl1688
+       - silead,gsl3670
+@@ -26,6 +27,7 @@ properties:
+ 
+   interrupts:
+     maxItems: 1
++    description: Without it the driver polls the controller
+ 
+   power-gpios:
+     maxItems: 1
+@@ -35,6 +37,13 @@ properties:
+     description: >
+       File basename for board specific firmware
+ 
++  silead,coordinate-map:
++    $ref: /schemas/types.yaml#/definitions/string
++    description: >
++      File basename for a table that turns the firmware's positions, in units
++      of the sensor's lines, into screen pixels. Needed if the firmware does
++      not report pixels itself.
++
+   silead,max-fingers:
+     $ref: /schemas/types.yaml#/definitions/uint32
+     maximum: 5
+@@ -60,8 +69,6 @@ unevaluatedProperties: false
+ required:
+   - compatible
+   - reg
+-  - interrupts
+-  - power-gpios
+   - touchscreen-size-x
+   - touchscreen-size-y
+ 
+diff --git a/drivers/input/touchscreen/silead.c b/drivers/input/touchscreen/silead.c
+index bf3e42b..8aa7be8 100644
+--- a/drivers/input/touchscreen/silead.c
++++ b/drivers/input/touchscreen/silead.c
+@@ -37,6 +37,8 @@
+ #define SILEAD_REG_ID		0xFC
+ #define SILEAD_REG_MEM_CHECK	0xB0
+ 
++#define SILEAD_REG_GSL968_START	0x88
++
+ #define SILEAD_STATUS_OK	0x5A5A5A5A
+ #define SILEAD_TS_DATA_LEN	44
+ #define SILEAD_CLOCK		0x04
+@@ -58,6 +60,8 @@
+ 
+ #define SILEAD_MAX_FINGERS	10
+ 
++#define SILEAD_POLL_INTERVAL_MS	15
++
+ enum silead_ts_power {
+ 	SILEAD_POWER_ON  = 1,
+ 	SILEAD_POWER_OFF = 0
+@@ -82,6 +86,10 @@ struct silead_ts_data {
+ 	u32 pen_x_res;
+ 	u32 pen_y_res;
+ 	int pen_up_count;
++	const u16 *map_x;	/* chip position to pixel, if there is a map */
++	const u16 *map_y;
++	u16 map_size_x;
++	u16 map_size_y;
+ };
+ 
+ struct silead_fw_data {
+@@ -118,6 +126,8 @@ static void silead_apply_efi_fw_min_max(struct silead_ts_data *data)
+ 	}
+ }
+ 
++static void silead_ts_poll(struct input_dev *input);
++
+ static int silead_ts_request_input_dev(struct silead_ts_data *data)
+ {
+ 	struct device *dev = &data->client->dev;
+@@ -145,6 +155,15 @@ static int silead_ts_request_input_dev(struct silead_ts_data *data)
+ 	data->input->name = SILEAD_TS_NAME;
+ 	data->input->phys = "input/ts";
+ 	data->input->id.bustype = BUS_I2C;
++	input_set_drvdata(data->input, data);
++
++	if (!data->client->irq) {
++		error = input_setup_polling(data->input, silead_ts_poll);
++		if (error)
++			return error;
++		input_set_poll_interval(data->input, SILEAD_POLL_INTERVAL_MS);
++		dev_info(dev, "No interrupt given, polling instead\n");
++	}
+ 
+ 	error = input_register_device(data->input);
+ 	if (error) {
+@@ -239,6 +258,19 @@ static bool silead_ts_handle_pen_data(struct silead_ts_data *data, u8 *buf)
+ 	return true;
+ }
+ 
++static void silead_ts_get_pos(struct silead_ts_data *data, const u8 *buf,
++			      struct input_mt_pos *pos)
++{
++	u16 x = get_unaligned_le16(&buf[SILEAD_POINT_X_OFF]) & 0xfff;
++	u16 y = get_unaligned_le16(&buf[SILEAD_POINT_Y_OFF]) & 0xfff;
++
++	if (data->map_x) {
++		x = data->map_x[min(x, data->map_size_x - 1)];
++		y = data->map_y[min(y, data->map_size_y - 1)];
++	}
++	touchscreen_set_mt_pos(pos, &data->prop, x, y);
++}
++
+ static void silead_ts_read_data(struct i2c_client *client)
+ {
+ 	struct silead_ts_data *data = i2c_get_clientdata(client);
+@@ -251,7 +283,7 @@ static void silead_ts_read_data(struct i2c_client *client)
+ 	error = i2c_smbus_read_i2c_block_data(client, SILEAD_REG_DATA,
+ 					      SILEAD_TS_DATA_LEN, buf);
+ 	if (error < 0) {
+-		dev_err(dev, "Data read error %d\n", error);
++		dev_err_ratelimited(dev, "Data read error %d\n", error);
+ 		return;
+ 	}
+ 
+@@ -288,9 +320,7 @@ static void silead_ts_read_data(struct i2c_client *client)
+ 		 */
+ 		data->id[touch_nr] = (bufp[SILEAD_POINT_X_MSB_OFF] &
+ 				      SILEAD_EXTRA_DATA_MASK) >> 4;
+-		touchscreen_set_mt_pos(&data->pos[touch_nr], &data->prop,
+-			get_unaligned_le16(&bufp[SILEAD_POINT_X_OFF]) & 0xfff,
+-			get_unaligned_le16(&bufp[SILEAD_POINT_Y_OFF]) & 0xfff);
++		silead_ts_get_pos(data, bufp, &data->pos[touch_nr]);
+ 		touch_nr++;
+ 	}
+ 
+@@ -312,6 +342,13 @@ static void silead_ts_read_data(struct i2c_client *client)
+ 	input_sync(input);
+ }
+ 
++static void silead_ts_poll(struct input_dev *input)
++{
++	struct silead_ts_data *data = input_get_drvdata(input);
++
++	silead_ts_read_data(data->client);
++}
++
+ static int silead_ts_init(struct i2c_client *client)
+ {
+ 	int error;
+@@ -378,8 +415,22 @@ static int silead_ts_reset(struct i2c_client *client)
+ 
+ static int silead_ts_startup(struct i2c_client *client)
+ {
++	static const u8 gsl968_start[] = { 0x01, 0x00, 0x00, 0x00 };
+ 	int error;
+ 
++	/* The vendor's GSL968 driver does this, without saying why */
++	if (device_is_compatible(&client->dev, "silead,gsl968")) {
++		error = i2c_smbus_write_i2c_block_data(client,
++						       SILEAD_REG_GSL968_START,
++						       sizeof(gsl968_start),
++						       gsl968_start);
++		if (error) {
++			dev_err(&client->dev, "Startup error %d\n", error);
++			return error;
++		}
++		usleep_range(5000, 10000);
++	}
++
+ 	error = i2c_smbus_write_byte_data(client, SILEAD_REG_RESET, 0x00);
+ 	if (error) {
+ 		dev_err(&client->dev, "Startup error %d\n", error);
+@@ -465,6 +516,55 @@ static int silead_ts_load_fw(struct i2c_client *client)
+ 	return error ?: 0;
+ }
+ 
++/*
++ * Some firmware reports positions in units of the sensor's lines, which are not
++ * spread evenly over the screen. The map gives a pixel for every position. It
++ * holds little endian 16-bit numbers: the lengths of the X and the Y table, then
++ * the two tables.
++ */
++static int silead_ts_load_map(struct silead_ts_data *data)
++{
++	struct device *dev = &data->client->dev;
++	const struct firmware *fw;
++	const char *str;
++	char name[64];
++	size_t i, count;
++	u16 *map;
++	int error;
++
++	if (device_property_read_string(dev, "silead,coordinate-map", &str))
++		return 0;
++
++	snprintf(name, sizeof(name), "silead/%s", str);
++	error = request_firmware(&fw, name, dev);
++	if (error)
++		return error;
++
++	count = fw->size / sizeof(*map);
++	map = devm_kmalloc_array(dev, count, sizeof(*map), GFP_KERNEL);
++	if (!map) {
++		error = -ENOMEM;
++		goto out;
++	}
++
++	for (i = 0; i < count; i++)
++		map[i] = get_unaligned_le16(fw->data + i * sizeof(*map));
++
++	if (count < 2 || !map[0] || !map[1] || count != 2 + map[0] + map[1]) {
++		dev_err(dev, "%s is damaged\n", name);
++		error = -EINVAL;
++		goto out;
++	}
++
++	data->map_size_x = map[0];
++	data->map_size_y = map[1];
++	data->map_x = map + 2;
++	data->map_y = data->map_x + data->map_size_x;
++out:
++	release_firmware(fw);
++	return error;
++}
++
+ static u32 silead_ts_get_status(struct i2c_client *client)
+ {
+ 	int error;
+@@ -671,10 +771,6 @@ static int silead_ts_probe(struct i2c_client *client)
+ 
+ 	silead_ts_read_props(client);
+ 
+-	/* We must have the IRQ provided by DT or ACPI subsystem */
+-	if (client->irq <= 0)
+-		return -ENODEV;
+-
+ 	data->regulators[0].supply = "vddio";
+ 	data->regulators[1].supply = "avdd";
+ 	error = devm_regulator_bulk_get(dev, ARRAY_SIZE(data->regulators),
+@@ -701,6 +797,10 @@ static int silead_ts_probe(struct i2c_client *client)
+ 		return dev_err_probe(dev, PTR_ERR(data->gpio_power),
+ 				     "Shutdown GPIO request failed\n");
+ 
++	error = silead_ts_load_map(data);
++	if (error)
++		return error;
++
+ 	error = silead_ts_setup(client);
+ 	if (error)
+ 		return error;
+@@ -713,6 +813,9 @@ static int silead_ts_probe(struct i2c_client *client)
+ 	if (error)
+ 		return error;
+ 
++	if (!client->irq)
++		return 0;
++
+ 	error = devm_request_threaded_irq(dev, client->irq,
+ 					  NULL, silead_ts_threaded_irq_handler,
+ 					  IRQF_ONESHOT, client->name, data);
+@@ -729,7 +832,8 @@ static int silead_ts_suspend(struct device *dev)
+ {
+ 	struct i2c_client *client = to_i2c_client(dev);
+ 
+-	disable_irq(client->irq);
++	if (client->irq)
++		disable_irq(client->irq);
+ 	silead_ts_set_power(client, SILEAD_POWER_OFF);
+ 	return 0;
+ }
+@@ -768,7 +872,8 @@ static int silead_ts_resume(struct device *dev)
+ 		return -ENODEV;
+ 	}
+ 
+-	enable_irq(client->irq);
++	if (client->irq)
++		enable_irq(client->irq);
+ 
+ 	return 0;
+ }
+@@ -776,6 +881,7 @@ static int silead_ts_resume(struct device *dev)
+ static DEFINE_SIMPLE_DEV_PM_OPS(silead_ts_pm, silead_ts_suspend, silead_ts_resume);
+ 
+ static const struct i2c_device_id silead_ts_id[] = {
++	{ .name = "gsl968" },
+ 	{ .name = "gsl1680" },
+ 	{ .name = "gsl1688" },
+ 	{ .name = "gsl3670" },
+@@ -804,6 +910,7 @@ MODULE_DEVICE_TABLE(acpi, silead_ts_acpi_match);
+ 
+ #ifdef CONFIG_OF
+ static const struct of_device_id silead_ts_of_match[] = {
++	{ .compatible = "silead,gsl968" },
+ 	{ .compatible = "silead,gsl1680" },
+ 	{ .compatible = "silead,gsl1688" },
+ 	{ .compatible = "silead,gsl3670" },
+@@ -822,6 +929,8 @@ static struct i2c_driver silead_ts_driver = {
+ 		.acpi_match_table = ACPI_PTR(silead_ts_acpi_match),
+ 		.of_match_table = of_match_ptr(silead_ts_of_match),
+ 		.pm = pm_sleep_ptr(&silead_ts_pm),
++		/* Uploading the firmware takes about a second */
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };
+ module_i2c_driver(silead_ts_driver);

@@ -1,0 +1,179 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:35:07 +0200
+Subject: [PATCH] Input: mtk-pmic-keys: add MT6350, and polling without an
+ interrupt
+
+Leaves the bootloader's long-press reset alone, as it is the only way to restart a hung phone.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/input/keyboard/mtk-pmic-keys.c | 71 +++++++++++++++++++++-----
+ 1 file changed, 59 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/input/keyboard/mtk-pmic-keys.c b/drivers/input/keyboard/mtk-pmic-keys.c
+index 6f14318..bcde5d4 100644
+--- a/drivers/input/keyboard/mtk-pmic-keys.c
++++ b/drivers/input/keyboard/mtk-pmic-keys.c
+@@ -33,6 +33,8 @@
+ #define MTK_PMIC_HOMEKEY_INDEX	1
+ #define MTK_PMIC_MAX_KEY_COUNT	2
+ 
++#define MTK_PMIC_KEYS_POLL_MS	50
++
+ struct mtk_pmic_keys_regs {
+ 	u32 deb_reg;
+ 	u32 deb_mask;
+@@ -80,6 +82,16 @@ static const struct mtk_pmic_regs mt6323_regs = {
+ 	.rst_lprst_mask = MTK_PMIC_RST_DU_MASK,
+ };
+ 
++/* Without pmic_rst_reg, the bootloader's long-press reset is left as it is */
++static const struct mtk_pmic_regs mt6350_regs = {
++	.keys_regs[MTK_PMIC_PWRKEY_INDEX] =
++		MTK_PMIC_KEYS_REGS(MT6323_CHRSTATUS,
++		0x2, MT6323_INT_MISC_CON, 0x10, 0),
++	.keys_regs[MTK_PMIC_HOMEKEY_INDEX] =
++		MTK_PMIC_KEYS_REGS(MT6323_CHRSTATUS,
++		0x4, MT6323_INT_MISC_CON, 0x8, 0),
++};
++
+ static const struct mtk_pmic_regs mt6331_regs = {
+ 	.keys_regs[MTK_PMIC_PWRKEY_INDEX] =
+ 		MTK_PMIC_KEYS_REGS(MT6331_TOPSTATUS, 0x2,
+@@ -147,6 +159,7 @@ struct mtk_pmic_keys {
+ 	struct input_dev *input_dev;
+ 	struct device *dev;
+ 	struct regmap *regmap;
++	bool polled;	/* the PMIC has no interrupt line */
+ 	struct mtk_pmic_keys_info keys[MTK_PMIC_MAX_KEY_COUNT];
+ };
+ 
+@@ -202,12 +215,12 @@ static void mtk_pmic_keys_lp_reset_setup(struct mtk_pmic_keys *keys,
+ 	regmap_update_bits(keys->regmap, regs->pmic_rst_reg, mask, value);
+ }
+ 
+-static irqreturn_t mtk_pmic_keys_irq_handler_thread(int irq, void *data)
++static void mtk_pmic_key_report(struct mtk_pmic_keys_info *info)
+ {
+-	struct mtk_pmic_keys_info *info = data;
+ 	u32 key_deb, pressed;
+ 
+-	regmap_read(info->keys->regmap, info->regs->deb_reg, &key_deb);
++	if (regmap_read(info->keys->regmap, info->regs->deb_reg, &key_deb))
++		return;
+ 
+ 	key_deb &= info->regs->deb_mask;
+ 
+@@ -218,16 +231,36 @@ static irqreturn_t mtk_pmic_keys_irq_handler_thread(int irq, void *data)
+ 
+ 	dev_dbg(info->keys->dev, "(%s) key =%d using PMIC\n",
+ 		 pressed ? "pressed" : "released", info->keycode);
++}
++
++static irqreturn_t mtk_pmic_keys_irq_handler_thread(int irq, void *data)
++{
++	mtk_pmic_key_report(data);
+ 
+ 	return IRQ_HANDLED;
+ }
+ 
++static void mtk_pmic_keys_poll(struct input_dev *input_dev)
++{
++	struct mtk_pmic_keys *keys = input_get_drvdata(input_dev);
++	int index;
++
++	for (index = 0; index < MTK_PMIC_MAX_KEY_COUNT; index++) {
++		if (keys->keys[index].keys)
++			mtk_pmic_key_report(&keys->keys[index]);
++	}
++}
++
+ static int mtk_pmic_key_setup(struct mtk_pmic_keys *keys,
+ 		struct mtk_pmic_keys_info *info)
+ {
+ 	int ret;
+ 
+ 	info->keys = keys;
++	input_set_capability(keys->input_dev, EV_KEY, info->keycode);
++
++	if (keys->polled)
++		return 0;
+ 
+ 	ret = regmap_update_bits(keys->regmap, info->regs->intsel_reg,
+ 				 info->regs->intsel_mask,
+@@ -257,8 +290,6 @@ static int mtk_pmic_key_setup(struct mtk_pmic_keys *keys,
+ 		}
+ 	}
+ 
+-	input_set_capability(keys->input_dev, EV_KEY, info->keycode);
+-
+ 	return 0;
+ }
+ 
+@@ -304,6 +335,9 @@ static const struct of_device_id of_mtk_pmic_keys_match_tbl[] = {
+ 	}, {
+ 		.compatible = "mediatek,mt6323-keys",
+ 		.data = &mt6323_regs,
++	}, {
++		.compatible = "mediatek,mt6350-keys",
++		.data = &mt6350_regs,
+ 	}, {
+ 		.compatible = "mediatek,mt6331-keys",
+ 		.data = &mt6331_regs,
+@@ -350,6 +384,15 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 	}
+ 
++	keys->polled = !pmic_chip->irq_domain;
++	if (keys->polled) {
++		input_set_drvdata(input_dev, keys);
++		error = input_setup_polling(input_dev, mtk_pmic_keys_poll);
++		if (error)
++			return error;
++		input_set_poll_interval(input_dev, MTK_PMIC_KEYS_POLL_MS);
++	}
++
+ 	input_dev->name = "mtk-pmic-keys";
+ 	input_dev->id.bustype = BUS_HOST;
+ 	input_dev->id.vendor = 0x0001;
+@@ -366,12 +409,14 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
+ 	for_each_child_of_node_scoped(node, child) {
+ 		keys->keys[index].regs = &mtk_pmic_regs->keys_regs[index];
+ 
+-		keys->keys[index].irq =
+-			platform_get_irq_byname(pdev, irqnames[index]);
+-		if (keys->keys[index].irq < 0)
+-			return keys->keys[index].irq;
++		if (!keys->polled) {
++			keys->keys[index].irq =
++				platform_get_irq_byname(pdev, irqnames[index]);
++			if (keys->keys[index].irq < 0)
++				return keys->keys[index].irq;
++		}
+ 
+-		if (mtk_pmic_regs->key_release_irq) {
++		if (mtk_pmic_regs->key_release_irq && !keys->polled) {
+ 			keys->keys[index].irq_r = platform_get_irq_byname(pdev,
+ 									  irqnames_r[index]);
+ 
+@@ -388,7 +433,8 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
+ 			return error;
+ 		}
+ 
+-		if (of_property_read_bool(child, "wakeup-source"))
++		if (!keys->polled &&
++		    of_property_read_bool(child, "wakeup-source"))
+ 			keys->keys[index].wakeup = true;
+ 
+ 		error = mtk_pmic_key_setup(keys, &keys->keys[index]);
+@@ -405,7 +451,8 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
+ 		return error;
+ 	}
+ 
+-	mtk_pmic_keys_lp_reset_setup(keys, mtk_pmic_regs);
++	if (mtk_pmic_regs->pmic_rst_reg)
++		mtk_pmic_keys_lp_reset_setup(keys, mtk_pmic_regs);
+ 
+ 	platform_set_drvdata(pdev, keys);
+ 

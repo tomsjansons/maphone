@@ -1,0 +1,520 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:35:07 +0200
+Subject: [PATCH] power: supply: add MT6350 charging
+
+Without something feeding the PMIC's charging watchdog, the battery drains even on USB power.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/power/supply/Kconfig          |   7 +
+ drivers/power/supply/Makefile         |   1 +
+ drivers/power/supply/mt6350-charger.c | 469 ++++++++++++++++++++++++++
+ 3 files changed, 477 insertions(+)
+ create mode 100644 drivers/power/supply/mt6350-charger.c
+
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index ee7dc5f..a47ca75 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -705,6 +705,13 @@ config CHARGER_MP2629
+ 	  Battery charger. This driver provides Battery charger power management
+ 	  functions on the systems.
+ 
++config CHARGER_MT6350
++	bool "MediaTek MT6350 PMIC battery charging"
++	depends on MFD_MT6397 && IIO
++	help
++	  Say Y here to charge and measure the battery of a phone that uses the
++	  MediaTek MT6350 PMIC as its charger, as the Blackview A30 does.
++
+ config CHARGER_MT6360
+ 	tristate "Mediatek MT6360 Charger Driver"
+ 	depends on MFD_MT6360
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index f3c0d10..449e2a3 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -92,6 +92,7 @@ obj-$(CONFIG_CHARGER_MAX8971)	+= max8971_charger.o
+ obj-$(CONFIG_CHARGER_MAX8997)	+= max8997_charger.o
+ obj-$(CONFIG_CHARGER_MAX8998)	+= max8998_charger.o
+ obj-$(CONFIG_CHARGER_MP2629)	+= mp2629_charger.o
++obj-$(CONFIG_CHARGER_MT6350)	+= mt6350-charger.o
+ obj-$(CONFIG_CHARGER_MT6360)	+= mt6360_charger.o
+ obj-$(CONFIG_CHARGER_MT6370)	+= mt6370-charger.o
+ obj-$(CONFIG_CHARGER_QCOM_SMBB)	+= qcom_smbb.o
+diff --git a/drivers/power/supply/mt6350-charger.c b/drivers/power/supply/mt6350-charger.c
+new file mode 100644
+index 0000000..87e0468
+--- /dev/null
++++ b/drivers/power/supply/mt6350-charger.c
+@@ -0,0 +1,469 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Battery charging and measuring for phones with the MediaTek MT6350 PMIC and
++ * no other charger chip, written for the Blackview A30.
++ *
++ * The PMIC steers a transistor between USB power and the battery. It limits
++ * current and voltage by itself, but its watchdog stops the charging unless
++ * something feeds it every 4 seconds. So the battery drains without this driver,
++ * and a crashed kernel can't overcharge it.
++ *
++ * Register use, the battery's tables and the resistor values come from the
++ * vendor's kernel. The limits are stricter than the vendor's: it charges to
++ * 4.35 V and between -11 and 58 degrees.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/devm-helpers.h>
++#include <linux/iio/consumer.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/property.h>
++#include <linux/regmap.h>
++
++#define CHR_CON0		0x00
++#define  VCDT_HV_EN		BIT(0)
++#define  CSDAC_EN		BIT(3)
++#define  CHR_EN			BIT(4)
++#define  CHRDET			BIT(5)
++#define  VCDT_HV_DET		BIT(7)
++#define CHR_CON1		0x02
++#define  VCDT_HV_VTH		GENMASK(7, 4)
++#define   VCDT_HV_6500MV	10
++#define CHR_CON2		0x04
++#define  VBAT_CV_EN		BIT(1)
++#define  CS_EN			BIT(3)
++#define CHR_CON3		0x06
++#define  VBAT_CV_VTH		GENMASK(4, 0)
++#define   VBAT_CV_4200MV	0
++#define CHR_CON4		0x08
++#define  CS_VTH			GENMASK(3, 0)
++#define   CS_450MA		12
++#define CHR_CON6		0x0c
++#define  VBAT_OV_EN		BIT(0)
++#define  VBAT_OV_VTH		GENMASK(3, 1)
++#define   VBAT_OV_4300MV	1
++#define CHR_CON7		0x0e
++#define  BATON_EN		BIT(0)
++#define  BATON_HT_EN		BIT(1)
++#define CHR_CON10		0x14
++#define  PCHR_FLAG_EN		BIT(4)
++#define CHR_CON13		0x1a
++#define  CHRWDT_TD		GENMASK(3, 0)
++#define   CHRWDT_4S		0
++#define  CHRWDT_EN		BIT(4)
++#define  CHRWDT_WR		BIT(8)
++#define CHR_CON15		0x1e
++#define  CHRWDT_INT_EN		BIT(0)
++#define  CHRWDT_FLAG_WR		BIT(1)
++#define CHR_CON16		0x20
++#define  USBDL_RST		BIT(2)
++#define  USBDL_SET		BIT(3)
++#define CHR_CON20		0x28
++#define  CSDAC_STP_INC		GENMASK(2, 0)
++#define  CSDAC_STP_DEC		GENMASK(6, 4)
++#define CHR_CON21		0x2a
++#define  CSDAC_DLY		GENMASK(2, 0)
++#define  CSDAC_STP		GENMASK(6, 4)
++#define CHR_CON22		0x2c
++#define  LOW_ICH_DB		GENMASK(5, 0)
++#define CHR_CON23		0x2e
++#define  VCDT_MODE		BIT(1)
++#define  CSDAC_MODE		BIT(2)
++#define  HWCV_EN		BIT(6)
++#define  ULC_DET_EN		BIT(7)
++
++/* Every round, charging pauses for the last second to measure the battery. */
++#define ROUND_S			10
++
++#define FULL_MV			4120	/* near enough to 4200 to look for the end */
++#define FULL_MA			200	/* includes what the phone itself uses */
++#define FULL_ROUNDS		6
++#define FULL_MAX_ROUNDS		(3 * 3600 / ROUND_S)
++#define TOTAL_MAX_ROUNDS	(24 * 3600 / ROUND_S)
++#define TOO_HIGH_MV		4250	/* in case the PMIC's own limit fails */
++#define RECHARGE_MV		4050
++#define USB_MAX_MV		6500
++#define TEMP_MIN		0	/* tenths of a degree */
++#define TEMP_MAX		500
++#define TEMP_HYSTERESIS		30
++
++#define SENSE_MILLIOHM		200
++
++static const char * const status_names[] = {
++	[POWER_SUPPLY_STATUS_UNKNOWN] = "can't measure",
++	[POWER_SUPPLY_STATUS_CHARGING] = "charging",
++	[POWER_SUPPLY_STATUS_DISCHARGING] = "on battery",
++	[POWER_SUPPLY_STATUS_NOT_CHARGING] = "not charging",
++	[POWER_SUPPLY_STATUS_FULL] = "full",
++};
++
++enum { ADC_BATTERY, ADC_SENSE, ADC_TEMP, ADC_USB };
++static const char * const adc_names[] = {
++	"battery", "sense", "temperature", "usb",
++};
++
++struct point {
++	int x, y;
++};
++
++/* Thermistor: ohms to degrees */
++static const struct point ntc_table[] = {
++	{ 68237, -20 }, { 53650, -15 }, { 42506, -10 }, { 33892, -5 },
++	{ 27219, 0 }, { 22021, 5 }, { 17926, 10 }, { 14674, 15 },
++	{ 12081, 20 }, { 10000, 25 }, { 8315, 30 }, { 6948, 35 },
++	{ 5834, 40 }, { 4917, 45 }, { 4161, 50 }, { 3535, 55 }, { 3014, 60 },
++};
++
++/* Battery at rest and at 25 degrees: millivolts to percent. */
++static const struct point capacity_table[] = {
++	{ 4332, 100 }, { 4183, 89 }, { 4081, 80 }, { 3985, 70 }, { 3906, 59 },
++	{ 3825, 50 }, { 3790, 40 }, { 3776, 29 }, { 3753, 20 }, { 3674, 10 },
++	{ 3380, 0 },
++};
++
++struct mt6350_charger {
++	struct device *dev;
++	struct regmap *regmap;
++	struct iio_channel *adc[4];
++	struct power_supply *psy;
++	struct delayed_work work;
++
++	int second;		/* within the round */
++	int low_current_rounds, near_full_rounds, total_rounds;
++	bool charging;
++	bool full;
++	bool timed_out;		/* until USB is unplugged */
++	bool temp_bad;
++
++	/* For the power supply class */
++	int status;
++	int battery_mv, current_ma, temp, usb_mv;
++};
++
++/* Both tables fall in x. */
++static int lookup(const struct point *t, int count, int x, int scale)
++{
++	int i;
++
++	if (x >= t[0].x)
++		return t[0].y * scale;
++
++	for (i = 1; i < count; i++) {
++		if (x >= t[i].x)
++			return t[i].y * scale + (x - t[i].x) * scale *
++			       (t[i - 1].y - t[i].y) / (t[i - 1].x - t[i].x);
++	}
++
++	return t[count - 1].y * scale;
++}
++
++/* The thermistor sits below 16.9k to 1.8 V, next to a fixed 27k. */
++static int mv_to_temp(int mv)
++{
++	int both = mv < 1800 ? mv * 16900 / (1800 - mv) : 27000;
++	int ohm = INT_MAX;	/* no battery looks like a very cold one */
++
++	if (both < 27000)
++		ohm = div_u64((u64)both * 27000, 27000 - both);
++
++	return lookup(ntc_table, ARRAY_SIZE(ntc_table), ohm, 10);
++}
++
++/* The vendor writes even unchanged values, and some of these bits need it. */
++static void set(struct mt6350_charger *chr, u32 reg, u32 mask, u32 value)
++{
++	int ret = regmap_write_bits(chr->regmap, reg, mask, value);
++
++	if (ret)
++		dev_err_ratelimited(chr->dev, "write 0x%x failed: %d\n", reg, ret);
++}
++
++static void feed_watchdog(struct mt6350_charger *chr)
++{
++	set(chr, CHR_CON13, CHRWDT_TD, CHRWDT_4S);
++	set(chr, CHR_CON13, CHRWDT_WR, CHRWDT_WR);
++	set(chr, CHR_CON15, CHRWDT_INT_EN, CHRWDT_INT_EN);
++	set(chr, CHR_CON13, CHRWDT_EN, CHRWDT_EN);
++	set(chr, CHR_CON15, CHRWDT_FLAG_WR, CHRWDT_FLAG_WR);
++}
++
++static void stop_charging(struct mt6350_charger *chr)
++{
++	set(chr, CHR_CON0, CSDAC_EN, 0);
++	set(chr, CHR_CON0, CHR_EN, 0);
++	set(chr, CHR_CON23, HWCV_EN, 0);
++	set(chr, CHR_CON15, CHRWDT_INT_EN, 0);
++	set(chr, CHR_CON13, CHRWDT_EN, 0);
++	set(chr, CHR_CON15, CHRWDT_FLAG_WR, 0);
++	chr->charging = false;
++}
++
++static void start_charging(struct mt6350_charger *chr)
++{
++	/* Limits first */
++	feed_watchdog(chr);
++	set(chr, CHR_CON1, VCDT_HV_VTH, FIELD_PREP(VCDT_HV_VTH, VCDT_HV_6500MV));
++	set(chr, CHR_CON23, VCDT_MODE, 0);
++	set(chr, CHR_CON0, VCDT_HV_EN, VCDT_HV_EN);
++	set(chr, CHR_CON6, VBAT_OV_VTH, FIELD_PREP(VBAT_OV_VTH, VBAT_OV_4300MV));
++	set(chr, CHR_CON6, VBAT_OV_EN, VBAT_OV_EN);
++	set(chr, CHR_CON4, CS_VTH, CS_450MA);
++	set(chr, CHR_CON3, VBAT_CV_VTH, VBAT_CV_4200MV);
++
++	/* Leave the mode for charging an empty phone */
++	set(chr, CHR_CON16, USBDL_SET, 0);
++	set(chr, CHR_CON16, USBDL_RST, USBDL_RST);
++
++	set(chr, CHR_CON23, CSDAC_MODE, CSDAC_MODE);
++	set(chr, CHR_CON7, BATON_EN, BATON_EN);
++	set(chr, CHR_CON7, BATON_HT_EN, 0);
++	set(chr, CHR_CON23, ULC_DET_EN, ULC_DET_EN);
++	set(chr, CHR_CON22, LOW_ICH_DB, 1);
++
++	set(chr, CHR_CON21, CSDAC_DLY, 4);
++	set(chr, CHR_CON21, CSDAC_STP, FIELD_PREP(CSDAC_STP, 1));
++	set(chr, CHR_CON20, CSDAC_STP_INC, 1);
++	set(chr, CHR_CON20, CSDAC_STP_DEC, FIELD_PREP(CSDAC_STP_DEC, 2));
++	set(chr, CHR_CON2, CS_EN, CS_EN);
++	set(chr, CHR_CON23, HWCV_EN, HWCV_EN);
++	set(chr, CHR_CON2, VBAT_CV_EN, VBAT_CV_EN);
++	set(chr, CHR_CON0, CSDAC_EN, CSDAC_EN);
++	set(chr, CHR_CON10, PCHR_FLAG_EN, PCHR_FLAG_EN);
++	set(chr, CHR_CON0, CHR_EN, CHR_EN);
++	chr->charging = true;
++}
++
++/* While charging: is the battery nearly done? */
++static bool check_full(struct mt6350_charger *chr)
++{
++	int battery_uv, sense_uv, battery_mv;
++
++	if (++chr->total_rounds >= TOTAL_MAX_ROUNDS)
++		chr->timed_out = true;
++
++	if (iio_read_channel_processed_scale(chr->adc[ADC_BATTERY], &battery_uv, 1000) < 0 ||
++	    iio_read_channel_processed_scale(chr->adc[ADC_SENSE], &sense_uv, 1000) < 0) {
++		chr->current_ma = 0;
++		return false;	/* the next check of the battery stops charging */
++	}
++
++	battery_mv = battery_uv / 1000;
++	chr->current_ma = (sense_uv - battery_uv) / SENSE_MILLIOHM;
++
++	if (battery_mv >= FULL_MV) {
++		chr->near_full_rounds++;
++		if (chr->current_ma <= FULL_MA)
++			chr->low_current_rounds++;
++		else
++			chr->low_current_rounds = 0;
++	} else {
++		chr->low_current_rounds = 0;
++	}
++
++	return battery_mv >= TOO_HIGH_MV ||
++	       chr->low_current_rounds >= FULL_ROUNDS ||
++	       chr->near_full_rounds >= FULL_MAX_ROUNDS;
++}
++
++/* While not charging: measure, and say what to do next. */
++static int check_battery(struct mt6350_charger *chr)
++{
++	int slack = chr->temp_bad ? TEMP_HYSTERESIS : 0;
++	int temp_mv, usb_mv;
++	unsigned int con0;
++
++	if (regmap_read(chr->regmap, CHR_CON0, &con0) ||
++	    iio_read_channel_processed(chr->adc[ADC_BATTERY], &chr->battery_mv) < 0 ||
++	    iio_read_channel_processed(chr->adc[ADC_TEMP], &temp_mv) < 0 ||
++	    iio_read_channel_processed(chr->adc[ADC_USB], &usb_mv) < 0) {
++		dev_err_ratelimited(chr->dev, "can't measure, not charging\n");
++		return POWER_SUPPLY_STATUS_UNKNOWN;
++	}
++
++	chr->temp = mv_to_temp(temp_mv);
++	chr->usb_mv = usb_mv * (330 + 39) / 39;		/* voltage divider */
++	chr->temp_bad = chr->temp < TEMP_MIN + slack ||
++			chr->temp > TEMP_MAX - slack;
++
++	if (!(con0 & CHRDET)) {
++		chr->full = false;
++		chr->timed_out = false;
++		return POWER_SUPPLY_STATUS_DISCHARGING;
++	}
++
++	if (chr->temp_bad || chr->timed_out || (con0 & VCDT_HV_DET) ||
++	    chr->usb_mv >= USB_MAX_MV)
++		return POWER_SUPPLY_STATUS_NOT_CHARGING;
++
++	if (chr->full && chr->battery_mv >= RECHARGE_MV)
++		return POWER_SUPPLY_STATUS_FULL;
++
++	chr->full = false;
++	return POWER_SUPPLY_STATUS_CHARGING;
++}
++
++static void mt6350_charger_work(struct work_struct *work)
++{
++	struct mt6350_charger *chr =
++		container_of(work, struct mt6350_charger, work.work);
++	unsigned int con0;
++	int status;
++
++	if (chr->second == 0) {
++		status = check_battery(chr);
++		if (status == POWER_SUPPLY_STATUS_CHARGING) {
++			start_charging(chr);
++		} else {
++			stop_charging(chr);
++			chr->current_ma = 0;
++			chr->low_current_rounds = 0;
++			chr->near_full_rounds = 0;
++			chr->total_rounds = 0;
++		}
++
++		if (status != chr->status) {
++			dev_info(chr->dev, "%s: battery %d mV, %d degrees, USB %d mV\n",
++				 status_names[status], chr->battery_mv,
++				 chr->temp / 10, chr->usb_mv);
++			chr->status = status;
++			power_supply_changed(chr->psy);
++		}
++	} else if (chr->charging) {
++		if (regmap_read(chr->regmap, CHR_CON0, &con0) ||
++		    !(con0 & CHRDET) || (con0 & VCDT_HV_DET)) {
++			stop_charging(chr);
++		} else if (chr->second == ROUND_S - 1) {
++			if (!(con0 & CHR_EN))
++				dev_warn_ratelimited(chr->dev,
++						     "the PMIC stopped charging\n");
++			chr->full = check_full(chr);
++			stop_charging(chr);
++		} else {
++			feed_watchdog(chr);
++		}
++	}
++
++	chr->second = (chr->second + 1) % ROUND_S;
++	schedule_delayed_work(&chr->work, HZ);
++}
++
++static const enum power_supply_property mt6350_battery_properties[] = {
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_TEMP,
++};
++
++static int mt6350_battery_get_property(struct power_supply *psy,
++				       enum power_supply_property property,
++				       union power_supply_propval *value)
++{
++	struct mt6350_charger *chr = power_supply_get_drvdata(psy);
++
++	if (!chr->battery_mv)
++		return -ENODATA;	/* not measured yet */
++
++	switch (property) {
++	case POWER_SUPPLY_PROP_STATUS:
++		value->intval = chr->status;
++		return 0;
++	case POWER_SUPPLY_PROP_CAPACITY:
++		value->intval = lookup(capacity_table, ARRAY_SIZE(capacity_table),
++				       chr->battery_mv, 1);
++		return 0;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		value->intval = chr->battery_mv * 1000;
++		return 0;
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		/* From the charger. What the phone uses can't be measured. */
++		if (chr->status != POWER_SUPPLY_STATUS_CHARGING)
++			return -ENODATA;
++		value->intval = chr->current_ma * 1000;
++		return 0;
++	case POWER_SUPPLY_PROP_TEMP:
++		value->intval = chr->temp;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct power_supply_desc mt6350_battery_desc = {
++	.name = "battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = mt6350_battery_properties,
++	.num_properties = ARRAY_SIZE(mt6350_battery_properties),
++	.get_property = mt6350_battery_get_property,
++};
++
++static void mt6350_charger_shutdown(struct platform_device *pdev)
++{
++	struct mt6350_charger *chr = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&chr->work);
++	stop_charging(chr);
++}
++
++static int mt6350_charger_probe(struct platform_device *pdev)
++{
++	struct power_supply_config config = {};
++	struct device *dev = &pdev->dev;
++	struct mt6350_charger *chr;
++	int i, ret;
++
++	chr = devm_kzalloc(dev, sizeof(*chr), GFP_KERNEL);
++	if (!chr)
++		return -ENOMEM;
++
++	chr->dev = dev;
++	chr->regmap = dev_get_regmap(dev->parent->parent, NULL);
++	if (!chr->regmap)
++		return -ENODEV;
++
++	for (i = 0; i < ARRAY_SIZE(chr->adc); i++) {
++		chr->adc[i] = devm_iio_channel_get(dev, adc_names[i]);
++		if (IS_ERR(chr->adc[i]))
++			return dev_err_probe(dev, PTR_ERR(chr->adc[i]),
++					     "no ADC channel for %s\n", adc_names[i]);
++	}
++
++	config.drv_data = chr;
++	config.fwnode = dev_fwnode(dev);
++	chr->psy = devm_power_supply_register(dev, &mt6350_battery_desc, &config);
++	if (IS_ERR(chr->psy))
++		return PTR_ERR(chr->psy);
++
++	ret = devm_delayed_work_autocancel(dev, &chr->work, mt6350_charger_work);
++	if (ret)
++		return ret;
++
++	platform_set_drvdata(pdev, chr);
++	stop_charging(chr);	/* so the first measurement is a fair one */
++	schedule_delayed_work(&chr->work, HZ);
++
++	return 0;
++}
++
++static const struct of_device_id mt6350_charger_of_match[] = {
++	{ .compatible = "mediatek,mt6350-charger" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6350_charger_of_match);
++
++static struct platform_driver mt6350_charger_driver = {
++	.driver = {
++		.name = "mt6350-charger",
++		.of_match_table = mt6350_charger_of_match,
++		.suppress_bind_attrs = true,
++	},
++	.probe = mt6350_charger_probe,
++	.shutdown = mt6350_charger_shutdown,
++};
++module_platform_driver(mt6350_charger_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6350 PMIC battery charging");
++MODULE_LICENSE("GPL");

@@ -1,0 +1,61 @@
+/* Additions to kernel/blackview-a30.dts for the power chip, eMMC and backlight. */
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/iio/adc/mediatek,mt6323-auxadc.h>
+
+/ {
+	pwrap@1000f000 {
+		compatible = "mediatek,mt6580-pwrap";
+		reg = <0x1000f000 0x1000>;
+		reg-names = "pwrap";
+		interrupts = <GIC_SPI 108 IRQ_TYPE_LEVEL_HIGH>;
+
+		pmic {
+			compatible = "mediatek,mt6350";
+			interrupts-extended = <&pio 17 IRQ_TYPE_LEVEL_HIGH>;
+
+			pmic_adc: adc {
+				compatible = "mediatek,mt6323-auxadc";
+				#io-channel-cells = <1>;
+			};
+
+			keys {
+				compatible = "mediatek,mt6350-keys";
+
+				power {
+					linux,keycodes = <KEY_POWER>;
+				};
+
+				/* The "home" input is wired to Volume Down */
+				home {
+					linux,keycodes = <KEY_VOLUMEDOWN>;
+				};
+			};
+
+			power-controller {
+				compatible = "mediatek,mt6350-pwrc";
+			};
+
+			charger {
+				compatible = "mediatek,mt6350-charger";
+				io-channels = <&pmic_adc MT6323_AUXADC_BATSNS>,
+					      <&pmic_adc MT6323_AUXADC_ISENSE>,
+					      <&pmic_adc MT6323_AUXADC_BATON1>,
+					      <&pmic_adc MT6323_AUXADC_VCDT>;
+				io-channel-names = "battery", "sense", "temperature", "usb";
+			};
+
+			/* Anything listed here is switched off 30 seconds after boot
+			 * unless a driver uses it. Unlisted rails are never touched. */
+			pmic_regulators: regulators {
+				vibrator_supply: vibr {
+				};
+			};
+		};
+	};
+
+	vibrator {
+		compatible = "regulator-led";
+		label = "vibrator";
+		vled-supply = <&vibrator_supply>;
+	};
+};

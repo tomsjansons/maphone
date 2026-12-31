@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 03:35:07 +0200
+Subject: [PATCH] power: reset: mt6323: add MT6350
+
+Restarts if USB power keeps the chip on, as the vendor's kernel does.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/power/reset/mt6323-poweroff.c | 36 ++++++++++++++++++++++++++-
+ include/linux/mfd/mt6397/rtc.h        |  6 +++++
+ 2 files changed, 41 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/reset/mt6323-poweroff.c b/drivers/power/reset/mt6323-poweroff.c
+index 77653b2..b0400c9 100644
+--- a/drivers/power/reset/mt6323-poweroff.c
++++ b/drivers/power/reset/mt6323-poweroff.c
+@@ -20,8 +20,39 @@ struct mt6323_pwrc {
+ 	struct device *dev;
+ 	struct regmap *regmap;
+ 	u32 base;
++	bool mt6350;
+ };
+ 
++static void mt6350_rtc_write(struct mt6323_pwrc *pwrc, u32 reg, u32 value)
++{
++	unsigned int val;
++
++	regmap_write(pwrc->regmap, pwrc->base + reg, value);
++	regmap_write(pwrc->regmap, pwrc->base + RTC_WRTGR_MT6323, 1);
++	regmap_read_poll_timeout(pwrc->regmap, pwrc->base + RTC_BBPU, val,
++				 !(val & RTC_BBPU_CBUSY), MTK_RTC_POLL_DELAY_US,
++				 MTK_RTC_POLL_TIMEOUT);
++}
++
++/* The sequence and values are those of the vendor's kernel. */
++static int mt6350_do_pwroff(struct sys_off_data *data)
++{
++	struct mt6323_pwrc *pwrc = data->cb_data;
++
++	mt6350_rtc_write(pwrc, RTC_PROT, RTC_PROT_UNLOCK1);
++	mt6350_rtc_write(pwrc, RTC_PROT, RTC_PROT_UNLOCK2);
++	mt6350_rtc_write(pwrc, RTC_BBPU,
++			 RTC_BBPU_KEY | RTC_BBPU_AUTO | RTC_BBPU_PWREN);
++
++	mdelay(1000);
++
++	/* The chip can't switch off while it gets power over USB */
++	dev_emerg(pwrc->dev, "still on, is USB connected? Restarting\n");
++	emergency_restart();
++
++	return NOTIFY_DONE;
++}
++
+ static int mt6323_do_pwroff(struct sys_off_data *data)
+ {
+ 	struct mt6323_pwrc *pwrc = data->cb_data;
+@@ -65,11 +96,13 @@ static int mt6323_pwrc_probe(struct platform_device *pdev)
+ 	pwrc->base = res->start;
+ 	pwrc->regmap = mt6397_chip->regmap;
+ 	pwrc->dev = &pdev->dev;
++	pwrc->mt6350 = device_is_compatible(&pdev->dev, "mediatek,mt6350-pwrc");
+ 
+ 	ret = devm_register_sys_off_handler(pwrc->dev,
+ 					    SYS_OFF_MODE_POWER_OFF,
+ 					    SYS_OFF_PRIO_DEFAULT,
+-					    mt6323_do_pwroff,
++					    pwrc->mt6350 ? mt6350_do_pwroff :
++							   mt6323_do_pwroff,
+ 					    pwrc);
+ 	if (ret)
+ 		return dev_err_probe(pwrc->dev, ret, "failed to register power-off handler\n");
+@@ -79,6 +112,7 @@ static int mt6323_pwrc_probe(struct platform_device *pdev)
+ 
+ static const struct of_device_id mt6323_pwrc_dt_match[] = {
+ 	{ .compatible = "mediatek,mt6323-pwrc" },
++	{ .compatible = "mediatek,mt6350-pwrc" },
+ 	{},
+ };
+ MODULE_DEVICE_TABLE(of, mt6323_pwrc_dt_match);
+diff --git a/include/linux/mfd/mt6397/rtc.h b/include/linux/mfd/mt6397/rtc.h
+index f4da579..0c01e37 100644
+--- a/include/linux/mfd/mt6397/rtc.h
++++ b/include/linux/mfd/mt6397/rtc.h
+@@ -15,6 +15,8 @@
+ #include <linux/rtc.h>
+ 
+ #define RTC_BBPU               0x0000
++#define RTC_BBPU_PWREN         BIT(0)
++#define RTC_BBPU_AUTO          BIT(3)
+ #define RTC_BBPU_CBUSY         BIT(6)
+ #define RTC_BBPU_KEY            (0x43 << 8)
+ 
+@@ -64,6 +66,10 @@
+ #define RTC_AL_MTH_MASK        0x000f
+ #define RTC_AL_YEA_MASK        0x007f
+ 
++#define RTC_PROT               0x0036
++#define RTC_PROT_UNLOCK1       0x586a
++#define RTC_PROT_UNLOCK2       0x9136
++
+ #define RTC_PDN2               0x002e
+ #define RTC_PDN2_PWRON_ALARM   BIT(4)
+ 

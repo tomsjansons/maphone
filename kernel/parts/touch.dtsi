@@ -1,0 +1,55 @@
+/* Touch controller. The drawing area is what the stock driver reports. */
+&pio {
+	i2c1_pins: i2c1-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(59) | 1)>, <(MTK_PIN_NO(62) | 1)>;
+		};
+	};
+
+	touch_pins: touch-pins {
+		pins-interrupt {
+			pinmux = <(MTK_PIN_NO(5) | 6)>;
+			bias-pull-up;
+		};
+		pins-reset {
+			pinmux = <(MTK_PIN_NO(34) | 0)>;
+		};
+	};
+};
+
+&pmic_regulators {
+	/* 2.8 V. We never set it, only switch it on; check it reads 2.8 V first. */
+	touch_supply: vgp1 {
+	};
+};
+
+/ {
+	i2c@1100a000 {
+		compatible = "mediatek,mt6580-i2c";
+		reg = <0x1100a000 0x1000>, <0x11000200 0x80>;
+		interrupts = <GIC_SPI 41 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&topckgen CLK_TOP_I2C1>, <&topckgen CLK_TOP_APDMA>;
+		clock-names = "main", "dma";
+		clock-div = <10>;
+		clock-frequency = <400000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c1_pins>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		touchscreen@40 {
+			compatible = "silead,gsl968";
+			reg = <0x40>;
+			firmware-name = "gsl968-TOUCH_KIND.fw";
+			silead,coordinate-map = "gsl968-TOUCH_KIND.map";
+			touchscreen-size-x = <1132>;	/* its X axis runs down the screen */
+			touchscreen-size-y = <540>;
+			touchscreen-swapped-x-y;
+			pinctrl-names = "default";
+			pinctrl-0 = <&touch_pins>;
+			power-gpios = <&pio 34 GPIO_ACTIVE_HIGH>;
+			avdd-supply = <&touch_supply>;
+			/* No interrupt yet: it polls every 15 ms. */
+		};
+	};
+};

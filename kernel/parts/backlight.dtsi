@@ -1,0 +1,18 @@
+/* Backlight. */
+/ {
+	backlight_pwm: pwm@1100f000 {
+		compatible = "mediatek,mt8173-disp-pwm";
+		reg = <0x1100f000 0x1000>;
+		#pwm-cells = <2>;
+		clocks = <&topckgen CLK_TOP_PWM_MM>, <&topckgen CLK_TOP_PWM_MM>;
+		clock-names = "main", "mm";
+	};
+
+	backlight {
+		compatible = "pwm-backlight";
+		pwms = <&backlight_pwm 0 39385>;	/* 1024 steps, as the bootloader */
+		brightness-levels = <0 1023>;
+		num-interpolated-steps = <1023>;
+		default-brightness-level = <400>;
+	};
+};

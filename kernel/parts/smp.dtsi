@@ -1,0 +1,14 @@
+/* The other three cores. Leave this file out to run on one core. */
+/ {
+	cpus {
+		enable-method = "mediatek,mt6580-smp";
+	};
+
+	timer {
+		/*
+		 * Nothing sets the virtual timer's offset on cores 1 to 3, so use
+		 * the physical timer, as the stock kernel does.
+		 */
+		arm,cpu-registers-not-fw-configured;
+	};
+};

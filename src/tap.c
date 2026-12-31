@@ -43,8 +43,7 @@ static void put(int x, int y, uint32_t c)
 static void show(void)
 {
 	var.yoffset = 0;
-	if (ioctl(fb, FBIOPAN_DISPLAY, &var))
-		perror("FBIOPAN_DISPLAY");
+	ioctl(fb, FBIOPAN_DISPLAY, &var);	/* fails, and isn't needed, on the new kernel */
 }
 
 static void clear(void)
@@ -68,7 +67,8 @@ static void circle(int cx, int cy, uint32_t c)
 	show();
 }
 
-static int open_input(const char *wanted)
+/* Take the first device with one of two names: stock kernel, new kernel. */
+static int open_input(const char *wanted, const char *other)
 {
 	for (int i = 0; i < 16; i++) {
 		char path[32], name[64] = "";
@@ -76,11 +76,11 @@ static int open_input(const char *wanted)
 		int fd = open(path, O_RDONLY);
 		if (fd < 0)
 			continue;
-		if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && !strcmp(name, wanted))
+		if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && (!strcmp(name, wanted) || !strcmp(name, other)))
 			return fd;
 		close(fd);
 	}
-	fprintf(stderr, "no input device called %s\n", wanted);
+	fprintf(stderr, "no input device called %s or %s\n", wanted, other);
 	return -1;
 }
 
@@ -100,9 +100,24 @@ static void write_file(const char *path, const char *text)
 		close(fd);
 }
 
-int main(void)
+static int has_axis(int fd, int axis)
+{
+	unsigned long bits[ABS_CNT / (8 * sizeof(long)) + 1] = {0};
+	return ioctl(fd, EVIOCGBIT(EV_ABS, sizeof bits), bits) >= 0 &&
+	       bits[axis / (8 * sizeof(long))] >> axis % (8 * sizeof(long)) & 1;
+}
+
+static void tap(int *taps, int finger, int x, int y, const struct input_absinfo *ax,
+		const struct input_absinfo *ay)
 {
 	static const uint32_t palette[] = {0xff5c5c, 0xffb84d, 0xffe66d, 0x5ce08a, 0x4dc3ff, 0xb58cff};
+	int px = scale(x, ax, var.xres), py = scale(y, ay, var.yres);
+	circle(px, py, color(palette[(*taps)++ % 6]));
+	printf("tap %d: finger %d at %d,%d (raw %d,%d)\n", *taps, finger, px, py, x, y);
+}
+
+int main(void)
+{
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
 	fb = open("/dev/fb0", O_RDWR);
@@ -121,7 +136,11 @@ int main(void)
 		return 1;
 	}
 
-	struct pollfd in[2] = {{open_input("mtk-tpd"), POLLIN, 0}, {open_input("mtk-kpd"), POLLIN, 0}};
+	struct pollfd in[3] = {
+		{open_input("mtk-tpd", "silead_ts"), POLLIN, 0},
+		{open_input("mtk-kpd", "mt6779-keypad"), POLLIN, 0},
+		{open_input("mtk-pmic-keys", "mtk-pmic-keys"), POLLIN, 0},	/* new kernel only */
+	};
 	struct input_absinfo ax, ay;
 	if (in[0].fd < 0 || ioctl(in[0].fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) ||
 	    ioctl(in[0].fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay)) {
@@ -134,20 +153,42 @@ int main(void)
 	write_file("/sys/class/leds/lcd-backlight/brightness", "160");
 	puts("ready");
 
-	/* The driver lists every finger in each report: its number and position,
-	 * then SYN_MT_REPORT, and SYN_REPORT after the last one. A finger that was
-	 * not in the previous report is a new tap. */
+	/* Drivers report fingers in one of two ways. The old way lists every finger in
+	 * each report, with SYN_MT_REPORT after each one; a finger that was not in the
+	 * previous report is a new tap. The new way names a slot and says only what
+	 * changed; a tracking number other than -1 starts a new tap. */
+	int slots = has_axis(in[0].fd, ABS_MT_SLOT);
 	int before[MAX_FINGERS] = {0}, now[MAX_FINGERS] = {0};
+	int fx[MAX_FINGERS] = {0}, fy[MAX_FINGERS] = {0};
 	int id = 0, x = -1, y = -1, taps = 0;
-	while (poll(in, 2, -1) > 0 || errno == EINTR) {
+	while (poll(in, 3, -1) > 0 || errno == EINTR) {
 		struct input_event e;
-		if (in[1].revents & POLLIN && read(in[1].fd, &e, sizeof e) == sizeof e &&
-		    e.type == EV_KEY && e.value == 1 && (e.code == KEY_VOLUMEUP || e.code == KEY_VOLUMEDOWN)) {
-			puts("clear");
-			clear();
-		}
+		for (int i = 1; i < 3; i++)
+			if (in[i].revents & POLLIN && read(in[i].fd, &e, sizeof e) == sizeof e &&
+			    e.type == EV_KEY && e.value == 1 &&
+			    (e.code == KEY_VOLUMEUP || e.code == KEY_VOLUMEDOWN)) {
+				puts("clear");
+				clear();
+			}
 		if (!(in[0].revents & POLLIN) || read(in[0].fd, &e, sizeof e) != sizeof e)
 			continue;
+		if (slots) {
+			if (e.type == EV_ABS && e.code == ABS_MT_SLOT)
+				id = e.value >= 0 && e.value < MAX_FINGERS ? e.value : 0;
+			else if (e.type == EV_ABS && e.code == ABS_MT_TRACKING_ID)
+				now[id] = e.value >= 0;
+			else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_X)
+				fx[id] = e.value;
+			else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_Y)
+				fy[id] = e.value;
+			else if (e.type == EV_SYN && e.code == SYN_REPORT)
+				for (int i = 0; i < MAX_FINGERS; i++) {
+					if (now[i])
+						tap(&taps, i, fx[i], fy[i], &ax, &ay);
+					now[i] = 0;
+				}
+			continue;
+		}
 		if (e.type == EV_ABS && e.code == ABS_MT_TRACKING_ID) {
 			id = e.value;
 		} else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_X) {
@@ -157,11 +198,8 @@ int main(void)
 		} else if (e.type == EV_SYN && e.code == SYN_MT_REPORT) {
 			if (x >= 0 && y >= 0 && id >= 0 && id < MAX_FINGERS) {
 				now[id] = 1;
-				if (!before[id]) {
-					int px = scale(x, &ax, var.xres), py = scale(y, &ay, var.yres);
-					circle(px, py, color(palette[taps++ % 6]));
-					printf("tap %d: finger %d at %d,%d (raw %d,%d)\n", taps, id, px, py, x, y);
-				}
+				if (!before[id])
+					tap(&taps, id, x, y, &ax, &ay);
 			}
 			id = 0;
 			x = y = -1;
