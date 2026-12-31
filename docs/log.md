@@ -96,3 +96,14 @@
 - Looked for A30 kernel source and checked what Linux 7.4 has for MT6580. Wrote the
   plan in [new-kernel.md](new-kernel.md). Nothing built yet.
 - Drafted an email asking Blackview for the source. The user sends it.
+
+### Hands-free kernel testing, in progress
+- Restarting our system into fastboot works with no button presses, in 3 seconds.
+- Wrote `kernel/launcher.S`, which arms the hardware watchdog before the kernel
+  starts, and `scripts/try_kernel.py`, which flashes, starts and watches an image.
+- Flashed an image that freezes on purpose. The watchdog restarted the phone after
+  10 seconds, but the script missed the catch and the phone went on to Android,
+  which needs the user to get out of.
+- Proposed fix, not applied: set `boot-recovery` at the start of `para`, so every
+  missed restart comes back to `recovery` instead of Android. Undo by flashing
+  `backup/a30/full/para.bin`.

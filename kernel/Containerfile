@@ -1,0 +1,2 @@
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross gcc libc6-dev make flex bison bc libssl-dev libelf-dev python3 perl xz-utils lz4 zstd cpio kmod rsync device-tree-compiler qemu-system-arm git ccache >/dev/null && arm-linux-gnueabihf-gcc --version | head -1

@@ -1,0 +1,52 @@
+/* Runs before the kernel, straight from the phone's bootloader.
+ *
+ * 1. Starts the hardware watchdog, so a frozen kernel restarts the phone.
+ * 2. Paints a bar at the top of the screen, as a sign of life.
+ * 3. Starts the real kernel that follows, with our own device tree.
+ *
+ * The bootloader insists on finding a device tree it knows behind the kernel.
+ * So the stock one goes last and "end" below points to it, but we ignore it.
+ */
+	.arch armv7-a
+	.arm
+	.section .text
+	.globl _start
+_start:
+	.rept 8
+	nop
+	.endr
+	b	start
+	.word	0x016f2818		/* "this is an ARM Linux kernel" */
+	.word	0
+	.word	STOCK_DTB_OFFSET
+
+start:
+	cpsid	aif
+	ldr	r4, =0x10007000		/* watchdog */
+	ldr	r5, =((WATCHDOG_SECONDS * 64) << 5) | 0x8
+	str	r5, [r4, #4]		/* time limit */
+	ldr	r5, =0x1971
+	str	r5, [r4, #8]		/* start counting from zero */
+	ldr	r5, =0x22000015		/* on, reset the whole phone, no button needed */
+	str	r5, [r4, #0]
+	dsb
+
+	ldr	r4, =0xbf500000		/* screen memory set up by the bootloader */
+	ldr	r5, =2176 * 40		/* 40 lines */
+	ldr	r6, =0xff00ff00		/* green */
+1:	str	r6, [r4], #4
+	subs	r5, r5, #4
+	bne	1b
+	dsb
+
+#ifdef FREEZE
+2:	b	2b
+#else
+	mov	r0, #0
+	mvn	r1, #0
+	mov	r2, #0			/* the kernel finds its device tree behind itself */
+	b	kernel
+#endif
+	.ltorg
+	.balign 4096
+kernel:
