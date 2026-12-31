@@ -154,3 +154,8 @@
 - Checked by reading the display chip: 60 frames a second, only our picture shown.
 - The I/O errors for `mmcblk0boot0` and `boot1` at start are our write protection:
   reading those areas needs a switch command that it refuses.
+- The user pointed a USB webcam (`/dev/video2`, "GC21 Video") at the phone. Pictures of
+  it confirm the colours, no leftover text, and the backlight at 40, 400 and 1023.
+  With a fixed short exposure (`v4l2-ctl -c auto_exposure=1 -c exposure_time_absolute=100`)
+  the reflections disappear; set `auto_exposure=3` afterwards.
+- Ten taps were recorded and match the circles. No volume press was recorded yet.

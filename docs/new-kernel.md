@@ -7,11 +7,11 @@ one. It starts by itself at power on and runs `src/tap.c`.
 |---|---|
 | Four cores, timer, watchdog, restart | Works |
 | USB serial shell | Works, after fixing a lost packet in the USB driver |
-| Screen, through `simple-framebuffer` | Works, confirmed by eye. Colours were swapped; the fix is not yet confirmed |
-| Backlight | Accepts values; not yet confirmed by eye |
+| Screen, through `simple-framebuffer` | Works, colours confirmed by camera |
+| Backlight | Works, 40 to 1023 confirmed by camera |
 | Storage | Works, read only. `boot` and `vendor` match the backup |
 | Battery measuring and charging | Works, about 470 mA, up to 4.20 V |
-| Touch | Works: one tap gave one circle. Corners not yet tried |
+| Touch | Works: ten taps, ten circles, up to the left edge |
 | Volume and Power buttons | Devices are there; need a finger to confirm |
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
 | Memory | 512 of 2048 MB used, on purpose |
