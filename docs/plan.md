@@ -50,7 +50,7 @@ flash `backup/a30/critical/recovery.bin` to `recovery`.
 - [x] Draw to `fb0`, read touch events (`src/tap.c`)
 - [ ] Bigger root filesystem on `userdata`
 - [ ] Wi-Fi using the vendor firmware
-- [ ] Build our own 3.18 kernel, or try mainline
+- [ ] A current kernel, built small, see [new-kernel.md](new-kernel.md)
 
 ## Open questions
 - Does `reboot -f` go to Android or back to our system?

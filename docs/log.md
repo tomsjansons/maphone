@@ -91,3 +91,8 @@
   down). Nothing was changed in between, and the cause of the first misses is
   unknown. If it comes back, check the `mtk-kpd` and `pmic-eint` counts in
   `/proc/interrupts`.
+
+### Kernel research
+- Looked for A30 kernel source and checked what Linux 7.4 has for MT6580. Wrote the
+  plan in [new-kernel.md](new-kernel.md). Nothing built yet.
+- Drafted an email asking Blackview for the source. The user sends it.

@@ -19,5 +19,6 @@ root shell over USB. Nothing draws on the screen yet.
 - [docs/device.md](docs/device.md): what we know about the hardware and software
 - [docs/plan.md](docs/plan.md): steps, risks and open questions
 - [docs/backup.md](docs/backup.md): how the phone was backed up
+- [docs/new-kernel.md](docs/new-kernel.md): plan for replacing the stock kernel
 - [docs/log.md](docs/log.md): what was done, in order
 - [device-info/](device-info/): raw output from the phone, serial and IMEIs redacted

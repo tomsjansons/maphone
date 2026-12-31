@@ -62,6 +62,7 @@ kernel does, as root, and uses about 24 MB of the 1969 MB RAM.
 ### Screen and touch
 - `fb0` shows 540x1132 pixels, 32 bits each, 2176 bytes per line. It reports red at
   bit 0, green at 8, blue at 16 and alpha at 24
+- The bootloader reports the framebuffer at `0xbf500000`, 11 MB, already running
 - Set `/sys/class/leds/lcd-backlight/brightness` (0-255) for the backlight
 - Touch is `mtk-tpd`, in screen pixels (0-540, 0-1132). Each report lists every
   finger, ending with `SYN_MT_REPORT`, then `SYN_REPORT`
