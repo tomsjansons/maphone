@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Thu, 31 Dec 2026 08:50:56 +0200
+Subject: [PATCH] usb: musb: gadget: don't lose a packet that arrived before
+ its request
+
+If a packet comes in while the gadget has no OUT request queued,
+musb_g_rx() leaves it in the FIFO. The next request then went through
+musb_ep_restart(), which flushed the FIFO and so dropped the packet,
+although the host had already been told that it arrived.
+
+Seen with the ACM function on MT6580: every time the tty was throttled,
+512 bytes went missing.
+
+Read the waiting packet instead.
+---
+ drivers/usb/musb/musb_gadget.c | 18 ++++++++----------
+ 1 file changed, 8 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/usb/musb/musb_gadget.c b/drivers/usb/musb/musb_gadget.c
+index 016d3f3..4b833a5 100644
+--- a/drivers/usb/musb/musb_gadget.c
++++ b/drivers/usb/musb/musb_gadget.c
+@@ -1162,19 +1162,17 @@ void musb_free_request(struct usb_ep *ep, struct usb_request *req)
+  */
+ void musb_ep_restart(struct musb *musb, struct musb_request *req)
+ {
+-	u16 csr;
+-	void __iomem *epio = req->ep->hw_ep->regs;
+-
+ 	trace_musb_req_start(req);
+ 	musb_ep_select(musb->mregs, req->epnum);
+-	if (req->tx) {
++	/*
++	 * A packet may have arrived while no request was queued. It waits in the
++	 * FIFO and its interrupt is gone, so take it now. rxstate() does nothing
++	 * if there is none.
++	 */
++	if (req->tx)
+ 		txstate(musb, req);
+-	} else {
+-		csr = musb_readw(epio, MUSB_RXCSR);
+-		csr |= MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_P_WZC_BITS;
+-		musb_writew(epio, MUSB_RXCSR, csr);
+-		musb_writew(epio, MUSB_RXCSR, csr);
+-	}
++	else
++		rxstate(musb, req);
+ }
+ 
+ static int musb_ep_restart_resume_work(struct musb *musb, void *data)
