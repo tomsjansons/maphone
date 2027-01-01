@@ -16,7 +16,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 5 | All 2 GB of memory | done |
 | 6 | Touch through its interrupt instead of polling | done, finger test waits for the user |
 | 7 | Flashlight | done |
-| 8 | SD card slot | |
+| 8 | SD card slot | working |
 | 9 | Processor speed control and idle | |
 | 10 | Real screen driver: off, on, sleep | |
 | 11 | Graphics chip (Mali-400, `lima`) | |
