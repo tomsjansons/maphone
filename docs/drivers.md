@@ -9,8 +9,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 
 | # | Item | State |
 |---|---|---|
-| 1 | Processor temperature, and stopping before it overheats | working |
-| 2 | Clock that survives a restart (RTC in the power chip) | |
+| 1 | Processor temperature, and stopping before it overheats | done |
+| 2 | Clock that survives a restart (RTC in the power chip) | working |
 | 3 | USB networking to the laptop | |
 | 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | |
 | 5 | All 2 GB of memory | |
@@ -28,6 +28,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 17 | Mobile modem | |
 | 18 | Writing to internal storage, `userdata` only | |
 | 19 | Vibrator strength | |
+| 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | |
 
 ## Rules
 On top of those in `CLAUDE.md`:
@@ -116,4 +117,4 @@ the measured evidence; what is a guess; what needs the user.
 ## Waiting for the user
 Steps that need hands on the phone. Nothing else waits for these.
 
-- None yet.
+- **Power off:** unplug USB, run `poweroff`, and see that the phone stays off.
