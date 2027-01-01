@@ -1,0 +1,29 @@
+#!/bin/sh
+# Sleep until the Power button, plugging in the charger or an alarm wakes the phone.
+# Usage: suspend [SECONDS]
+#
+# SECONDS sets the alarm. With a cable in it is needed: USB goes off, so nobody could
+# wake the phone through it, and the battery isn't charged meanwhile.
+# The screen goes off first, because the Power button that wakes the phone also changes
+# the screen over, see /etc/acpid.conf.
+[ -e /sys/power/state ] || { echo "this kernel can't sleep" >&2; exit 1; }
+case $1 in *[!0-9]* | 0*) echo "usage: suspend [SECONDS]" >&2; exit 1 ;; esac
+alarm=/sys/class/rtc/rtc0/wakealarm
+[ ! -e /sys/class/graphics/fb0/blank ] || screen off
+
+# The kernel refuses if a button was pressed or a cable plugged in after the count was
+# read. Everything is checked and set after that, also when trying again.
+for try in 1 2 3; do
+	read -r count </sys/power/wakeup_count
+	read -r battery </sys/class/power_supply/battery/status
+	if [ -z "$1" ] && [ "$battery" != Discharging ]; then
+		echo "a cable is plugged in: say for how many seconds to sleep" >&2
+		exit 1
+	fi
+	echo 0 >$alarm
+	[ -z "$1" ] || echo "+$1" >$alarm || { echo "could not set the alarm" >&2; exit 1; }
+	{ echo "$count" >/sys/power/wakeup_count && echo freeze >/sys/power/state; } 2>/dev/null && slept=1 && break
+	sleep 1
+done
+echo 0 >$alarm
+[ -n "$slept" ] || { echo "the phone did not fall asleep, see dmesg" >&2; exit 1; }

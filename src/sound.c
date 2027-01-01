@@ -128,9 +128,11 @@ static void transfer(int fd, unsigned long request, int16_t *data, unsigned fram
 			continue;
 		if (errno == EINTR)
 			return;
-		if (errno != EPIPE)
+		/* Came too late, or the phone slept in between: start again */
+		if (errno != EPIPE && errno != ESTRPIPE)
 			fail("the sound stopped");
-		xruns++;	/* came too late: start again */
+		if (errno == EPIPE)
+			xruns++;
 		if (ioctl(fd, SNDRV_PCM_IOCTL_PREPARE) < 0)
 			fail("the sound stopped");
 	}
