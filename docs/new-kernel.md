@@ -17,7 +17,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | SD card slot | Ready, but no card was in it: nothing has been read or written yet. Empty slot, clock, pins, supplies and the card detect interrupt tested. Writing is allowed here and nowhere else. Up to 47 MHz at 3.3 V; the faster 1.8 V modes are left out. See [device.md](device.md#sd-card-slot) |
 | FAT32 and exFAT | Work, tried on images in memory. 68 KB of the kernel |
 | Battery measuring and charging | Works, about 470 mA, up to 4.20 V. Stops if the readings stand still |
-| Touch | Works: ten taps, ten circles, up to the left edge. Uses its interrupt, so nothing runs while nobody touches, and restarts the controller when it stops during a touch or crashes. The interrupt was tested without a hand; a real finger still to do. See [device.md](device.md#touch-controller) |
+| Touch | Works: ten taps, ten circles, up to the left edge. Uses its interrupt, so nothing runs while nobody touches, and restarts the controller when it stops during a touch or crashes. Tried with one and two fingers: 60 reports a second while a finger rests, none afterwards. See [device.md](device.md#touch-controller) |
 | Volume and Power buttons | Work: 13 of 13 presses counted, codes 115, 114 and 116 |
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
 | Memory | All of it: `free` shows 2016 MB, against 1969 under Android. Tested with eight patterns on four cores. One program can use about 1 GB. See [device.md](device.md#memory) |
@@ -33,7 +33,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Restart when a core is stuck | Works: one core that hangs, with or without interrupts, restarts the phone after 21 to 33 seconds. All four: after 30 |
 | Processor speed | Works: 334 to 1001 MHz by load, all four cores together. More needs a higher voltage, which we don't touch. See [device.md](device.md#processor-speed-and-idle) |
 | Idle | The processor's clock stops while all cores wait, which saves about 15 mA. The vendor's deeper states are left out |
-| Sleep | Works: `suspend`, or by itself with `autosleep`, which is off until the Power button has been tried by hand. About 43 mA asleep, an estimate: roughly two days from full, against 30 hours with only the screen off. Woken by the alarm and by made-up signals for the cable. The Power button switches the screen on afterwards, but no real press has woken it yet. See [device.md](device.md#sleep) |
+| Sleep | Works: `suspend`, or by itself a minute after the screen went off, if no cable is in. About 43 mA asleep, an estimate: roughly two days from full, against 30 hours with only the screen off. Woken by the Power button, the cable and the alarm, all tried by hand without the cable. See [device.md](device.md#sleep) |
 | Slowing down when hot | Works: processor and graphics chip get slower in steps from 62 °C |
 | Graphics chip | Works: `lima` with both pixel processors, 107 to 501 MHz by load, off while unused. A turning cube at 60 pictures a second. Programs need Mesa, which isn't in the image: see [gpu.md](gpu.md) to try it and [device.md](device.md#graphics-chip) |
 | Sound | Works: loudspeaker, earpiece and microphone, each checked by measuring tones. Headset: plug, microphone and button only tested with made-up signals. Volume can't go above Android's. 10 minutes under load without a gap. Run `sound`, see [sound.md](sound.md) and [device.md](device.md#sound) |

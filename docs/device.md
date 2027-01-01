@@ -37,7 +37,10 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
 - **Fastboot:** run `tools/venv/bin/python scripts/enter_fastboot.py`, then plug in
   the powered-off phone. Or `adb reboot bootloader` from Android.
 - **Buttons:** Volume Up + Power should open a boot menu, but the user never got it
-  to appear. Holding Power resets the phone over and over.
+  to appear.
+- **Holding Power** restarts the phone, also when it hangs. The screen goes dark at once, because a
+  press switches it off; the restart comes several seconds later. So keep holding until "Orange State"
+  shows. Holding on after that restarts it again and again.
 - **Recovery:** `fastboot oem reboot-recovery`. Works.
 - Every start shows an "Orange State" warning for 5 seconds.
 - `lk` decides the mode at `0x1f04` (load address `0x81e00000`). It checks, in order:
@@ -122,6 +125,12 @@ echo nameserver 9.9.9.9 >/etc/resolv.conf
 To undo: `sudo nft delete table ip maphone`, `sudo sysctl net.ipv4.ip_forward=0` (if it was
 0 before), and `ip route del default` on the phone. If nothing gets through, a firewall on
 the laptop is probably blocking forwarded traffic.
+
+**Starting without the cable.** The USB PHY can't measure by itself whether a cable is in. The bootloader
+forces that value, but only if it starts with a cable. So after a start without one, USB stayed dead until
+the next restart. `mediatek,force-vbus` in our device tree now does it always. To test that without
+pulling the cable, build with `COLD_USB=1`: the launcher then leaves the PHY as the bootloader does
+without a cable.
 
 ### Screen and touch
 - `fb0` shows 540x1132 pixels, 32 bits each, 2176 bytes per line. It reports red at
@@ -447,7 +456,7 @@ with their clock stopped. Memory stays on, so everything is still there afterwar
 | | |
 |---|---|
 | Go to sleep | `suspend`, or `suspend 600` to wake after 10 minutes at the latest |
-| By itself | `echo 60 >/etc/autosleep`: 60 seconds after the screen went off. 0, as it starts, is never. To keep it, change `rootfs/etc/autosleep` and build again |
+| By itself | 60 seconds after the screen went off, without a cable. `echo 0 >/etc/autosleep` switches that off until the next start, for example while something runs with the screen off. To keep another value, change `rootfs/etc/autosleep` and build again |
 | What wakes it | Power button, plugging the cable in or out, an alarm (`/sys/class/rtc/rtc0/wakealarm`). Not the volume buttons, touch or a headset |
 | The alarm | Is a time on the power chip's clock. Setting that clock later moves the alarm: an hour forward rings it an hour early |
 | With a cable in | `autosleep` never sleeps, `suspend` only with a number of seconds: USB is off, so the laptop can't wake it |

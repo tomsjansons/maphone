@@ -18,7 +18,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 3 | USB networking to the laptop | done |
 | 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | done |
 | 5 | All 2 GB of memory | done |
-| 6 | Touch through its interrupt instead of polling | done, finger test waits for the user |
+| 6 | Touch through its interrupt instead of polling | done |
 | 7 | Flashlight | done |
 | 8 | SD card slot | done, needs a card to test |
 | 9 | Processor speed control and idle | done up to 1001 MHz |
@@ -27,7 +27,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
 | 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: Wi-Fi first. 3.5 V is approved. See [radio.md](radio.md) |
 | 14 | USB host, for plugging in devices | hold: needs an adapter, a USB device and hands |
-| 15 | Suspend | done: suspend to idle. Power button and real cable wait for the user |
+| 15 | Suspend | done: suspend to idle, by itself after a minute with the screen off and no cable |
 | 16 | Cameras | |
 | 17 | Mobile modem | |
 | 18 | Writing to internal storage, `userdata` only | working. Approved |
@@ -36,6 +36,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 21 | A terminal and keyboard on the screen | after 15, 18 and 13 |
 | 22 | A full Linux (packages, users) on `userdata`, started from our RAM disk | after 18 |
 | 23 | No way back into Android by accident: our system in `boot` too | after 22 |
+| 24 | Battery: "full" shows about 84%. Charging ends below 200 mA at 4.18 V, and the scale goes to 4.2 V at rest | small, any time |
 
 ## Rules
 On top of those in `CLAUDE.md`:
@@ -133,27 +134,6 @@ the measured evidence; what is a guess; what needs the user.
 ## Waiting for the user
 Steps that need hands on the phone. Nothing else waits for these.
 
-- **Power off:** unplug USB, run `poweroff`, and see that the phone stays off.
-- **Movement, light and proximity:** open a shell on the phone
-  (`nc -t 10.213.77.1 23`) and run `sensors`. It shows a new line five times a second;
-  Ctrl+C stops it.
-  - Hold the phone upright, then on its left edge, then upside down, then flat with the
-    screen up and with it down. The words must match, with about 9.8 on that axis.
-  - Shine a lamp on the top of the screen: the light value must rise a lot.
-  - Put a finger on the glass next to the earpiece: "far" must become "NEAR". Note the
-    highest number, and the distance at which it changes.
-- **Touch through its interrupt:** open a shell on the phone as above, with the drawing
-  program on the screen as usual.
-  - Run `grep gsl968 /proc/interrupts` twice without touching: the number must not change.
-  - Tap once and run it again: about 5 to 15 more. Hold a finger still for 10 seconds: about
-    600 more.
-  - Tap all over the screen, drag slowly and fast, draw with two fingers and lift them one
-    after the other, and drag off each edge of the screen. No line may go on after
-    the finger is gone, and the next tap must start a new one.
-  - Hold a finger still for 10 seconds: note if the mark is interrupted. A simulated finger
-    was lost for 0.2 seconds after 2 seconds, with polling too.
-  - If touch is worse than before, delete the `interrupts-extended` line in
-    `kernel/parts/touch.dtsi` and build again: then it polls as before.
 - **Torch:** open a shell on the phone as above and look at its back.
   - Run `torch 1`, then Ctrl+C; the same with 2 and 3. Each must be brighter than the one
     before, and steady.
@@ -187,25 +167,10 @@ Steps that need hands on the phone. Nothing else waits for these.
 - **Faster processor, a decision:** 1300 MHz instead of 1001 needs 1.31 V instead of 1.15 V on a
   supply that the whole chip shares. Android does that. It means more heat and a good deal of
   work, see [device.md](device.md#more-than-1001-mhz). Not recommended for now.
-- **Power button and screen:** press Power briefly, then for about a second, a few times each:
-  every press must switch the screen off or on once. With the screen off, the volume buttons
-  must not wake it. Look for flicker when it comes on, which the webcam can't show.
-- **Sleep:** never tried with a finger or without the cable. Do it while you can hold Power for a restart.
-  1. Open a shell as above and run `setsid sh -c 'sleep 20; suspend 120' &`, then pull the cable out within 20 seconds.
-     The screen goes dark.
-  2. After half a minute press Power briefly: the screen must come on within a second. If it doesn't, it
-     wakes by itself after 2 minutes, with the screen off. Pulling or plugging in the cable wakes it too.
-  3. Repeat it, but plug the cable in instead of pressing Power. The shell must come back within a few
-     seconds. The volume buttons and touching the screen must not wake it.
-  4. If all that works, switch on sleeping by itself: change the 0 in `rootfs/etc/autosleep` to 60 and
-     build again, or try it first with `echo 60 >/etc/autosleep`. Then the screen off for a minute without
-     a cable means asleep.
-  5. Leave it asleep overnight without the cable, and compare
-     `cat /sys/class/power_supply/battery/voltage_now` before and after. That is the real test of
-     [how long the battery lasts](device.md#current-while-asleep).
-- **USB cable:** with our system running, pull the cable out, wait 10 seconds and put it back.
-  The shell and the network must come back within a few seconds. If not, hold Power until the
-  phone restarts.
+- **A night asleep:** charge the phone, note `cat /sys/class/power_supply/battery/voltage_now`, pull the
+  cable, press Power so that the screen goes off, and leave it overnight. In the morning plug it in and
+  read the voltage at once. That is the real test of
+  [how long the battery lasts](device.md#current-while-asleep).
 - **Graphics:** run `scripts/gpu_test.sh` and then the cube from [gpu.md](gpu.md), to see it move.
 - **Sound with a headset:** needs one with a microphone and a button. Open a shell on the phone
   as above. Everything here starts quiet; **put the headset on only after step 2**.
