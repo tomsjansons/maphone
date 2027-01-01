@@ -672,3 +672,10 @@
   Not provoked. The charger's check for a frozen ADC, added earlier, was reviewed too. Known
   gap: it only looks while charging. If the ADC freezes with a full battery, the phone may
   not start charging again. It can't overcharge that way.
+
+### A plan for maphOS
+- New: `roadmap/`, with a master plan and a file for each task. Only documents, no code, and nothing
+  on the phone.
+- New rule for all code but the kernel, in `CLAUDE.md`: modules with a README, a pure core and fuzzing.
+- Tried on the laptop for it: Alpine in a container, and the small model Needle with Latvian commands. Results are in
+  [the master plan](../roadmap/masterplan.md#what-we-measured).

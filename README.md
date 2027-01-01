@@ -24,6 +24,7 @@ draws a circle where you tap. The phone starts it by itself. See
 - [docs/gpu.md](docs/gpu.md): trying the graphics chip, with a turning cube
 - [docs/drivers.md](docs/drivers.md): the queue of missing drivers and how they get done
 - [docs/log.md](docs/log.md): what was done, in order
+- [roadmap/masterplan.md](roadmap/masterplan.md): maphOS, the phone system planned on top of all this
 - [device-info/](device-info/): raw output from the phone, serial and IMEIs redacted
 
 ## Licence
