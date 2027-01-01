@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 08:25:41 +0200
+Subject: [PATCH] clk: mediatek: mt6580: stop the processor's clock while all
+ cores are idle
+
+The same three settings as the vendor's kernel (dcm_armcore(), mode 1). On the
+Blackview A30 this saves about 15 mA from the battery when idle at 1001 MHz.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/mediatek/clk-mt6580.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index fd10c81..2963e40 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -285,8 +285,13 @@ static int clk_mt6580_topck_probe(struct platform_device *pdev)
+ #define  CPU_MUX_MAINPLL	3	/* half of it, 750 MHz */
+ #define TOP_CKDIV1		0x008
+ #define  CPU_DIV		GENMASK(4, 0)
++#define INFRA_TOPCKGEN_DCMCTL	0x010
++#define  CPU_GATE_MODE2		GENMASK(2, 1)
++#define INFRA_TOPCKGEN_DCMDBC	0x014
++#define  CPU_GATE_MODE1		BIT(0)
+ #define INFRA_RSVD1		0xa00
+ #define  CPU_MAINPLL_OFF	BIT(1)
++#define  CPU_PLL_GATE		BIT(2)
+ 
+ /* Bits 4:3 choose quarters, fifths or sixths, and bits 2:0 how many of them to drop. */
+ static const struct {
+@@ -422,6 +427,14 @@ static int clk_mt6580_infracfg_probe(struct platform_device *pdev)
+ 	/* Needed for every change, so leave it on. The bootloader does too. */
+ 	regmap_clear_bits(cpu->regmap, INFRA_RSVD1, CPU_MAINPLL_OFF);
+ 
++	/*
++	 * Let the hardware stop the clock while all cores wait for an interrupt. The
++	 * bootloader leaves this off; the vendor's kernel turns "mode 1" on for good.
++	 */
++	regmap_set_bits(cpu->regmap, INFRA_TOPCKGEN_DCMDBC, CPU_GATE_MODE1);
++	regmap_clear_bits(cpu->regmap, INFRA_TOPCKGEN_DCMCTL, CPU_GATE_MODE2);
++	regmap_set_bits(cpu->regmap, INFRA_RSVD1, CPU_PLL_GATE);
++
+ 	cpu->hw.init = &init;
+ 	ret = devm_clk_hw_register(dev, &cpu->hw);
+ 	if (ret)

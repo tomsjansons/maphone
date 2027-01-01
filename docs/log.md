@@ -453,3 +453,30 @@
   writing after `blockdev --setrw`.
 - `scripts/build_kernel.sh` warns when `build/linux` has changes that aren't in
   `kernel/patches`.
+
+### Processor speed and idle on Linux 7.4
+- New: a clock for the processor in our clock driver, and `kernel/parts/cpufreq.dtsi`. The rest
+  is Linux's own (`cpufreq-dt`, `schedutil`, thermal). Facts and registers are in
+  [device.md](device.md#processor-speed-and-idle).
+- **No voltage was changed.** `vproc` was read: 1.15 V. At that the stock kernel's table allows
+  1001 MHz at most, so the three higher speeds are left out.
+- **Speed**, measured with `src/cpuspeed.c` on each of the four cores: 333.2, 499.8, 666.4, 833.0
+  and 999.7 MHz. The program itself shows 0.13% too little. All twelve settings of the divider
+  were tried by hand first.
+- **By load:** in 30 idle seconds 92% of the time at 334 MHz, 7% at 1001, with 40 changes. With
+  all four cores busy it stays at 1001.
+- **When hot**, with made-up temperatures and four busy cores: 1001 MHz at 61 °C, 834 at 62.5,
+  667 at 63.5, 501 at 64.5 (499.8 measured), 667 again at 61, and 1001 at 59.5.
+- **Power:** about 15 mA less when idle, because the clock now stops while all cores wait. No
+  saving with four busy cores. The table and the method are in device.md.
+- **30 minutes of changing load**, all at the same time: 1.5 million speed changes, partly at
+  random and partly by `schedutil`; the memory test 18 times; `vendor` read 41 times, always
+  with the backup's checksum; 302 rounds of 40 MB over the network and back, all identical,
+  15.0 MB/s to the phone and 13.6 from it. No errors, no stalls, no restart. Hottest 58.4 °C. The
+  phone's clock stayed within 0.02 seconds of the laptop's.
+- For these tests only: a switch to stop charging, direct access to registers, made-up
+  temperatures and choosing speeds by hand. None of it is in the finished image.
+- Deeper idle states are not added. What they would take is in device.md.
+- Four cores, sensors, charging, network, eMMC and backlight work, and the touch and button
+  drivers load. No new errors in `dmesg`. Both emulator tests pass. The kernel grew by 23 KB to
+  1778 KB.

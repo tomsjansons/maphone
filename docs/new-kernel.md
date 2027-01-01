@@ -29,7 +29,9 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Coming back after a crash | Works: a watchdog restart returns to our system instead of Android, see [device.md](device.md#getting-into-each-mode) |
 | Stopping when too hot | Works: powers off at 100 °C, like Android. With USB plugged in it restarts instead. Real power off without USB not tried |
 | Restart by hardware when too hot | Not yet. If the kernel hangs or the sensor fails, nothing watches the temperature; a hang still ends with the 30 second watchdog |
-| Slowing down when hot | Not yet, needs processor speed control. The limit for it, 62 °C, is in the device tree |
+| Processor speed | Works: 334 to 1001 MHz by load, all four cores together. More needs a higher voltage, which we don't touch. See [device.md](device.md#processor-speed-and-idle) |
+| Idle | The processor's clock stops while all cores wait, which saves about 15 mA. The vendor's deeper states are left out |
+| Slowing down when hot | Works: slower in steps from 62 °C. Tried with a made-up temperature |
 | Wi-Fi, Bluetooth, modem, GPU, sound, cameras | Not planned so far |
 | Real screen driver (off and on, sleep) | Not started |
 

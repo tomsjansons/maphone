@@ -44,8 +44,8 @@
 			thermal-sensors = <&thermal>;
 
 			trips {
-				/* Where Android starts to slow the processor down. Nothing
-				 * happens here until there is speed control. */
+				/* Where Android starts to slow the processor down. In
+				 * cpufreq.dtsi this does the same. */
 				cpu_passive: passive {
 					temperature = <62000>;
 					hysteresis = <2000>;

@@ -1,0 +1,217 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 08:25:41 +0200
+Subject: [PATCH] clk: mediatek: mt6580: add the processor's clock
+
+One divider for all four cores, behind the PLL. The PLL keeps the bootloader's
+rate, so there is nothing to wait for and no risk of running too fast: 1001 MHz
+is the highest the vendor's table allows at the bootloader's 1.15 V.
+
+Register use and the order of the steps are from MediaTek's 3.18 kernel
+(mt_cpufreq.c), and the phone's own kernel does the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/mediatek/clk-mt6580.c | 176 ++++++++++++++++++++++++++++++
+ 1 file changed, 176 insertions(+)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index 14f399f..fd10c81 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -9,8 +9,11 @@
+  * marked CLK_IS_CRITICAL.
+  */
+ 
++#include <linux/bitfield.h>
+ #include <linux/clk-provider.h>
++#include <linux/delay.h>
+ #include <linux/err.h>
++#include <linux/math64.h>
+ #include <linux/mfd/syscon.h>
+ #include <linux/mod_devicetable.h>
+ #include <linux/platform_device.h>
+@@ -271,6 +274,164 @@ static int clk_mt6580_topck_probe(struct platform_device *pdev)
+ 	return mtk_clk_simple_probe(pdev);
+ }
+ 
++/*
++ * The processor's clock: a mux, and behind it a divider that all four cores share. The
++ * PLL's own rate stays as the bootloader set it. It is the highest the vendor allows at
++ * the voltage the bootloader sets, and the divider alone gives all lower speeds.
++ */
++#define TOP_CKMUXSEL		0x000
++#define  CPU_MUX		GENMASK(3, 2)
++#define  CPU_MUX_ARMPLL		1
++#define  CPU_MUX_MAINPLL	3	/* half of it, 750 MHz */
++#define TOP_CKDIV1		0x008
++#define  CPU_DIV		GENMASK(4, 0)
++#define INFRA_RSVD1		0xa00
++#define  CPU_MAINPLL_OFF	BIT(1)
++
++/* Bits 4:3 choose quarters, fifths or sixths, and bits 2:0 how many of them to drop. */
++static const struct {
++	u8 sel, num, den;
++} mt6580_cpu_divs[] = {
++	{ 0x08, 1, 1 },
++	{ 0x19, 5, 6 },
++	{ 0x11, 4, 5 },
++	{ 0x09, 3, 4 },
++	{ 0x1a, 4, 6 },
++	{ 0x12, 3, 5 },
++	{ 0x0a, 2, 4 },
++	{ 0x13, 2, 5 },
++	{ 0x1c, 2, 6 },
++	{ 0x0b, 1, 4 },
++	{ 0x14, 1, 5 },
++	{ 0x1d, 1, 6 },
++};
++
++struct mt6580_cpu_clk {
++	struct clk_hw hw;
++	struct regmap *regmap;
++};
++
++static unsigned long mt6580_cpu_div_rate(unsigned long parent_rate, int i)
++{
++	return div_u64((u64)parent_rate * mt6580_cpu_divs[i].num,
++		       mt6580_cpu_divs[i].den);
++}
++
++static int mt6580_cpu_find_div(unsigned long rate, unsigned long parent_rate)
++{
++	unsigned long diff, best_diff = ULONG_MAX;
++	int i, best = 0;
++
++	for (i = 0; i < ARRAY_SIZE(mt6580_cpu_divs); i++) {
++		diff = abs_diff(rate, mt6580_cpu_div_rate(parent_rate, i));
++		if (diff < best_diff) {
++			best_diff = diff;
++			best = i;
++		}
++	}
++
++	return best;
++}
++
++static unsigned long mt6580_cpu_recalc_rate(struct clk_hw *hw,
++					    unsigned long parent_rate)
++{
++	struct mt6580_cpu_clk *cpu = container_of(hw, struct mt6580_cpu_clk, hw);
++	int i;
++	u32 sel;
++
++	regmap_read(cpu->regmap, TOP_CKDIV1, &sel);
++	sel = FIELD_GET(CPU_DIV, sel);
++
++	for (i = 0; i < ARRAY_SIZE(mt6580_cpu_divs); i++)
++		if (mt6580_cpu_divs[i].sel == sel)
++			return mt6580_cpu_div_rate(parent_rate, i);
++
++	return parent_rate;	/* 0 from the bootloader: not divided */
++}
++
++static int mt6580_cpu_determine_rate(struct clk_hw *hw,
++				     struct clk_rate_request *req)
++{
++	int i = mt6580_cpu_find_div(req->rate, req->best_parent_rate);
++
++	req->rate = mt6580_cpu_div_rate(req->best_parent_rate, i);
++
++	return 0;
++}
++
++static int mt6580_cpu_set_rate(struct clk_hw *hw, unsigned long rate,
++			       unsigned long parent_rate)
++{
++	struct mt6580_cpu_clk *cpu = container_of(hw, struct mt6580_cpu_clk, hw);
++	int i = mt6580_cpu_find_div(rate, parent_rate);
++
++	/*
++	 * As the vendor does: change the divider while running from MAINPLL, which is
++	 * slow enough for every setting. The vendor then waits 20 us for the PLL. Ours
++	 * doesn't change, so only make sure that the mux has switched.
++	 */
++	regmap_update_bits(cpu->regmap, TOP_CKMUXSEL, CPU_MUX,
++			   FIELD_PREP(CPU_MUX, CPU_MUX_MAINPLL));
++	udelay(1);
++	regmap_update_bits(cpu->regmap, TOP_CKDIV1, CPU_DIV,
++			   FIELD_PREP(CPU_DIV, mt6580_cpu_divs[i].sel));
++	regmap_update_bits(cpu->regmap, TOP_CKMUXSEL, CPU_MUX,
++			   FIELD_PREP(CPU_MUX, CPU_MUX_ARMPLL));
++
++	return 0;
++}
++
++static const struct clk_ops mt6580_cpu_ops = {
++	.recalc_rate	= mt6580_cpu_recalc_rate,
++	.determine_rate	= mt6580_cpu_determine_rate,
++	.set_rate	= mt6580_cpu_set_rate,
++};
++
++static int clk_mt6580_infracfg_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct clk_init_data init = {
++		.name = "cpu",
++		.ops = &mt6580_cpu_ops,
++		.parent_names = (const char *[]){ "armpll" },
++		.num_parents = 1,
++		.flags = CLK_IS_CRITICAL | CLK_GET_RATE_NOCACHE,
++	};
++	struct clk_hw_onecell_data *clk_data;
++	struct mt6580_cpu_clk *cpu;
++	u32 mux;
++	int ret;
++
++	clk_data = mtk_devm_alloc_clk_data(dev, CLK_INFRA_NR_CLK);
++	if (!clk_data)
++		return -ENOMEM;
++
++	cpu = devm_kzalloc(dev, sizeof(*cpu), GFP_KERNEL);
++	if (!cpu)
++		return -ENOMEM;
++
++	cpu->regmap = device_node_to_regmap(dev->of_node);
++	if (IS_ERR(cpu->regmap))
++		return PTR_ERR(cpu->regmap);
++
++	regmap_read(cpu->regmap, TOP_CKMUXSEL, &mux);
++	if (FIELD_GET(CPU_MUX, mux) != CPU_MUX_ARMPLL)
++		return dev_err_probe(dev, -EINVAL, "the processor doesn't use its PLL\n");
++
++	/* Needed for every change, so leave it on. The bootloader does too. */
++	regmap_clear_bits(cpu->regmap, INFRA_RSVD1, CPU_MAINPLL_OFF);
++
++	cpu->hw.init = &init;
++	ret = devm_clk_hw_register(dev, &cpu->hw);
++	if (ret)
++		return ret;
++
++	clk_data->hws[CLK_INFRA_CPU] = &cpu->hw;
++
++	return devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, clk_data);
++}
++
+ static const struct of_device_id of_match_clk_mt6580_apmixed[] = {
+ 	{ .compatible = "mediatek,mt6580-apmixedsys" },
+ 	{ /* sentinel */ }
+@@ -300,3 +461,18 @@ static struct platform_driver clk_mt6580_topck_drv = {
+ 	},
+ };
+ builtin_platform_driver(clk_mt6580_topck_drv);
++
++static const struct of_device_id of_match_clk_mt6580_infracfg[] = {
++	{ .compatible = "mediatek,mt6580-infracfg" },
++	{ /* sentinel */ }
++};
++
++static struct platform_driver clk_mt6580_infracfg_drv = {
++	.probe = clk_mt6580_infracfg_probe,
++	.driver = {
++		.name = "clk-mt6580-infracfg",
++		.of_match_table = of_match_clk_mt6580_infracfg,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(clk_mt6580_infracfg_drv);

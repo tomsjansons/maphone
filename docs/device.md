@@ -264,6 +264,116 @@ first (MSDC0, `0x11120000`).
   moved up by its position in the line modulo 10, within the 91 characters from space on.
   The 117 and 100 are also the first two built into the stock kernel.
 
+## Processor speed and idle
+Four Cortex-A7 cores that share one clock and one supply, so they always run at the same speed.
+
+| | |
+|---|---|
+| Speeds | 334, 501, 667, 834 and 1001 MHz. Follows the load (`schedutil`) |
+| State | `/sys/devices/system/cpu/cpufreq/policy0/`: `scaling_cur_freq`, `scaling_max_freq` to limit it |
+| Supply | 1.15 V, `vproc`. Set by the bootloader, never changed by us |
+| Clock | ARMPLL at 1001 MHz, then a divider. Only the divider changes |
+| When hot | One step slower at a time from 62 °C, all limits off again below 60 °C |
+
+- **Clock registers**, in `infracfg` at `0x10001000`. The use of each bit is from the vendor's
+  3.18 source, and the stock kernel on this phone does the same.
+
+  | Register | |
+  |---|---|
+  | `+0x000` bits 3:2 | Source: 0 = 26 MHz, 1 = ARMPLL, 2 = UNIVPLL, 3 = MAINPLL / 2 (750 MHz) |
+  | `+0x008` bits 4:0 | Divider, behind the source. Bits 4:3: 1 = quarters, 2 = fifths, 3 = sixths. Bits 2:0: how many of them to drop. 8 = full speed |
+  | `+0xa00` bits 2:0 | Gate for ARMPLL when idle, MAINPLL off, UNIVPLL off |
+  | `+0x014` bit 0, `+0x010` bits 2:1 | Stop the clock while idle, two variants |
+
+- **To change speed:** source to MAINPLL, set the divider, source back to ARMPLL. Linux's own
+  timer comes from timer 6 at 13 MHz and doesn't notice.
+- 167 and 250 MHz also work, but are left out. At the same voltage a slower core needs about
+  as much energy for the same work, so below 334 MHz there is nothing to gain.
+
+### More than 1001 MHz
+Not done: **it needs a higher voltage.** The table in this phone's stock kernel, the only one
+in it:
+
+| MHz | Voltage |
+|---|---|
+| 1300 | 1.30625 V |
+| 1209 | 1.225 V |
+| 1105 | 1.19375 V |
+| 1001 and below | 1.15 V |
+
+What it would take, from the vendor's source and the stock kernel, none of it tried:
+
+- **The supply is shared.** `vproc` is also the supply of the rest of the chip: the vendor's
+  code for processor speed writes power chip register `0x220` and calls it "VCORE". The
+  processor can't be raised alone.
+- Voltage = 0.7 V + 6.25 mV x value. 1.15 V is 72, 1.30625 V is 97, which is also the vendor's
+  upper limit. The vendor never goes below 1.15 V for a lower speed, so there is nothing to
+  save in that direction either.
+- **Order:** up: voltage first, wait 1 µs for each 12.5 mV plus 5 µs, then speed. Down: speed
+  first, then voltage.
+- ARMPLL itself has to change, in steps through the vendor's frequency hopping circuit
+  (`mt_dfs_armpll`). Our kernel doesn't drive that circuit.
+- The vendor also measures each chip at start ("PTP-OD") and adjusts the table between 1.15
+  and 1.30625 V. Without that the full table values would have to be used.
+- Heat: at 1001 MHz four busy cores reach about 50 °C. Speed and voltage together would make
+  1300 MHz draw about 1.7 times as much (a calculation, not measured).
+
+### Idle
+- **What the cores do:** each waits for an interrupt (`WFI`). Once all four wait, the hardware
+  stops their clock. The bootloader leaves that off; the vendor turns it on once at start, and
+  so do we. The vendor has more such switches for the cache and the buses. They saved 1 to
+  2 mA each at most, close to what we can measure, so they are left out.
+- **What the vendor does beyond that:** two deeper states, "SODI" and "deep idle", which cut
+  the processor's power. They are only used while a single core is on, and the vendor's "HPS"
+  keeps taking cores away when there is little to do. There is no state for a single core
+  that sleeps while others work.
+- **Is it possible for us?** Probably, but not as a small step. It needs all of this:
+  1. Cores that can be switched off while running. The core empties its cache, leaves the
+     group and waits; another one cuts its power through the SPM, the chip's power
+     controller. Each one reports to the secure monitor first, with `smc #0`:
+
+     | Call | |
+     |---|---|
+     | `0xbf000103`, address, flag, core | Where a core starts when it comes back |
+     | `0xbf000104`, 0, core, 0 | This core is about to go off |
+     | `0xbf000105` | Repair for a fault in the processor (erratum 802022), after all cores were off |
+
+     These are from the stock kernel's code. We have only ever used the start of a core.
+  2. The vendor's small program for the SPM, which switches power and clocks while no core
+     runs. It isn't ours to publish, and we have not looked at what it would need here.
+  3. A display driver that works with it. The screen reads memory all the time.
+  4. Another clock to wake up from, as the core's own timer stops.
+
+  A mistake here looks like a random hang. What it would save is unknown.
+
+### Power
+Measured on the battery with charging stopped. Two states take turns, 2 to 3 seconds each,
+several rounds, and the battery's voltage is compared. Its resistance, 0.300 Ω, comes from
+switching the known charging current (327 mA gave 98.3 mV). Differences are good to about
+1 mA between states; all of them may be off by the same 10% or so, as the charger's measuring
+resistor is only known from the vendor's code. The total is not known, only differences.
+
+"Before" is 1001 MHz all the time without the clock stop, as it was until now.
+
+| | Screen on, 400 of 1023 | Screen dark |
+|---|---|---|
+| Idle, now against before | 14 mA less | 16 mA less |
+| A little work, 10% busy | 8 mA less | 9 mA less |
+| Four cores busy | 2 mA more | 2 mA more |
+
+- "Dark" is the backlight at 0. The panel itself can't be switched off yet.
+- For comparison: the backlight at 400 takes 95 mA, four busy cores at 1001 MHz about 105 mA
+  more than idle.
+- The 2 mA more with four busy cores: nothing differs there on purpose. The second of the two
+  was always a little warmer, which is probably why.
+- **At idle the clock stop does it, not the lower speed.** With it, idle takes the same at
+  every speed. Without it, 334 MHz instead of 1001 would save 10 mA.
+- **Four busy cores at lower speeds**, against idle: 106 mA at 1001 MHz, 89 at 834, 67 at 667,
+  48 at 501, 29 at 334. The time the work takes grows about as much, so this saves heat, not
+  battery.
+
+`src/cpuspeed.c` measures the speed a core really has, see [build.md](build.md).
+
 ## Movement, light and proximity
 On I2C bus 2 (pins 60 and 63). Run `sensors` on the phone to watch them live.
 

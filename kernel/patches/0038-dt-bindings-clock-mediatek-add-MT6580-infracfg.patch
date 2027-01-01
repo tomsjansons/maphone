@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 08:25:41 +0200
+Subject: [PATCH] dt-bindings: clock: mediatek: add MT6580 infracfg
+
+It holds the processor's clock.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../devicetree/bindings/clock/mediatek,infracfg.yaml          | 1 +
+ include/dt-bindings/clock/mediatek,mt6580-clk.h               | 4 ++++
+ 2 files changed, 5 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/clock/mediatek,infracfg.yaml b/Documentation/devicetree/bindings/clock/mediatek,infracfg.yaml
+index d1d3070..f84431d 100644
+--- a/Documentation/devicetree/bindings/clock/mediatek,infracfg.yaml
++++ b/Documentation/devicetree/bindings/clock/mediatek,infracfg.yaml
+@@ -23,6 +23,7 @@ properties:
+           - enum:
+               - mediatek,mt2701-infracfg
+               - mediatek,mt2712-infracfg
++              - mediatek,mt6580-infracfg
+               - mediatek,mt6735-infracfg
+               - mediatek,mt6765-infracfg
+               - mediatek,mt6795-infracfg
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+index f68c6ea..92e06d5 100644
+--- a/include/dt-bindings/clock/mediatek,mt6580-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -60,4 +60,8 @@
+ #define CLK_TOP_MSDC1_SEL		44
+ #define CLK_TOP_MSDC1			45
+ 
++/* INFRACFG */
++#define CLK_INFRA_CPU			0
++#define CLK_INFRA_NR_CLK		1
++
+ #endif

@@ -56,7 +56,7 @@ on the stock kernel.
 Again after changing `kernel/` or the RAM disk.
 
 ```sh
-NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc sdcard backlight torch touch thermal sensors smp
+NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc sdcard backlight torch touch thermal sensors smp cpufreq
 ```
 
 The result is `build/k/final.img`, about 2.9 MB. The words after `phone` are files in
@@ -108,6 +108,15 @@ zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 -s -Wall -Wextra
 tools/venv/bin/python scripts/push_to_phone.py build/memtest /tmp/memtest
 tools/venv/bin/python scripts/run_on_phone.py '/tmp/memtest >/tmp/memtest.log 2>&1 &'
 tools/venv/bin/python scripts/run_on_phone.py 'cat /tmp/memtest.log'
+```
+
+**The processor's speed.** Counts how fast one core really runs, here core 2, against the
+13 MHz timer. It shows 0.13% too little.
+
+```sh
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 -s -Wall -Wextra -o build/cpuspeed src/cpuspeed.c
+tools/venv/bin/python scripts/push_to_phone.py build/cpuspeed /tmp/cpuspeed
+tools/venv/bin/python scripts/run_on_phone.py '/tmp/cpuspeed 2'
 ```
 
 **The Linux version.** Shown here for a made-up `v7.5`:
