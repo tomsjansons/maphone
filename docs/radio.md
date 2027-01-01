@@ -78,6 +78,11 @@ wifi off      # forgets the login, and the radio has no power
 - **Off until used.** The radio has no power until the first `scan` or `join`.
 - **It connects again by itself** when the network comes back, the phone slept, or the firmware crashed.
   While the network is away it looks for it less and less often, at the end every 2 minutes.
+- **Sleep:** the radio goes off before the phone sleeps and starts when it wakes, in the background, so the screen
+  doesn't wait for it. It looks for the network at once. Nothing reaches the phone by Wi-Fi while it sleeps.
+- **With the screen off, traffic keeps the phone awake:** one packet or more sent per second, which a download does
+  too. It sleeps once that was over for the time in `/etc/autosleep`. What others send to everybody in the Wi-Fi doesn't count.
+  A connection that is open but quiet doesn't either. See [autosleep](../rootfs/lib/autosleep/README.md).
 - **The login** is in `/tmp/wifi/config`, so only in memory, readable by root only. A program can pipe it in:
   `join` reads two lines, name and password. They are never on a command line or in a log.
   `scripts/join_wifi.py` does that from the laptop, over the cable.
@@ -135,6 +140,8 @@ Tried between two pretend machines on the laptop: all fine with the rule of `/in
    - **The same, sent.** The driver hands them over unencrypted but marked as protected. The vendor's source says that the
      hardware sees the mark and encrypts. If it doesn't, Linux has to (`IEEE80211_KEY_FLAG_SW_MGMT_TX`).
    - To test both: an access point that requires protection, leave with `wifi off`, and let it send the phone away.
+   - How long Wi-Fi takes to come back after a sleep, and that a download with the screen off and no cable isn't cut.
+   - How many packets the phone sends by itself while connected and idle. It must stay well below one per second, or it never sleeps.
    - 30 seconds after the start, whether `dmesg` has "disabling" lines for `vcn18`, `vcn28` or `vcn33`.
 4. **Keep the login** over a restart, once the phone has storage that we may write.
 5. Bluetooth, GPS and FM.

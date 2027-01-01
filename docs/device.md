@@ -465,6 +465,7 @@ with their clock stopped. Memory stays on, so everything is still there afterwar
 - **Charging stops.** The power chip only charges while the charger driver looks after it every
   second, and we don't want it to go on alone. Plugging in the cable wakes the phone, and it charges.
 - **Music** goes on where it was. `autosleep` waits until the sound is over.
+- **Downloads over Wi-Fi** keep the phone awake too, see [radio.md](radio.md#using-wi-fi).
 - **The restart at 117 °C is off while asleep**, because the sensors are. It is on again
   by the time programs run, with the same limit.
 - **The watchdog stays on.** The kernel feeds it, but only once all devices sleep and before the first

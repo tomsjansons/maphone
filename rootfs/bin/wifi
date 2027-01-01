@@ -5,9 +5,12 @@
 #        wifi status  say how it goes
 #        wifi off     disconnect, forget the login, switch the radio off
 #
+# For "suspend": "wifi pause" switches the radio off but keeps the login, "wifi resume" goes on.
 # "join" reads two lines, name and password, so a program can pipe them in. An empty
 # password is for open networks. The login stays in memory and is gone after a restart.
 # When the network is lost, or the phone slept, it connects again by itself.
+# See lib/wifi/README.md.
+. /lib/wifi/core.sh
 dir=/tmp/wifi
 card=/sys/class/net/wlan0
 umask 077
@@ -16,12 +19,11 @@ say() { echo "$*" >&2; }
 fail() { say "$*"; exit 1; }
 cli() { wpa_cli -p $dir/control -i wlan0 "$@" 2>/dev/null; }
 state() { cli status | sed -n 's/^wpa_state=//p'; }
-hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
 
 # Keeps everything running: the supplicant, and the radio after its firmware crashed.
 keep_on() {
 	while [ -e $dir/config ]; do
-		ip link set wlan0 up 2>/dev/null
+		[ -e $dir/paused ] || ip link set wlan0 up 2>/dev/null
 		if ! cli ping >/dev/null; then
 			[ ! -e $dir/event.pid ] || kill -9 "$(cat $dir/event.pid)" 2>/dev/null
 			wpa_supplicant -B -q -i wlan0 -D nl80211 -c $dir/config -P $dir/pid
@@ -37,7 +39,7 @@ switch_on() {
 	[ -e $card ] || fail "there is no Wi-Fi: firmware missing? See dmesg."
 	mkdir -p $dir
 	if [ ! -e $dir/config ]; then
-		config >$dir/config
+		settings $dir >$dir/config
 		# Nobody in the Wi-Fi may use the address of the USB cable.
 		echo 1 >/proc/sys/net/ipv4/conf/wlan0/rp_filter
 		echo 2 >/proc/sys/net/ipv4/conf/wlan0/arp_ignore
@@ -66,11 +68,19 @@ switch_off() {
 	[ ! -e $card ] || { ip addr flush dev wlan0; ip link set wlan0 down; }
 }
 
-# Seldom looks for a lost network after a while, to save the battery.
-config() {
-	echo "ctrl_interface=$dir/control"
-	echo "autoscan=exponential:2:120"
-	echo "sae_pwe=2"
+# Falling asleep with the radio on would work too, but then the whole phone waits for its
+# firmware when it wakes.
+pause() {
+	[ -e $dir/config ] || return 0
+	: >$dir/paused
+	ip link set wlan0 down
+}
+
+resume() {
+	[ -e $dir/paused ] || return 0
+	rm -f $dir/paused
+	# This alone makes the supplicant look for the network, and at once.
+	ip link set wlan0 up </dev/null >/dev/null 2>&1 &
 }
 
 scan() {
@@ -84,12 +94,7 @@ scan() {
 		now=$(cli bss LAST | grep ^update_idx=)
 		[ "$now" = "$before" ] || break
 	done
-	cli scan_results | awk -F '\t' 'NR > 1 {
-		channel = $2 == 2484 ? 14 : ($2 - 2407) / 5
-		lock = $4 ~ /SAE/ ? ($4 ~ /PSK/ ? "WPA2/3" : "WPA3") : $4 ~ /WPA2-PSK/ ? "WPA2" : \
-		       $4 ~ /WPA/ ? "other" : $4 ~ /WEP/ ? "WEP" : "open"
-		printf "%4d dBm  channel %2d  %-6s  %s\n", $3, channel, lock, $5 == "" ? "(hidden)" : $5
-	}' | sort -rn
+	cli scan_results | scan_list
 	[ -z "$was_off" ] || switch_off
 }
 
@@ -104,26 +109,10 @@ join() {
 	else
 		IFS= read -r password
 	fi
-	[ -n "$name" ] && [ ${#name} -le 32 ] || fail "a name has 1 to 32 letters"
-	[ -z "$password" ] || { [ ${#password} -ge 8 ] && [ ${#password} -le 63 ]; } ||
-		fail "a password has 8 to 63 letters"
+	problem=$(login_problem "$name" "$password")
+	[ -z "$problem" ] || fail "$problem"
 	switch_on
-	{
-		config
-		echo "network={"
-		echo "ssid=$(hex "$name")"
-		echo "scan_ssid=1"
-		if [ -n "$password" ]; then
-			echo "key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE"
-			echo "ieee80211w=1"
-			echo "pairwise=CCMP"
-			echo "group=CCMP TKIP"
-			printf 'psk="%s"\n' "$password"
-		else
-			echo "key_mgmt=NONE"
-		fi
-		echo "}"
-	} >$dir/config.new
+	{ settings $dir; network "$name" "$password"; } >$dir/config.new
 	mv $dir/config.new $dir/config
 	password=
 	rm -f $dir/address
@@ -156,7 +145,7 @@ status() {
 }
 
 case $1 in
-scan | join | status) "$1" ;;
+scan | join | status | pause | resume) "$1" ;;
 off) switch_off ;;
 *) sed -n '3,6s/^# //p' "$0" >&2; exit 1 ;;
 esac

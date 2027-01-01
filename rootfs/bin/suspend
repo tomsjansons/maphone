@@ -11,6 +11,10 @@ case $1 in *[!0-9]* | 0*) echo "usage: suspend [SECONDS]" >&2; exit 1 ;; esac
 alarm=/sys/class/rtc/rtc0/wakealarm
 [ ! -e /sys/class/graphics/fb0/blank ] || screen off
 
+# Wi-Fi goes off only when nothing else is in the way, and comes back whatever happens.
+trap 'wifi resume' EXIT
+trap 'exit 1' HUP INT TERM
+
 give_up() { echo 0 >$alarm; echo "$1" >&2; exit 1; }
 # Anything that wakes the system adds to one of these counts
 events() { cat /sys/class/wakeup/*/event_count 2>/dev/null; }
@@ -28,6 +32,7 @@ for try in 1 2 3; do
 	fi
 	echo 0 >$alarm
 	[ -z "$1" ] || echo "+$1" >$alarm || give_up "could not set the alarm"
+	wifi pause
 	{ echo "$count" >/sys/power/wakeup_count && echo freeze >/sys/power/state; } 2>/dev/null && slept=1 && break
 	# Somebody wants the phone awake. Only a driver that refused is worth another try.
 	sleep 1

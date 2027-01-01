@@ -1,8 +1,8 @@
 #!/bin/sh
 # Try the command "wifi" in QEMU, between two simulated Wi-Fi cards: one for the phone, one
 # for an access point in a network namespace of its own. Also checks that the root shell on
-# the USB cable can't be reached from the Wi-Fi. Two machines at once, a part of the tests
-# in each, so it takes about a minute.
+# the USB cable can't be reached from the Wi-Fi. Several machines at once, a part of the
+# tests in each, so it takes about a minute and a half.
 #
 # Before: scripts/build_wpa.sh, scripts/build_image.py, scripts/build_kernel.sh emulator-wifi
 set -eu
@@ -152,11 +152,46 @@ END
 cat >$work/root/test/sleeping <<'END'
 access_point WPA-PSK 0
 check "join" join "$name" "$password"
-echo +3 >/sys/class/rtc/rtc0/wakealarm
-check "sleeps and wakes" sh -c "echo freeze >/sys/power/state"
+wifi pause
+check "pause: card down, login kept" sh -c '[ "$(cat /sys/class/net/wlan0/flags)" = 0x1002 ] && [ -s /tmp/wifi/config ]'
+sleep 3; wifi resume
+t=$(reconnected) && pass "connects again after a pause $t" || miss "connects again after a pause"
+check "suspend sleeps and wakes" suspend 3
+check "  and Wi-Fi goes on" sh -c '[ ! -e /tmp/wifi/paused ]'
 # The access point is in the same machine, so Linux switched it off as well
 stop_access_point; sleep 1; access_point WPA-PSK 0
 t=$(reconnected) && pass "connects again after sleeping $t" || miss "connects again after sleeping"
+echo +3 >/sys/class/rtc/rtc0/wakealarm
+check "sleeps with the radio on too" sh -c "echo freeze >/sys/power/state"
+stop_access_point; sleep 1; access_point WPA-PSK 0
+t=$(reconnected) && pass "connects again after that $t" || miss "connects again after that"
+echo "== finished"
+END
+
+# A made-up screen and battery, and a "suspend" that only writes down the time
+cat >$work/root/test/awake <<'END'
+access_point WPA-PSK 0
+check "join" join "$name" "$password"
+mkdir /tmp/sys; mount -t sysfs sysfs /tmp/sys; mount -t tmpfs tmpfs /sys/class
+for class in /tmp/sys/class/*; do ln -s $class /sys/class/; done
+rm -f /sys/class/backlight /sys/class/power_supply
+mkdir -p /sys/class/backlight/backlight /sys/class/power_supply/battery
+light=/sys/class/backlight/backlight/bl_power
+echo 4 >$light; echo Discharging >/sys/class/power_supply/battery/status
+printf '#!/bin/sh\ncut -d. -f1 /proc/uptime >>/tmp/slept\n' >/tmp/suspend; chmod +x /tmp/suspend
+mount --bind /tmp/suspend /bin/suspend
+echo 10 >/etc/autosleep
+count() { if [ -e /tmp/slept ]; then wc -l </tmp/slept; else echo 0; fi; }
+autosleep & sleep 17
+check "sleeps when nothing happens" test "$(count)" = 1
+rm -f /tmp/slept
+ping -c 125 -i 0.2 192.168.77.1 >/dev/null &
+sleep 24
+check "stays awake with traffic" test "$(count)" = 0
+wait $!; sleep 17
+check "  and sleeps after it" test "$(count)" = 1
+echo 0 >$light; rm -f /tmp/slept; sleep 12
+check "  but not with the screen on" test "$(count)" = 0
 echo "== finished"
 END
 
@@ -213,15 +248,15 @@ END
 cat build/maphone-ramdisk.cpio.gz $work/test.cpio.gz >$work/ramdisk
 
 docker run --rm -v "$PWD/build:/b:ro" -v "$PWD/$work:/out" maphone-kbuild sh -c '
-	for part in join again sleeping safe wpathree; do
-		timeout 90 qemu-system-arm -M virt -cpu cortex-a7 -m 512 -nographic -no-reboot -net none \
+	for part in join again sleeping awake safe wpathree; do
+		timeout 120 qemu-system-arm -M virt -cpu cortex-a7 -m 512 -nographic -no-reboot -net none \
 			-kernel /b/k/out-emulator-wifi/arch/arm/boot/zImage -initrd /out/ramdisk \
 			-append "console=ttyAMA0 panic=1 maphone.tty=null loglevel=4 wifi.test=$part" \
 			</dev/null >/out/$part.log 2>&1 &
 	done
 	wait'
 ok=1
-for part in join again sleeping safe wpathree; do
+for part in join again sleeping awake safe wpathree; do
 	echo "=== $part"
 	tr -d '\r' <$work/$part.log | grep -av '^$'
 	grep -q "== finished" $work/$part.log && ! grep -q "^FAIL" $work/$part.log || ok=

@@ -866,3 +866,16 @@ Another look at the code before it runs for the first time. Nothing was tried on
 - Without firmware in the image there is one plain line in `dmesg` instead of an error.
 - New: `scripts/check_wifi_closed.py`, for the test from the laptop that nothing on the phone can be reached.
 - Where each layout comes from is in [radio.md](radio.md#the-wi-fi-interface).
+
+### Wi-Fi and sleeping by itself, on the laptop only
+- On top of `main` with sleep now. Our five kernel patches are 0091 to 0095.
+- **Wi-Fi goes off before the phone sleeps and comes back after it**, in the background. The driver could also sleep with the
+  radio on, but then the whole phone would wait for its firmware when it wakes.
+- **Traffic keeps the phone awake:** `autosleep` waits while the phone sends one packet or more per second.
+- **In the emulator:** connected again 6 seconds after a pause. 4.2 of them went into the scan, as the simulated card
+  has many channels. The phone has 13, so it should be faster there. Not measured.
+- With a made-up screen and battery: sleeps when idle, not during 25 seconds of ping, and again after it.
+- `autosleep` and `wifi` are split as `CLAUDE.md` asks now: a pure core in `rootfs/lib`, and a README for each. 820,000
+  random inputs found no difference to a second version of the rules, written in Python.
+- New: a password with a tab or another control character is refused. The supplicant wouldn't take it.
+- Both emulator tests pass, and the phone's image builds. Nothing tried on the phone.

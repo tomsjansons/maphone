@@ -94,6 +94,8 @@ scripts/build_kernel.sh emulator-wifi
 scripts/test_wifi_emulator.sh
 ```
 
+After changing a `core.sh` in `rootfs/lib`, throw random input at it: `scripts/fuzz_shell_cores.py`.
+
 ## 5. Put it on the phone
 **This writes to the phone's `recovery` partition.** It needs the unlocked bootloader
 and verified backup from [plan.md](plan.md), `fastboot` in

@@ -125,8 +125,14 @@ def build_ramdisk():
     entries += [(name, program, (0, 0), fetch(package, sha256, member))
                 for package, sha256, member, name in ALPINE]
     source = ROOT / "rootfs"
-    for path in sorted(p for p in source.rglob("*") if p.is_file()):
+    for path in sorted(source.rglob("*")):
         name = str(path.relative_to(source))
+        if path.is_dir():
+            if name not in ("bin", "etc", "lib"):
+                entries.append((name, directory, (0, 0), b""))
+            continue
+        if path.name == "README.md":
+            continue
         mode = program if name == "init" or name.startswith("bin/") else plain
         entries.append((name, mode, (0, 0), path.read_bytes()))
     # From src/, where init starts the first two, and from build_wpa.sh for the command "wifi"
