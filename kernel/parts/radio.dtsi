@@ -1,7 +1,6 @@
 /*
  * The radio block: Wi-Fi, Bluetooth, GPS, FM. Needs clocks, pmic, cpufreq (for infracfg) and
- * gpu (for the power switches) before it. Not part of the normal image yet: there is no
- * driver for any of the four, and their supply has the wrong voltage, see docs/radio.md.
+ * gpu (for the power switches) before it. Only Wi-Fi has a driver, see docs/radio.md.
  */
 &pmic_regulators {
 	vcn18: vcn18 { };
@@ -61,6 +60,12 @@
 
 		processor {
 			power-domains = <&spm MT6580_POWER_DOMAIN_CONN>;
+		};
+
+		wifi@180f0000 {
+			compatible = "mediatek,mt6580-wifi";
+			reg = <0x180f0000 0x5c>;
+			interrupts = <GIC_SPI 155 IRQ_TYPE_LEVEL_LOW>;
 		};
 	};
 };

@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 19:29:38 +0200
+Subject: [PATCH] dt-bindings: net: add the MT6580's Wi-Fi
+
+A part of the radio block, with registers and an interrupt of its own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../net/wireless/mediatek,mt6580-wifi.yaml    | 44 +++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+ create mode 100644 Documentation/devicetree/bindings/net/wireless/mediatek,mt6580-wifi.yaml
+
+diff --git a/Documentation/devicetree/bindings/net/wireless/mediatek,mt6580-wifi.yaml b/Documentation/devicetree/bindings/net/wireless/mediatek,mt6580-wifi.yaml
+new file mode 100644
+index 0000000..793888d
+--- /dev/null
++++ b/Documentation/devicetree/bindings/net/wireless/mediatek,mt6580-wifi.yaml
+@@ -0,0 +1,44 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/net/wireless/mediatek,mt6580-wifi.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT6580 Wi-Fi
++
++maintainers:
++  - maphone <maphone@localhost>
++
++description:
++  The Wi-Fi part of the MT6580's radio block, a child of mediatek,mt6580-consys, which
++  has its supplies and its power switch.
++
++allOf:
++  - $ref: ieee80211.yaml#
++
++properties:
++  compatible:
++    const: mediatek,mt6580-wifi
++
++  reg:
++    maxItems: 1
++
++  interrupts:
++    maxItems: 1
++
++required:
++  - compatible
++  - reg
++  - interrupts
++
++unevaluatedProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/interrupt-controller/arm-gic.h>
++
++    wifi@180f0000 {
++      compatible = "mediatek,mt6580-wifi";
++      reg = <0x180f0000 0x5c>;
++      interrupts = <GIC_SPI 155 IRQ_TYPE_LEVEL_LOW>;
++    };
