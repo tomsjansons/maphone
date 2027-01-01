@@ -10,11 +10,12 @@ root=$PWD
 mkdir -p build/qemu/b; cd build/qemu
 [ -e $version.tar.xz ] || curl -sSfLO https://download.qemu.org/$version.tar.xz
 echo "$hash  $version.tar.xz" | sha256sum -c --quiet
-if [ ! -e $version/hw/sd/mt6580-msdc.c ]; then
+if ! cmp -s "$root/emulator/qemu.patch" $version/applied.patch; then
 	rm -rf $version
 	tar xf $version.tar.xz
 	patch -s -d $version -p1 <"$root/emulator/qemu.patch"
 	ln -s "$root/emulator/mt6580-msdc.c" $version/hw/sd/
+	cp "$root/emulator/qemu.patch" $version/applied.patch
 fi
 cd b
 [ -e build.ninja ] || ../$version/configure --target-list=arm-softmmu --without-default-features \

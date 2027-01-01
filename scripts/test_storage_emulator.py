@@ -123,12 +123,12 @@ def check_commands(path):
         if op == 6:
             index, value = arg >> 16 & 255, arg >> 8 & 255
             assert arg >> 24 == 3 and arg & 255 == 1, line
-            assert (index, value) in {(32, 1), (33, 1), (33, 0), (175, 1), (185, 0), (185, 1)} or index in (183, 187), line
+            # Never the write cache, 33: see mtk-sd-guard.h
+            assert (index, value) in {(175, 1), (185, 0), (185, 1)} or index in (183, 187), line
         elif op in (24, 25):
             assert size == 512 and blocks >= 1 and FIRST <= arg and arg + blocks <= END, f"BAD WRITE {line}"
             assert op == 25 or blocks == 1, line
-            # A count whose answer got lost is void: the driver asks for the state next
-            assert op == 24 or counted in (None, blocks), line
+            assert op == 24 or counted == blocks, f"not told how long: {line}"
             writes += 1
         else:
             assert op in (0, 1, 2, 3, 5, 7, 8, 9, 10, 12, 17, 18, 23), f"BAD COMMAND {line}"
@@ -140,7 +140,8 @@ def check_commands(path):
 class Phone:
     running = []
 
-    def __init__(self, name, write=None, card=None, faults=0, seed=1, ramdisk="ramdisk.gz"):
+    def __init__(self, name, write=None, card=None, faults=0, seed=1, ramdisk="ramdisk.gz", kind=""):
+        """KIND of card: "" has reliable write and a cache, NO_REL and NO_CACHE lack one of them"""
         DIR.mkdir(parents=True, exist_ok=True)
         Phone.running.append(self)
         self.name, self.card, self.trace = name, card or DIR / f"{name}.card", DIR / f"{name}.trace"
@@ -148,6 +149,8 @@ class Phone:
         env = dict(os.environ, MSDC_TRACE=str(self.trace))
         if write:
             env["MSDC_WRITE"] = write
+        if kind:
+            env["MSDC_" + kind] = "1"
         if faults:
             env.update(MSDC_FAULTS=str(faults), MSDC_SEED=str(seed))
         self.qemu = subprocess.Popen(
@@ -200,6 +203,13 @@ class Phone:
         out = self.ok("cat /sys/bus/platform/devices/*.mmc/write_guard")
         return dict(line.split(": ") for line in out.split("\n") if ": " in line)
 
+    def suspend(self):
+        """The card goes to sleep and is started again, while programs write."""
+        self.ok("echo devices >/sys/power/pm_test; echo freeze >/sys/power/state", 30)
+        # Linux wakes the card at the next access, and only then the guard knows it again
+        self.ok(f"echo 3 >/proc/sys/vm/drop_caches; dd if={P} of=/dev/null bs=4k count=1")
+        assert self.guard()["ready"] == "1"
+
     def reset(self):
         """What the watchdog does: the chip restarts, the card keeps its power."""
         self.qemu.stdin.write(b"\x01csystem_reset\n\x01c")
@@ -243,7 +253,13 @@ def test_log():
     """Writing is only logged, with the right verdict, and nothing reaches the card."""
     phone = Phone("log", "log")
     phone.fails(f"dd if=/dev/zero of={P}p24 bs=4k count=4 conv=fsync")
-    assert "would pass CMD25" in phone.ok("dmesg | grep guard:")
+    # One request, one line: no retries, no reset
+    assert phone.ok("dmesg | grep guard: | grep -c 'would pass CMD25'").strip() == "1"
+    resets = len(re.findall("^0 ", phone.trace.read_text(), re.M))
+    phone.fails(f"dd if=/dev/zero of={P}p24 bs=512 count=1 conv=fsync")
+    assert len(re.findall("^0 ", phone.trace.read_text(), re.M)) == resets
+    about = phone.ok(f"/mmcraw {P} about")
+    assert f"[212] {CARD:#x} ({CARD})" in about and "[33] 0x0" in about and "[166] 0x4" in about, about
     phone.fails(f"/mmcraw {P} 24 {FIRST + 5} w 1")
     phone.fails(f"/mmcraw {P} 24 {FIRST - 1} w 1")
     log = phone.ok("dmesg | grep guard: | tail -4")
@@ -259,7 +275,7 @@ def test_raw():
     """Raw commands straight at the guard, past the block layer."""
     phone = Phone("raw", "test")
     good = [(24, FIRST, "w 1"), (24, END - 1, "w 1"), (25, FIRST, "w 8 8"), (25, END - 8, "w 8 8"),
-            (25, FIRST + 100, "w 8 0x80000008"), (17, 0, "r 1"), (18, 0, "r 8 8"), (17, 7168, "r 1")]
+            (25, FIRST + 100, "w 8 0x80000008"), (8, 0, "r 1"), (17, 0, "r 1"), (18, 0, "r 8 8"), (17, 7168, "r 1")]
     bad = [(24, FIRST - 1, "w 1"), (24, END, "w 1"), (25, FIRST - 1, "w 8 8"), (25, FIRST - 8, "w 8 8"),
            (25, END - 7, "w 8 8"), (25, END, "w 8 8"), (25, FIRST, "w 8 7"), (25, FIRST, "w 8 9"),
            (25, FIRST, "w 8 0x40000008"), (25, FIRST, "w 8 0x01000008"), (25, FIRST, "w 8"),
@@ -269,7 +285,7 @@ def test_raw():
            (36, FIRST + 8, ""), (38, 0, ""), (38, 1, ""), (42, 0, "w 1"), (56, 0, "w 1"), (56, 1, "r 1"),
            (0, 0xf0f0f0f0, ""), (23, 8, ""), (12, 1, ""), (62, 0, ""), (16, 1024, ""),
            (6, 0x03b30100, ""), (6, 0x03b30901, ""), (6, 0x03b30001, ""), (6, 0x03ab0101, ""), (6, 0x03a20101, ""),
-           (6, 0x03a10101, ""), (6, 0x031d0101, ""), (6, 0x01210101, ""), (6, 0x03210201, ""), (6, 0x03220101, "")]
+           (6, 0x03a10101, ""), (6, 0x031d0101, ""), (6, 0x01210101, ""), (6, 0x03210101, ""), (6, 0x03210001, ""), (6, 0x03200101, ""), (6, 0x03220101, "")]
     for op, arg, rest in good:
         phone.ok(f"/mmcraw {P} {op} {arg} {rest}")
     before = int(phone.guard()["refused"])
@@ -345,10 +361,12 @@ def test_format():
     return f"{commands} commands, {writes} writes"
 
 
-def test_restarts():
+def restarts(name, kind=""):
     """Keep files through clean restarts, and stop cleanly each way."""
-    format_card(DIR / "restarts.card")
-    phone = Phone("restarts", "on")
+    format_card(DIR / f"{name}.card")
+    phone = Phone(name, "on", kind=kind)
+    # What the block layer was told: FUA writes need reliable write
+    assert phone.ok("cat /sys/block/mmcblk0/queue/fua").strip() == str(int(kind != "NO_REL"))
     phone.ok("cd /root; head -c 3000000 /dev/urandom >a; sha1sum a >a.sum; echo hello >b")
     for n, how in enumerate(["reboot", "reboot -f", "kill -TERM 1", "exec 3>>/data/open; reboot", "reboot"]):
         phone.restart(how)
@@ -368,27 +386,33 @@ def test_restarts():
     return f"{commands} commands, {writes} writes"
 
 
-def crashes(name, how, rounds):
-    """Restart in the middle of writing. What was synced must be there."""
+def crashes(name, how, rounds, kind=""):
+    """Restart in the middle of writing, every second time after a suspend. What was synced must be there."""
     format_card(DIR / f"{name}.card")
-    phone = Phone(name, "on")
+    phone = Phone(name, "on", kind=kind)
     chance = random.Random(name)
     for n in range(rounds):
         phone.ok(f"cd /root; head -c 1000000 /dev/urandom >safe{n}; sha1sum safe{n} >>sums; sync; cat sums >/dev/null")
         phone.send("i=0; while :; do head -c 300000 /dev/urandom >/root/busy$((i % 20)); i=$((i + 1)); [ $((i % 7)) != 0 ] || sync; done &")
+        if n % 2:
+            phone.suspend()
         time.sleep(1 + 2 * chance.random())
         if how == "reset":
             phone.reset()
         else:
             phone.kill()
             check_card(phone.card)
-            phone = Phone(name, "on", phone.card)
+            phone = Phone(name, "on", phone.card, kind=kind)
         assert phone.ok("storage").startswith("ready"), phone.ok("storage; cat /tmp/storage.check")
         phone.ok("cd /root; sha1sum -c sums")
     phone.ok("cd /; storage stop; e2fsck -f -n /dev/mmcblk0p24", 120)
     phone.kill()
     commands, writes, _ = phone.check()
     return f"{rounds} times, {commands} commands, {writes} writes"
+
+
+def test_restarts():
+    return restarts("restarts")
 
 
 def test_reset():
@@ -399,17 +423,42 @@ def test_power():
     return crashes("power", "power", 4)
 
 
+def test_norel_restarts():
+    return restarts("norel_restarts", "NO_REL")
+
+
+def test_norel_reset():
+    return crashes("norel_reset", "reset", 2, "NO_REL")
+
+
+def test_norel_power():
+    return crashes("norel_power", "power", 2, "NO_REL")
+
+
+def test_nocache_restarts():
+    return restarts("nocache_restarts", "NO_CACHE")
+
+
+def test_nocache_reset():
+    return crashes("nocache_reset", "reset", 2, "NO_CACHE")
+
+
+def test_nocache_power():
+    return crashes("nocache_power", "power", 2, "NO_CACHE")
+
+
 def test_sleep():
     """Suspend puts the card to sleep and starts it again. The guard must learn anew."""
     format_card(DIR / "sleep.card")
     phone = Phone("sleep", "on")
-    phone.ok("cd /root; head -c 300000 /dev/urandom >a; sha1sum a >sums; echo devices >/sys/power/pm_test")
+    phone.ok("cd /root; head -c 300000 /dev/urandom >a; sha1sum a >sums; true")
     for n in range(3):
         phone.send("for i in 1 2 3 4 5 6; do head -c 300000 /dev/urandom >/root/busy$i; sync; done &")
-        phone.ok("echo freeze >/sys/power/state", 30)
-        assert phone.guard()["ready"] == "1"
+        phone.suspend()
         phone.ok(f"cd /root; cp a b{n}; sync; echo 3 >/proc/sys/vm/drop_caches; sha1sum -c sums; cmp a b{n}")
-    assert "refused" not in phone.ok("dmesg | tail -n +200 | grep mmc; true")
+    # Settings are refused at every start of the card, the write cache among them. Nothing else is
+    log = phone.ok("dmesg | grep guard:")
+    assert "refused CMD6 0x03210101" in log and not re.search("refused CMD(?!6 )|last moment", log), log
     phone.ok("cd /; storage stop; e2fsck -f -n /dev/mmcblk0p24", 120)
     phone.kill()
     commands, writes, kinds = phone.check()
@@ -426,6 +475,8 @@ def test_damage():
     phone.kill()
     good = Phone("damage", "on", card, ramdisk="ramdisk-hang.gz")  # its e2fsck sleeps for ever
     assert "not started" in good.ok("storage") and "RAM" in good.ok(". /etc/profile")
+    for command in ("start", "repair", "format userdata", "stop"):
+        assert "busy" in good.fails(f"storage {command}"), command
     started = time.monotonic()
     good.restart("reboot")
     assert time.monotonic() - started < 60
