@@ -755,7 +755,7 @@ With the user, on the images with suspend:
 ### Writing to `userdata` on Linux 7.4, laptop only so far
 **Nothing of this has run on the phone yet.** No partition was read or written there.
 
-- New: four patches (0090 to 0093), `kernel/parts/userdata.dtsi` and two test variants of it,
+- New: four patches (0091 to 0094), `kernel/parts/userdata.dtsi` and two test variants of it,
   `storage` and a `reboot` that stops it first, and ext4 in the kernel. What is refused and why is in
   [device.md](device.md#what-keeps-the-rest-of-the-chip-safe).
 - **Found while preparing:** our backup of the second partition table is a copy of the first one.
