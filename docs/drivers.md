@@ -134,8 +134,6 @@ the measured evidence; what is a guess; what needs the user.
 Steps that need hands on the phone. Nothing else waits for these.
 
 - **Power off:** unplug USB, run `poweroff`, and see that the phone stays off.
-- **Internet through the laptop:** try the commands in
-  [device.md](device.md#network-over-usb). They need sudo.
 - **Movement, light and proximity:** open a shell on the phone
   (`nc -t 10.213.77.1 23`) and run `sensors`. It shows a new line five times a second;
   Ctrl+C stops it.

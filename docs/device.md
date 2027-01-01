@@ -102,7 +102,8 @@ The phone is also a network card (CDC NCM) for the laptop, next to the serial po
   two OUT ones that have room for two packets are both taken, so a third function that
   receives much would be slow.
 
-**Internet for the phone.** Not tried. On the laptop, until it restarts:
+**Internet for the phone.** Tried on 2027-01-01: ping, names, and 10 MB in 1.5 seconds. BusyBox's
+`wget` doesn't check certificates. On the laptop, until it restarts:
 
 ```sh
 sudo sysctl net.ipv4.ip_forward=1

@@ -722,3 +722,8 @@
 - The 200 sleeps ran on the final code plus that test driver. The 30 minutes, and music across a sleep,
   ran on an image of exactly the committed code. The finished image slept once and woke, and `autosleep` left it
   awake with the cable in. The emulator test passes, no warnings with `W=1`.
+
+### Internet through the laptop
+- With the user's sudo password, tried the commands in [device.md](device.md#network-over-usb) on the
+  image with suspend. Ping, DNS and a download of 10 MB in 1.5 seconds worked. Afterwards the
+  laptop's forwarding and firewall were as before.
