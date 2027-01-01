@@ -1,0 +1,138 @@
+#!/bin/sh
+# Files that stay: the phone's partition "userdata", at /data. /root is /data/home.
+#   storage                   what is going on
+#   storage start | stop      init and "reboot" do this
+#   storage save              keep brightness, volume and the like as they are now. Also at stop
+#   storage repair            fix what the check at start doesn't dare to. May lose files
+#   storage format userdata   WIPES the partition, and makes it ready for us
+# The kernel refuses to write anywhere else on the chip, see docs/device.md.
+state=/tmp/storage	# exists once start is done, with what came of it
+label=maphone
+keep=/data/etc
+light=/sys/class/backlight/backlight/brightness
+
+say() { echo "$*"; echo "storage: $*" >/dev/kmsg; }
+die() { say "$*"; exit 1; }
+mounted() { grep -q " /data ext4 $1" /proc/mounts; }	# mounted rw, mounted ro, or either
+
+# The partition, by name, place and size. The kernel lets us write only to this one.
+find_partition() {
+	for dir in /sys/class/mmc_host/mmc0/mmc0:*/block/mmcblk*/mmcblk*p24; do
+		grep -qsx PARTNAME=userdata "$dir/uevent" || continue
+		[ "$(cat "$dir/start") $(cat "$dir/size")" = "5718016 24734720" ] || continue
+		dev=/dev/${dir##*/}
+		[ "$(blockdev --getro "$dev")" = 0 ] && return
+	done
+	return 1
+}
+# Android's file system in the same place is ext4 too. Ours has our name in it.
+is_ours() {
+	[ "$(dd if="$dev" bs=1 skip=1080 count=2 2>/dev/null | hexdump -ve '1/1 "%02x"')" = 53ef ] &&
+		[ "$(dd if="$dev" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\0')" = $label ]
+}
+
+start() {
+	mounted rw && return
+	if mounted ro; then
+		mount -o remount,rw /data || { echo "can't go back to writing, see dmesg"; return 1; }
+		grep -q ' /root ext4 ' /proc/mounts || mount --bind /data/home /root
+		echo "ready"
+		return
+	fi
+	find_partition || { echo "this kernel can't write to userdata"; return 1; }
+	is_ours || { echo "userdata is not formatted for us: storage format userdata"; return 1; }
+	timeout 300 e2fsck -p "$dev" >/tmp/storage.check 2>&1
+	status=$?
+	# 1 and 2 mean that it repaired something
+	[ $status -lt 4 ] || { echo "the check failed ($status), see /tmp/storage.check, then: storage repair"; return 1; }
+	mkdir -p /data
+	mount -t ext4 -o noatime,errors=remount-ro "$dev" /data 2>/dev/null || { echo "can't mount it, see dmesg, then: storage repair"; return 1; }
+	mkdir -p /data/home $keep
+	chmod 700 /data/home
+	mount --bind /data/home /root || { echo "can't put /data/home at /root"; return 1; }
+	restore
+	echo "ready"
+}
+
+save() {
+	mounted || return 1
+	mkdir -p $keep
+	{
+		[ ! -e $light ] || { cat $light >$keep/brightness.new && mv $keep/brightness.new $keep/brightness; }
+		[ ! -e /etc/autosleep ] || { cp /etc/autosleep $keep/autosleep.new && mv $keep/autosleep.new $keep/autosleep; }
+		# Volumes only: what is plugged in and where it plays is for now, not for next time
+		[ ! -x /bin/sound ] || [ ! -e /dev/snd/controlC0 ] ||
+			{ sound | sed -n 's/^\(.* Volume\)  *\([0-9][0-9]*\).* of .*/\1=\2/p' >$keep/volume.new && mv $keep/volume.new $keep/volume; }
+	} 2>/dev/null
+}
+restore() {
+	# Not below the lowest level that can be seen
+	read -r level 2>/dev/null <$keep/brightness && [ "$level" -ge 20 ] 2>/dev/null && [ -e $light ] && echo "$level" >$light
+	[ ! -s $keep/autosleep ] || cp $keep/autosleep /etc/autosleep
+	[ ! -s $keep/volume ] || [ ! -e /dev/snd/controlC0 ] ||
+		while IFS='=' read -r name level; do sound set "$name" "$level"; done <$keep/volume >/dev/null 2>&1
+	return 0
+}
+
+stop() {
+	mounted || return 0
+	umount_both && return
+	cd /
+	exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+	trap '' HUP TERM	# the shell that called us may be the one to go
+	! mounted rw || save
+	sync
+	# Read only is as good as unmounted, and doesn't mind shells in there. Only open files do.
+	if ! mount -o remount,ro /data 2>/dev/null; then
+		for signal in TERM KILL; do
+			for pid in $(fuser -m /data 2>/dev/null); do
+				[ "$pid" = $$ ] || [ "$pid" = 1 ] || kill -$signal "$pid" 2>/dev/null
+			done
+			sleep 1
+			mount -o remount,ro /data 2>/dev/null && break
+		done
+	fi
+	mounted ro || { say "could not stop writing to /data"; return 1; }
+	umount_both || { echo "stopped, but still there to read: a shell is in /root or /data" | tee $state; }
+}
+umount_both() {
+	mounted ro || return
+	# In this order: /root alone would keep the file system in use
+	! grep -q ' /root ext4 ' /proc/mounts || umount /root 2>/dev/null || return
+	umount /data 2>/dev/null || return
+	echo "stopped" >$state
+	say "stopped"
+}
+
+case $1 in
+"")
+	cat $state 2>/dev/null || echo "not started yet"
+	! mounted || { df -h /data | tail -1; grep ' /data ' /proc/mounts; }
+	;;
+start)
+	result=$(start); status=$?
+	[ -z "$result" ] || { echo "$result" >$state; say "$result"; }
+	exit $status
+	;;
+stop) stop ;;
+save) save ;;
+repair)
+	! mounted || die "it is in use. First: cd /; storage stop"
+	find_partition || die "this kernel can't write to userdata"
+	is_ours || echo "The beginning is damaged, or it was never formatted for us. Trying anyway."
+	e2fsck -f -y "$dev"
+	[ $? -lt 4 ] || die "could not repair it. What is left: storage format userdata"
+	storage start
+	;;
+format)
+	[ "$2" = userdata ] || die "this wipes the partition userdata. If you want that: storage format userdata"
+	! mounted || die "it is in use. First: cd /; storage stop"
+	find_partition || die "this kernel can't write to userdata"
+	say "wiping userdata, $dev"
+	# Room for 380,000 files. No discard: the kernel refuses it. Everything is written now, not later in the background.
+	mke2fs -F -t ext4 -L $label -m 1 -i 32768 -J size=64 -O metadata_csum,^64bit,^resize_inode \
+		-E nodiscard,lazy_itable_init=0,lazy_journal_init=0 -e remount-ro "$dev" || die "formatting failed"
+	storage start
+	;;
+*) sed -n 's/^#   //p' "$0" >&2; exit 1 ;;
+esac

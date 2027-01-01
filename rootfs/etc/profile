@@ -1,3 +1,11 @@
 export PATH=/bin HOME=/root PS1='maphone:\w# '
+# /root changes when the storage is ready. Wait for that, but not for ever.
+waited=0
+while [ ! -e /tmp/storage ] && [ $waited -lt 20 ]; do sleep 0.5; waited=$((waited + 1)); done
 cd /root
-echo "maphone, Linux $(uname -r). Everything here is in RAM. 'reboot -f' restarts the phone."
+echo "maphone, Linux $(uname -r). 'reboot' restarts the phone."
+if grep -q ' /data ext4 rw' /proc/mounts; then
+	echo "Files in /root and /data stay. Everything else is in RAM."
+else
+	echo "Everything here is in RAM and gone after a restart. Run 'storage' to see why."
+fi

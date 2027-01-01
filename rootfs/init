@@ -27,12 +27,14 @@ hostname maphone
 log "started"
 buzz
 
-# Guard against accidents: mark the flash read-only. Undo with blockdev --setrw. It is what
-# the first controller found; an SD card could be mmcblk0 if it was faster.
-for dev in $(find /sys/class/mmc_host/mmc0/mmc0:*/block -name 'mmcblk*' 2>/dev/null); do
-	dev=/dev/${dev##*/}
-	[ -b "$dev" ] && blockdev --setro "$dev"
-done
+# Guard against accidents on the stock kernel: mark the flash read-only. Undo with
+# blockdev --setrw. Ours does it by itself, for good, and for all but userdata.
+if ! ls /sys/bus/platform/devices/*.mmc/write_guard >/dev/null 2>&1; then
+	for dev in $(find /sys/class/mmc_host/mmc0/mmc0:*/block -name 'mmcblk*' 2>/dev/null); do
+		dev=/dev/${dev##*/}
+		[ -b "$dev" ] && blockdev --setro "$dev"
+	done
+fi
 
 # USB serial, set up the way MediaTek's factory mode does it (meta_init.rc).
 usb=/sys/class/android_usb/android0
@@ -116,6 +118,11 @@ elif mount -t configfs configfs /sys/kernel/config 2>/dev/null; then
 else
 	log "no USB gadget support"
 fi
+
+# Our files on the flash, in the background: whatever happens there, the shell comes up.
+# It is also stopped when someone tells init to restart, without going through /bin/reboot.
+echo "::shutdown:/bin/storage stop" >>/etc/inittab
+storage start &
 
 # The drawing program, unless this is a test build.
 if [ -x /bin/tap ] && [ -e /dev/fb0 ] && ! grep -qw maphone.test /proc/cmdline; then

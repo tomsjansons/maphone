@@ -23,7 +23,8 @@ PARTITION_SIZE = 16 << 20
 
 # Programs for ARMv7 from Alpine: package, its hash (checked against Alpine's signed index
 # with apk), file in it, name on the phone. The first is static. The DHCP server and
-# telnetd come only in the second, which needs the C library.
+# telnetd come only in the second, which needs the C library. The rest checks and makes
+# the file system for our files.
 ALPINE_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/armv7/"
 ALPINE = (
     ("busybox-static-1.37.0-r34.apk", "672d562d453600870dd4ca14b6f212287cca2432110eea881688b70e5ddcf121",
@@ -32,6 +33,24 @@ ALPINE = (
      "bin/busybox-extras", "bin/busybox-extras"),
     ("musl-1.2.5-r25.apk", "375fd36c05dc16e3c90f0446a405659a8a5e0156c999abd670a2b328c175eef6",
      "lib/ld-musl-armhf.so.1", "lib/ld-musl-armhf.so.1"),
+    ("e2fsprogs-1.47.3-r0.apk", "52b70ea266d15818f0281fd25f267bfdf896018971825d4fc22c2546621c2dbc",
+     "sbin/e2fsck", "bin/e2fsck"),
+    ("e2fsprogs-1.47.3-r0.apk", "52b70ea266d15818f0281fd25f267bfdf896018971825d4fc22c2546621c2dbc",
+     "sbin/mke2fs", "bin/mke2fs"),
+    ("e2fsprogs-libs-1.47.3-r0.apk", "d8b37c4913c4f4e0a8cfac77cba9e516c59412c22057526e59dcc05dbb0d0a2c",
+     "usr/lib/libe2p.so.2.3", "lib/libe2p.so.2"),
+    ("e2fsprogs-libs-1.47.3-r0.apk", "d8b37c4913c4f4e0a8cfac77cba9e516c59412c22057526e59dcc05dbb0d0a2c",
+     "usr/lib/libext2fs.so.2.4", "lib/libext2fs.so.2"),
+    ("libcom_err-1.47.3-r0.apk", "b630d6676adf23ace53f1ba3075fe14582219b381e2ec06685cd4c00a90b023c",
+     "usr/lib/libcom_err.so.2.1", "lib/libcom_err.so.2"),
+    ("libblkid-2.41.6-r1.apk", "134047bde65f7c4f4b9412abc7184be08dc70cb6ad75265242bd210bb84432f5",
+     "usr/lib/libblkid.so.1.1.0", "lib/libblkid.so.1"),
+    ("libeconf-0.8.3-r0.apk", "02444d171297ac4d8082b8bc190d288a63faea1fee8a14edd7de341d92bee834",
+     "usr/lib/libeconf.so.0.8.3", "lib/libeconf.so.0"),
+    ("libuuid-2.41.6-r1.apk", "f4ed7f8059e0d8c03865772896ec86473ef5cfdcbe5530923047a5ad19bdd6ef",
+     "usr/lib/libuuid.so.1.3.0", "lib/libuuid.so.1"),
+    ("libgcc-15.2.0-r2.apk", "da0c58a4a46d9dea40db4cead48dc327ba3261422a21dc3d36dff6a57aa59ba1",
+     "usr/lib/libgcc_s.so.1", "lib/libgcc_s.so.1"),
 )
 
 # Android boot image header, version 0. The two gaps are the kernel address
