@@ -3,12 +3,13 @@
 
 Usage: test_storage_emulator.py [TEST...]     all tests if none is named
 
-Needs build/qemu/b/qemu-system-arm (scripts/build_qemu.sh), build/mmcraw (see src/mmcraw.c),
+Needs build/qemu/b/qemu-system-arm (scripts/build_qemu.sh), build/mmcraw, build/blkpg, build/fill,
 build/k/out-emulator and the RAM disk. The card starts with the phone's partition table and a
 mark at both ends of every partition. After each test this looks at two things that the kernel
 can't influence: the card's contents outside userdata, and the emulator's own list of all
 commands that reached the card. Logs are in build/storage-test.
 """
+import json
 import os
 import random
 import re
@@ -51,11 +52,22 @@ def table():
     return data
 
 
+def second_table():
+    """The copy in the last 33 sectors, made from the first: the backup doesn't have it."""
+    gpt = table()
+    header = bytearray(gpt[512:512 + 92])
+    struct.pack_into("<QQ", header, 24, CARD - 1, 1)
+    struct.pack_into("<Q", header, 72, CARD - 33)
+    struct.pack_into("<I", header, 16, 0)
+    struct.pack_into("<I", header, 16, zlib.crc32(header))
+    return gpt[1024:1024 + 26 * 128].ljust(32 * 512, b"\0") + bytes(header).ljust(512, b"\0")
+
+
 def marks():
     """{place in the image: bytes} of everything that isn't userdata"""
     gpt = table()
     out = {0: b"boot0 preloader".ljust(MARK, b"\x11"), BOOT // 2: b"boot1".ljust(MARK, b"\x22"),
-           BOOT: gpt, BOOT + (CARD - 1) * SECTOR: gpt[512:1024]}
+           BOOT: gpt, BOOT + (CARD - 33) * SECTOR: second_table()}
     place = 1024
     for name, size in SIZES.items():
         if name != "userdata":
@@ -466,6 +478,81 @@ def test_sleep():
     return f"{commands} commands, {writes} writes"
 
 
+def test_fill():
+    """The program that fills all of userdata on the phone, here only both ends of it."""
+    phone = Phone("fill", "on")
+    last = (END - FIRST) // 2048 - 20
+    for part in ("", "p23", "p25", "p7"):
+        assert "is not userdata" in phone.fails(f"/fill check {P}{part} 1 0 1"), part
+        phone.fails(f"/fill write {P}{part} 1 0 1")
+    for first in (0, last):
+        phone.ok(f"/fill write {P}p24 7 {first} 21")
+        assert "OK: check" in phone.ok(f"/fill check {P}p24 7 {first} 21")
+    assert "WRONG" in phone.fails(f"/fill check {P}p24 8 0 1")
+    with phone.card.open("r+b") as f:  # one bit turns in the chip, near the end
+        f.seek(BOOT + (END - 1) * SECTOR + 9)
+        byte = f.read(1)[0]
+        f.seek(-1, os.SEEK_CUR)
+        f.write(bytes([byte ^ 4]))
+    found = phone.fails(f"/fill check {P}p24 7 {last} 21")
+    assert f"WRONG at sector {END - FIRST - 1} of userdata, byte 8" in found and "0 errors, 1 wrong" in found, found
+    guard = phone.guard()
+    assert (guard["lowest"], guard["highest"]) == (str(FIRST), str(END - 1)), guard
+    phone.kill()
+    commands, writes, _ = phone.check()
+    return f"{commands} commands, {writes} writes"
+
+
+def test_hash():
+    """The script that hashes the phone's storage: it must see a change, and where."""
+    import hash_storage as h
+    phone = Phone("hash", "on")
+    h.SKIP = {name for name, size in SIZES.items() if size > 7000 and name != "nvram"}  # the emulator is slow
+    h.HASHES, h.BACKUP, h.phone = DIR / "hashes", DIR / "no-backup", lambda command: phone.ok(command, 120)
+    h.print = lambda text: phone.log.write(f"{text}\n".encode())  # only what this module prints
+
+    def run(*args):
+        sys.argv = ["hash_storage.py", *args]
+        try:
+            h.main()
+        except SystemExit as end:
+            return end.code
+
+    assert run("before") is False
+    phone.ok("dd if=/dev/urandom of=/dev/mmcblk0p24 bs=1M count=4 conv=fsync")
+    assert run("after", "before") is False
+    changes = {7168 + 77: "nvram", 58880 + 767: "lk", 33: "first 34 sectors", CARD - 1024: "last 1024 sectors"}
+
+    def flip():
+        with phone.card.open("r+b") as f:
+            for at in changes:
+                f.seek(BOOT + at * SECTOR)
+                old = f.read(1)[0]
+                f.seek(-1, os.SEEK_CUR)
+                f.write(bytes([old ^ 1]))
+
+    flip()
+    assert run("wrong", "before") is True
+    now, before = (json.loads((DIR / f"hashes/{name}.json").read_text()) for name in ("wrong", "before"))
+    assert {name for name in now if now[name] != before[name]} == set(changes.values()), now
+    flip()
+    with phone.card.open("r+b") as f:  # the second table's entries
+        f.seek(BOOT + (CARD - 33) * SECTOR + 40)
+        f.write(b"\x77")
+    try:
+        h.check_tables()
+    except AssertionError as error:
+        assert "checksum of the entries" in str(error)
+    else:
+        raise AssertionError("a damaged second table was not noticed")
+    with phone.card.open("r+b") as f:
+        f.seek(BOOT + (CARD - 33) * SECTOR)
+        f.write(second_table())
+    phone.kill()
+    commands, writes, _ = phone.check()
+    return f"{commands} commands, {writes} writes"
+
+
 def test_damage():
     """A file system that is damaged, or whose check never ends: the shell comes up anyway."""
     card = DIR / "damage.card"
@@ -588,7 +675,7 @@ def add_tools():
     sys.dont_write_bytecode = True
     import gzip
     import build_image
-    extra = [(name, 0o100755, (0, 0), (ROOT / "build" / name).read_bytes()) for name in ("mmcraw", "blkpg")]
+    extra = [(name, 0o100755, (0, 0), (ROOT / "build" / name).read_bytes()) for name in ("mmcraw", "blkpg", "fill")]
     image = (ROOT / "build/maphone-ramdisk.cpio.gz").read_bytes()
     (DIR / "ramdisk.gz").write_bytes(image + gzip.compress(build_image.cpio(extra), mtime=0))
     extra.append(("bin/e2fsck", 0o100755, (0, 0), b"#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 9; done\n"))

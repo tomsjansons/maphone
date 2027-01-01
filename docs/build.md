@@ -116,6 +116,7 @@ scripts/test_guard.sh
 scripts/build_qemu.sh
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/mmcraw src/mmcraw.c
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/blkpg src/blkpg.c
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 -s -Wall -Wextra -o build/fill src/fill.c
 scripts/build_kernel.sh emulator
 scripts/test_storage_emulator.py
 ```
@@ -130,6 +131,14 @@ shows in `dmesg` what would have been written, and `userdata-test` also takes ra
 `src/mmcraw.c`. Neither belongs in a finished image. `mmcraw /dev/mmcblk0 about` only reads: it shows
 what the chip says about its cache, write protection and wear. Never send command 0 on the phone: it
 resets the chip behind the kernel's back.
+
+On the phone itself, each described at its top:
+
+| | |
+|---|---|
+| `scripts/hash_storage.py` | Hashes everything but `userdata`, and compares it with the backup and an earlier run. Only reads |
+| `src/fill.c` | **Wipes `userdata`**: fills it with a pattern and reads it back |
+| `scripts/test_storage_phone.py` | Restarts the phone many times while it writes, cleanly or by the watchdog, and checks its files |
 
 **The memory test.** Fills all memory a program can get, on four cores, in about a minute,
 and stops at 80 °C. It lists the addresses it used; the gaps are in use by others. The log
