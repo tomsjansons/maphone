@@ -1,0 +1,21 @@
+# Alpine with its own Rust: our programs are built, tested and run in here. See README.md.
+# It is built by itself when this file changes. Nobody has to run `podman build`.
+
+# Alpine 3.23.8. The digest is the one for amd64, so a fetched ARM image can't take its place.
+FROM docker.io/library/alpine@sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332
+
+# Building: Rust, a C compiler to link with, and a C++ compiler for libFuzzer in modules/fuzz.
+# ~= lets Alpine repair its package, but a new version of Rust has to be asked for here.
+RUN apk add --no-cache \
+	rust~=1.91.1 cargo~=1.91.1 rust-clippy~=1.91.1 rustfmt~=1.91.1 \
+	gcc g++ musl-dev
+
+# Showing a window: these are opened while the program runs, so the compiler doesn't ask for them.
+# The first line is for Wayland, the second for X11.
+RUN apk add --no-cache \
+	libxkbcommon wayland-libs-client wayland-libs-cursor \
+	libxkbcommon-x11 libx11 libxcb libxcursor libxi libxrandr
+
+# Our programs don't run as root. `sim` and `check` map this user to the one on the laptop.
+RUN addgroup -g 1000 phone && adduser -D -u 1000 -G phone phone
+USER phone
