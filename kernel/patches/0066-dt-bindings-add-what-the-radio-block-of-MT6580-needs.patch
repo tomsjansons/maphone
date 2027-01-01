@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 14:53:24 +0200
+Subject: [PATCH] dt-bindings: add what the radio block of MT6580 needs
+
+The clock of its serial port, its power domain, and its reset line, which is in the
+watchdog.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml | 1 +
+ include/dt-bindings/clock/mediatek,mt6580-clk.h                  | 1 +
+ include/dt-bindings/power/mediatek,mt6580-power.h                | 1 +
+ 3 files changed, 3 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml b/Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml
+index f9b7255..4256a87 100644
+--- a/Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml
++++ b/Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml
+@@ -21,6 +21,7 @@ properties:
+     oneOf:
+       - enum:
+           - mediatek,mt2712-wdt
++          - mediatek,mt6580-wdt
+           - mediatek,mt6589-wdt
+           - mediatek,mt6735-wdt
+           - mediatek,mt6795-wdt
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+index 9b8207a..b2662c1 100644
+--- a/include/dt-bindings/clock/mediatek,mt6580-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -71,6 +71,7 @@
+ #define CLK_TOP_MFG_MM			54
+ #define CLK_TOP_AUD_INTBUS_SEL		55
+ #define CLK_TOP_AUDIO			56
++#define CLK_TOP_BTIF			57
+ 
+ /* INFRACFG */
+ #define CLK_INFRA_CPU			0
+diff --git a/include/dt-bindings/power/mediatek,mt6580-power.h b/include/dt-bindings/power/mediatek,mt6580-power.h
+index 02dd859..4668a3d 100644
+--- a/include/dt-bindings/power/mediatek,mt6580-power.h
++++ b/include/dt-bindings/power/mediatek,mt6580-power.h
+@@ -4,5 +4,6 @@
+ #define _DT_BINDINGS_POWER_MT6580_POWER_H
+ 
+ #define MT6580_POWER_DOMAIN_MFG		0
++#define MT6580_POWER_DOMAIN_CONN	1
+ 
+ #endif

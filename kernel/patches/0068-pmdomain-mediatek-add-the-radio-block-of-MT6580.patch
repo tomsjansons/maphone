@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 14:53:25 +0200
+Subject: [PATCH] pmdomain: mediatek: add the radio block of MT6580
+
+Off until a driver uses it, as the bootloader leaves it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/pmdomain/mediatek/mt6580-pm-domains.h | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/pmdomain/mediatek/mt6580-pm-domains.h b/drivers/pmdomain/mediatek/mt6580-pm-domains.h
+index 60f270c8..ac92de6 100644
+--- a/drivers/pmdomain/mediatek/mt6580-pm-domains.h
++++ b/drivers/pmdomain/mediatek/mt6580-pm-domains.h
+@@ -8,9 +8,11 @@
+ 
+ #define MT6580_TOP_AXI_PROT_EN_MFG_ASYNC	BIT(5)
+ 
++#define MT6580_TOP_AXI_PROT_EN_CONN		(BIT(4) | BIT(8) | BIT(9))
++
+ /*
+- * MT6580 power domain support, so far for the graphics chip only. The others are left
+- * as the bootloader has set them.
++ * MT6580 power domain support, so far for the graphics chip and the radios. The others
++ * are left as the bootloader has set them.
+  */
+ static enum scpsys_bus_prot_block scpsys_bus_prot_blocks_mt6580[] = {
+ 	BUS_PROT_BLOCK_INFRA
+@@ -29,6 +31,18 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6580[] = {
+ 			BUS_PROT_INFRA_UPDATE_TOPAXI(MT6580_TOP_AXI_PROT_EN_MFG_ASYNC),
+ 		},
+ 	},
++	[MT6580_POWER_DOMAIN_CONN] = {
++		.name = "conn",
++		.sta_mask = PWR_STATUS_CONN,
++		.ctl_offs = SPM_CONN_PWR_CON,
++		.pwr_sta_offs = SPM_PWR_STATUS,
++		.pwr_sta2nd_offs = SPM_PWR_STATUS_2ND,
++		.sram_pdn_bits = BIT(8),
++		.bp_cfg = {
++			BUS_PROT_INFRA_UPDATE_TOPAXI(MT6580_TOP_AXI_PROT_EN_CONN),
++		},
++		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
++	},
+ };
+ 
+ static const struct scpsys_soc_data mt6580_scpsys_data = {

@@ -1,0 +1,920 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 14:53:25 +0200
+Subject: [PATCH] soc: mediatek: add a driver for the radio block of MT6580
+
+Switches it on, loads its firmware and sets it up, for the drivers of Wi-Fi, Bluetooth,
+GPS and FM radio to come. Nothing switches it on without one of those.
+
+It stops before the radio is used if the transmitter does not have the voltage that
+the fuses ask for.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/soc/mediatek/Kconfig               |  12 +
+ drivers/soc/mediatek/Makefile              |   1 +
+ drivers/soc/mediatek/mt6580-consys.c       | 826 +++++++++++++++++++++
+ include/linux/soc/mediatek/mt6580-consys.h |  28 +
+ 4 files changed, 867 insertions(+)
+ create mode 100644 drivers/soc/mediatek/mt6580-consys.c
+ create mode 100644 include/linux/soc/mediatek/mt6580-consys.h
+
+diff --git a/drivers/soc/mediatek/Kconfig b/drivers/soc/mediatek/Kconfig
+index d729397..15281a4 100644
+--- a/drivers/soc/mediatek/Kconfig
++++ b/drivers/soc/mediatek/Kconfig
+@@ -45,6 +45,18 @@ config MTK_INFRACFG
+ 	  INFRACFG controller contains various infrastructure registers not
+ 	  directly associated to any device.
+ 
++config MT6580_CONSYS
++	tristate "MediaTek MT6580 radio block"
++	depends on ARCH_MEDIATEK || COMPILE_TEST
++	depends on OF && COMMON_CLK && PM_GENERIC_DOMAINS && REGULATOR && RESET_CONTROLLER
++	select CRC16
++	select FW_LOADER
++	select MFD_SYSCON
++	select REGMAP
++	help
++	  Switches on the part of MT6580 that has Wi-Fi, Bluetooth, GPS and FM
++	  radio, and loads its firmware. Selected by the driver for Wi-Fi.
++
+ config MTK_PMIC_WRAP
+ 	tristate "MediaTek PMIC Wrapper Support"
+ 	depends on RESET_CONTROLLER
+diff --git a/drivers/soc/mediatek/Makefile b/drivers/soc/mediatek/Makefile
+index 0665573..f2b940f 100644
+--- a/drivers/soc/mediatek/Makefile
++++ b/drivers/soc/mediatek/Makefile
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_MT6580_CONSYS) += mt6580-consys.o
+ obj-$(CONFIG_MTK_CMDQ) += mtk-cmdq-helper.o
+ obj-$(CONFIG_MTK_DEVAPC) += mtk-devapc.o
+ obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc.o
+diff --git a/drivers/soc/mediatek/mt6580-consys.c b/drivers/soc/mediatek/mt6580-consys.c
+new file mode 100644
+index 0000000..f857a28
+--- /dev/null
++++ b/drivers/soc/mediatek/mt6580-consys.c
+@@ -0,0 +1,826 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * The radio block inside MT6580: Wi-Fi, Bluetooth, GPS and FM radio.
++ *
++ * It has a processor of its own, which this driver switches on, gives its firmware and
++ * sets up. The drivers of the four parts then use mt6580_consys_get(), and only Wi-Fi has
++ * one so far.
++ *
++ * The processor is reached through BTIF, a serial port inside the chip. There are two
++ * layers on it. "STP" wraps packets for the parts, with checksums and repeats. "WMT" is
++ * the part of the firmware that takes commands for the block as a whole.
++ *
++ * Written from MediaTek's GPL driver for Linux 3.18 and the one on the Blackview A30.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/clk.h>
++#include <linux/completion.h>
++#include <linux/crc16.h>
++#include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/platform_device.h>
++#include <linux/pm_domain.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++#include <linux/reset.h>
++#include <linux/soc/mediatek/mt6580-consys.h>
++#include <linux/unaligned.h>
++
++/* The block's own registers */
++#define CONSYS_CHIP_ID		0x008
++#define CONSYS_ACR		0x110
++#define   CONSYS_ACR_MBIST	BIT(18)
++#define CONSYS_CPU_PC		0x160
++
++/* infracfg: which megabyte of memory the block's processor sees at 0xf0000000 */
++#define INFRA_EMI_MAPPING	0x320
++#define   EMI_MAPPING_EN	BIT(12)
++#define   EMI_MAPPING_ADDR	GENMASK(11, 0)
++
++/* Memory controller. Area 7 is all memory, and the bootloader bars the radios from it.
++ * Areas with lower numbers win. */
++#define EMI_MPU_RANGE6		0x30
++#define EMI_MPU_PERM67		0x58
++#define   EMI_MPU_PERM6		GENMASK(15, 0)
++#define   EMI_MPU_CPU_RADIO	0xa28	/* for these two, and not for the modem */
++#define EMI_MPU_BASE		0x80000000
++
++/* scpsys: what switches the block's 26 MHz clock */
++#define SPM_CLK_BUF_SET		0x624
++#define SPM_CLK_BUF_CLR		0x628
++#define   CLK_BUF_CONN_SW_ON	BIT(15)
++#define   CLK_BUF_CONN_MASK	GENMASK(9, 8)
++#define   CLK_BUF_CONN_SW	BIT(8)	/* the bit above */
++#define   CLK_BUF_CONN_BLOCK	BIT(9)	/* the block itself */
++
++/* Where the block's clock comes from, next to the pin controller */
++#define XO_SEL_MASK		GENMASK(7, 6)
++#define XO_SEL_SHARED		BIT(7)	/* the crystal that the whole phone uses */
++
++/* MT6350, the power chip */
++#define PMIC_VCN28_CON		0x41c
++#define   VCN28_ON_CTRL		BIT(14)
++#define PMIC_VCN33_CON		0x420
++#define   VCN33_LOW_POWER	BIT(1)
++#define PMIC_VCN18_CON		0x512
++#define   VCN18_LOW_POWER	BIT(1)
++
++/* BTIF */
++#define BTIF_DATA		0x00
++#define BTIF_IER		0x04
++#define   BTIF_IER_RX		BIT(0)
++#define BTIF_FIFOCTRL		0x08
++#define   BTIF_FIFO_CLR_RX	BIT(1)
++#define   BTIF_FIFO_CLR_TX	BIT(2)
++#define BTIF_FAKELCR		0x0c
++#define BTIF_LSR		0x14
++#define   BTIF_LSR_RX		BIT(0)
++#define   BTIF_LSR_TX_EMPTY	BIT(5)
++#define BTIF_SLEEP_EN		0x48
++#define BTIF_DMA_EN		0x4c
++#define   BTIF_DMA_AUTORST	BIT(2)
++#define BTIF_TRI_LVL		0x60
++#define   BTIF_TRI_LVL_RX	GENMASK(6, 4)
++#define   BTIF_TRI_LVL_TX	GENMASK(3, 0)
++#define BTIF_HANDSHAKE		0x6c
++#define BTIF_TX_FIFO		16
++#define BTIF_TX_LEVEL		8	/* "empty" means this many bytes are left at most */
++
++/* STP. The parts are types 0 to 3. */
++#define STP_TYPE_WMT		4
++#define STP_TYPE_CRASH		5
++#define STP_TYPE_LOG		6
++#define STP_HEADER		4
++#define STP_CRC			2
++#define STP_MAX			2048
++#define STP_RESYNC		0x7f
++#define STP_TIMEOUT_MS		180
++#define STP_TRIES		10
++
++#define WMT_MAX			1008
++#define WMT_TIMEOUT_MS		4000
++
++#define PATCH_HEADER		28
++#define PATCH_FRAGMENT		1000
++
++#define CONSYS_CHIP		0x6580
++
++struct consys {
++	struct device *dev;
++	void __iomem *base;
++	void __iomem *btif;
++	void __iomem *xo;
++	void __iomem *mpu;
++	void __iomem *mem;
++	phys_addr_t mem_phys;
++	size_t mem_size;
++	struct regmap *infracfg;
++	struct regmap *scpsys;
++	struct regmap *pmic;
++	struct regulator *vcn18;
++	struct regulator *vcn28;
++	struct regulator_bulk_data vcn33[2];
++	struct clk *clk;
++	struct reset_control *reset;
++	int irq;
++
++	struct mutex lock;	/* users, and switching on and off */
++	struct {
++		bool active;
++		void (*crashed)(void *priv);
++		void *priv;
++	} users[MT6580_CONSYS_NUM_TASKS];
++	spinlock_t crash_lock;	/* crashed, and the users' callbacks */
++	bool crashed;
++
++	/* STP */
++	struct mutex tx_lock;	/* the BTIF transmitter */
++	bool reliable;		/* with numbers, checksums and repeats */
++	u8 tx_seq;
++	u8 rx_seq;		/* expected next */
++	struct completion acked;
++	u8 rx[STP_HEADER + STP_MAX + STP_CRC + 1];
++	unsigned int rx_len;
++
++	/* WMT: the answer that is being waited for */
++	struct completion answered;
++	u8 answer[32];
++	unsigned int answer_len;
++};
++
++/* BTIF */
++
++static int btif_send(struct consys *cs, const u8 *data, size_t len)
++{
++	unsigned int room = 0;
++	u32 lsr;
++
++	lockdep_assert_held(&cs->tx_lock);
++
++	while (len--) {
++		if (!room) {
++			if (readl_poll_timeout(cs->btif + BTIF_LSR, lsr,
++					       lsr & BTIF_LSR_TX_EMPTY, 10, 100000))
++				return -ETIMEDOUT;
++			room = BTIF_TX_FIFO - BTIF_TX_LEVEL;
++		}
++		writeb(*data++, cs->btif + BTIF_DATA);
++		room--;
++	}
++	return 0;
++}
++
++static void btif_start(struct consys *cs)
++{
++	writel(0, cs->btif + BTIF_IER);
++	writel(0, cs->btif + BTIF_FAKELCR);
++	writel(1, cs->btif + BTIF_HANDSHAKE);
++	writel(BTIF_FIFO_CLR_RX | BTIF_FIFO_CLR_TX, cs->btif + BTIF_FIFOCTRL);
++	writel(0, cs->btif + BTIF_FIFOCTRL);
++	writel(FIELD_PREP(BTIF_TRI_LVL_RX, 1) | FIELD_PREP(BTIF_TRI_LVL_TX, BTIF_TX_LEVEL),
++	       cs->btif + BTIF_TRI_LVL);
++	writel(BTIF_DMA_AUTORST, cs->btif + BTIF_DMA_EN);
++	cs->rx_len = 0;
++	writel(BTIF_IER_RX, cs->btif + BTIF_IER);
++}
++
++/* STP */
++
++static void stp_header(u8 *p, u8 first, u8 type, size_t len, bool checksum)
++{
++	p[0] = first;
++	p[1] = type << 4 | len >> 8;
++	p[2] = len;
++	p[3] = checksum ? p[0] + p[1] + p[2] : 0;
++}
++
++/* Send one packet and wait until it has arrived. The firmware would take up to seven at a
++ * time, which the commands here have no use for. */
++static int stp_send(struct consys *cs, u8 type, const u8 *data, size_t len)
++{
++	static const u8 resync[] = { STP_RESYNC, STP_RESYNC, STP_RESYNC, STP_RESYNC };
++	bool reliable = cs->reliable;
++	u8 header[STP_HEADER], crc[STP_CRC] = {};
++	unsigned int tries;
++	int ret;
++
++	if (reliable)
++		put_unaligned_le16(crc16(0, data, len), crc);
++
++	for (tries = 0; tries < STP_TRIES; tries++) {
++		if (READ_ONCE(cs->crashed))
++			return -EIO;
++
++		mutex_lock(&cs->tx_lock);
++		reinit_completion(&cs->acked);
++		stp_header(header, reliable ? 0x80 | cs->tx_seq << 3 | ((cs->rx_seq - 1) & 7) : 0x80,
++			   type, len, reliable);
++		ret = tries ? btif_send(cs, resync, sizeof(resync)) : 0;
++		ret = ret ?: btif_send(cs, header, sizeof(header));
++		ret = ret ?: btif_send(cs, data, len);
++		ret = ret ?: btif_send(cs, crc, sizeof(crc));
++		mutex_unlock(&cs->tx_lock);
++		if (ret || !reliable)
++			return ret;
++
++		if (wait_for_completion_timeout(&cs->acked, msecs_to_jiffies(STP_TIMEOUT_MS))) {
++			cs->tx_seq = (cs->tx_seq + 1) & 7;
++			return 0;
++		}
++	}
++	return -ETIMEDOUT;
++}
++
++static void consys_report_crash(struct consys *cs)
++{
++	unsigned int i;
++
++	guard(spinlock)(&cs->crash_lock);
++	if (cs->crashed)
++		return;
++	WRITE_ONCE(cs->crashed, true);
++	dev_err(cs->dev, "firmware crashed\n");
++	for (i = 0; i < ARRAY_SIZE(cs->users); i++)
++		if (cs->users[i].active && cs->users[i].crashed)
++			cs->users[i].crashed(cs->users[i].priv);
++}
++
++static void stp_ack(struct consys *cs)
++{
++	u8 header[STP_HEADER];
++
++	guard(mutex)(&cs->tx_lock);
++	stp_header(header, 0x80 | ((cs->rx_seq - 1) & 7), 0, 0, true);
++	btif_send(cs, header, sizeof(header));
++}
++
++static void stp_received(struct consys *cs, u8 type, u8 *data, size_t len)
++{
++	switch (type) {
++	case STP_TYPE_WMT:
++		cs->answer_len = min(len, sizeof(cs->answer));
++		memcpy(cs->answer, data, cs->answer_len);
++		complete(&cs->answered);
++		break;
++	case STP_TYPE_CRASH:
++	case STP_TYPE_LOG:
++		data[len] = 0;
++		dev_info_ratelimited(cs->dev, "firmware says: %*pE\n", (int)min(len, 200), data);
++		if (type == STP_TYPE_CRASH)
++			consys_report_crash(cs);
++		break;
++	default:
++		/* Bluetooth, FM and GPS have no drivers yet, and Wi-Fi doesn't use this */
++		dev_dbg(cs->dev, "%zu bytes for part %u\n", len, type);
++	}
++}
++
++/* Returns false if this can't be part of a packet. */
++static bool stp_byte(struct consys *cs, u8 byte)
++{
++	unsigned int len, type;
++	u8 *rx = cs->rx;
++
++	if (!cs->rx_len && (byte & 0xc0) != 0x80)
++		return true;	/* between packets: 0x55 or 0x7f */
++	rx[cs->rx_len++] = byte;
++	if (cs->rx_len < STP_HEADER)
++		return true;
++
++	type = rx[1] >> 4 & 7;
++	len = (rx[1] & 0xf) << 8 | rx[2];
++	if (len > STP_MAX)
++		return false;
++
++	if (!cs->reliable || type == STP_TYPE_CRASH || type == STP_TYPE_LOG) {
++		if (cs->rx_len == STP_HEADER + len + STP_CRC) {
++			stp_received(cs, type, rx + STP_HEADER, len);
++			cs->rx_len = 0;
++		}
++		return true;
++	}
++
++	if (cs->rx_len == STP_HEADER) {
++		if ((u8)(rx[0] + rx[1] + rx[2]) != rx[3])
++			return false;
++		if (!len) {
++			if ((rx[0] & 7) == cs->tx_seq)
++				complete(&cs->acked);
++			cs->rx_len = 0;
++		}
++		return true;
++	}
++	if (cs->rx_len < STP_HEADER + len + STP_CRC)
++		return true;
++	if (crc16(0, rx + STP_HEADER, len) != get_unaligned_le16(rx + STP_HEADER + len))
++		return false;
++
++	cs->rx_len = 0;
++	if ((rx[0] & 7) == cs->tx_seq)
++		complete(&cs->acked);
++	if ((rx[0] >> 3 & 7) == cs->rx_seq) {
++		cs->rx_seq = (cs->rx_seq + 1) & 7;
++		stp_ack(cs);
++		stp_received(cs, type, rx + STP_HEADER, len);
++	} else {
++		stp_ack(cs);	/* a repeat, so our last one got lost */
++	}
++	return true;
++}
++
++static irqreturn_t consys_btif_irq(int irq, void *data)
++{
++	struct consys *cs = data;
++	bool any = false;
++
++	while (readl(cs->btif + BTIF_LSR) & BTIF_LSR_RX) {
++		any = true;
++		if (!stp_byte(cs, readb(cs->btif + BTIF_DATA))) {
++			dev_warn_ratelimited(cs->dev, "bad packet: %*ph\n", STP_HEADER, cs->rx);
++			cs->rx_len = 0;
++		}
++	}
++	return any ? IRQ_HANDLED : IRQ_NONE;
++}
++
++/* WMT */
++
++/* Send a command and compare its answer with the expected one, unless that is NULL. */
++static int wmt(struct consys *cs, const char *what, const u8 *cmd, size_t len,
++	       const u8 *expected, size_t expected_len)
++{
++	int ret;
++
++	reinit_completion(&cs->answered);
++	ret = stp_send(cs, STP_TYPE_WMT, cmd, len);
++	if (!ret && !wait_for_completion_timeout(&cs->answered, msecs_to_jiffies(WMT_TIMEOUT_MS)))
++		ret = -ETIMEDOUT;
++	if (!ret && expected &&
++	    (cs->answer_len != expected_len || memcmp(cs->answer, expected, expected_len))) {
++		dev_err(cs->dev, "%s: answer %*ph\n", what, cs->answer_len, cs->answer);
++		return -EPROTO;
++	}
++	if (ret)
++		dev_err(cs->dev, "%s: %pe, processor at %#x\n", what, ERR_PTR(ret),
++			readl(cs->base + CONSYS_CPU_PC));
++	return ret;
++}
++
++#define WMT(cs, what, cmd, ...)						\
++({									\
++	static const u8 _expected[] = { __VA_ARGS__ };			\
++	wmt(cs, what, cmd, sizeof(cmd), _expected, sizeof(_expected));	\
++})
++#define BYTES(...) ((const u8[]){ __VA_ARGS__ })
++
++static int wmt_write(struct consys *cs, const char *what, u32 reg, u32 value, u32 mask)
++{
++	u8 cmd[20] = { 0x01, 0x08, 0x10, 0x00, 0x01, 0x01, 0x00, 0x01 };
++
++	put_unaligned_le32(reg, cmd + 8);
++	put_unaligned_le32(value, cmd + 12);
++	put_unaligned_le32(mask, cmd + 16);
++	return WMT(cs, what, cmd, 0x02, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x01);
++}
++
++/* The firmware is in ROM, with room for changes to it. */
++static int consys_load_patch(struct consys *cs, const char *name, u8 number)
++{
++	const struct firmware *fw;
++	u8 *buf __free(kfree) = kmalloc(5 + PATCH_FRAGMENT, GFP_KERNEL);
++	size_t pos, len;
++	int ret;
++
++	if (!buf)
++		return -ENOMEM;
++	ret = request_firmware(&fw, name, cs->dev);
++	if (ret)
++		return ret;
++
++	/* Date, "1746", version of the chip and of the ROM, then how many patches there
++	 * are, which one this is, and where it goes */
++	if (fw->size <= PATCH_HEADER || get_unaligned_be16(fw->data + 20) != 0x8a00 ||
++	    get_unaligned_be16(fw->data + 22) != 0x8a00 || fw->data[24] != (0x20 | number)) {
++		dev_err(cs->dev, "%s is not for this chip\n", name);
++		ret = -EINVAL;
++		goto out;
++	}
++
++	ret = wmt_write(cs, "patch base", 0x02090240, 0, ~0);
++	ret = ret ?: wmt_write(cs, "patch address", 0x020904c8,
++			       get_unaligned_le32(fw->data + 24) & ~0xff, ~0);
++
++	for (pos = PATCH_HEADER; !ret && pos < fw->size; pos += len) {
++		len = min_t(size_t, PATCH_FRAGMENT, fw->size - pos);
++		buf[0] = 0x01;
++		buf[1] = 0x01;
++		put_unaligned_le16(len + 1, buf + 2);
++		buf[4] = pos + len == fw->size ? 3 : pos == PATCH_HEADER ? 1 : 2;
++		memcpy(buf + 5, fw->data + pos, len);
++		ret = wmt(cs, name, buf, len + 5, BYTES(0x02, 0x01, 0x01, 0x00, 0x00), 5);
++	}
++	ret = ret ?: WMT(cs, "restart", BYTES(0x01, 0x07, 0x01, 0x00, 0x04),
++			 0x02, 0x07, 0x01, 0x00, 0x00);
++out:
++	release_firmware(fw);
++	return ret;
++}
++
++/*
++ * The order, and every value, is that of the stock kernel.
++ */
++static int consys_setup(struct consys *cs)
++{
++	int ret;
++
++	ret = WMT(cs, "first answer", BYTES(0x01, 0x04, 0x01, 0x00, 0x04),
++		  0x02, 0x04, 0x06, 0x00, 0x00, 0x04, 0x11, 0x00, 0x00, 0x00);
++	ret = ret ?: WMT(cs, "reliable mode", BYTES(0x01, 0x04, 0x05, 0x00, 0x03, 0xdf, 0x0e, 0x68, 0x01),
++			 0x02, 0x04, 0x02, 0x00, 0x00, 0x03);
++	if (ret)
++		return ret;
++	cs->reliable = true;
++	msleep(10);
++	ret = WMT(cs, "check mode", BYTES(0x01, 0x04, 0x01, 0x00, 0x04),
++		  0x02, 0x04, 0x06, 0x00, 0x00, 0x04, 0xdf, 0x0e, 0x68, 0x01);
++
++	/* Switch on the processor's memory */
++	ret = ret ?: wmt_write(cs, "memory 1", 0x80100060, 0, 0x0f00);
++	ret = ret ?: wmt_write(cs, "memory 2", 0x80100060, 0, 0x00f0);
++	ret = ret ?: wmt_write(cs, "memory 3", 0x80100060, 0, 0x0008);
++	if (ret)
++		return ret;
++
++	/* Needed to read the fuses, and for the calibration */
++	ret = regulator_enable(cs->vcn28);
++	if (ret)
++		return ret;
++
++	/* Load the patches at 139 MHz instead of 26 */
++	ret = wmt_write(cs, "clock 1", 0x80000334, 0x00010000, ~0);
++	ret = ret ?: wmt_write(cs, "clock 2", 0x8000010c, 0x00844d59, ~0);
++	ret = ret ?: consys_load_patch(cs, "mediatek/mt6580/patch_1_1.bin", 1);
++	ret = ret ?: consys_load_patch(cs, "mediatek/mt6580/patch_1_0.bin", 2);
++	ret = ret ?: wmt_write(cs, "clock 3", 0x8000010c, 0x00844d00, ~0);
++	ret = ret ?: wmt_write(cs, "clock 4", 0x80000334, 0, ~0);
++
++	/*
++	 * A fuse tells which voltage the transmitter needs: 3.3, 3.4, 3.5 or 3.6 V. The
++	 * stock driver sets it here. This one doesn't set voltages: with another one,
++	 * it stops before anything uses the radio.
++	 */
++	ret = ret ?: wmt(cs, "fuses", BYTES(0x01, 0x12, 0x02, 0x00, 0x04, 0x00), 6, NULL, 0);
++	if (!ret) {
++		int want = 3300000 + 100000 * (cs->answer[5] & 3);
++		int have = regulator_get_voltage(cs->vcn33[1].consumer);
++
++		if (cs->answer_len < 6 || have != want) {
++			dev_err(cs->dev, "radio needs %d uV but has %d\n", want, have);
++			ret = -EINVAL;
++		}
++	}
++	if (!ret) {
++		regmap_clear_bits(cs->pmic, PMIC_VCN33_CON, VCN33_LOW_POWER);
++		ret = WMT(cs, "calibration", BYTES(0x01, 0x14, 0x01, 0x00, 0x01),
++			  0x02, 0x14, 0x02, 0x00, 0x00, 0x01);
++		regmap_set_bits(cs->pmic, PMIC_VCN33_CON, VCN33_LOW_POWER);
++	}
++	regulator_disable(cs->vcn28);
++
++	/* One antenna for Wi-Fi and Bluetooth, a shared crystal, the headset for FM */
++	ret = ret ?: WMT(cs, "antenna", BYTES(0x01, 0x10, 0x02, 0x00, 0x01, 0x01),
++			 0x02, 0x10, 0x01, 0x00, 0x00);
++	ret = ret ?: WMT(cs, "crystal", BYTES(0x01, 0x0a, 0x02, 0x00, 0x08, 0x03),
++			 0x02, 0x0a, 0x01, 0x00, 0x00);
++	ret = ret ?: WMT(cs, "FM", BYTES(0x01, 0x05, 0x02, 0x00, 0x02, 0x02),
++			 0x02, 0x05, 0x02, 0x00, 0x00, 0x02);
++	return ret;
++}
++
++/* Power */
++
++static void consys_clock(struct consys *cs, bool on)
++{
++	regmap_write(cs->scpsys, SPM_CLK_BUF_CLR, CLK_BUF_CONN_SW_ON);
++	regmap_write(cs->scpsys, SPM_CLK_BUF_CLR, CLK_BUF_CONN_MASK);
++	regmap_write(cs->scpsys, SPM_CLK_BUF_SET, on ? CLK_BUF_CONN_BLOCK : CLK_BUF_CONN_SW);
++}
++
++static void consys_power_off(struct consys *cs)
++{
++	disable_irq(cs->irq);
++	writel(0, cs->btif + BTIF_IER);
++	reset_control_assert(cs->reset);
++	pm_runtime_put_sync_suspend(cs->dev);
++	consys_clock(cs, false);
++	clk_disable_unprepare(cs->clk);
++	regmap_set_bits(cs->pmic, PMIC_VCN18_CON, VCN18_LOW_POWER);
++	regulator_disable(cs->vcn18);
++	regulator_bulk_disable(ARRAY_SIZE(cs->vcn33), cs->vcn33);
++}
++
++/* Open the radio block's own memory to it. */
++static void consys_open_memory(struct consys *cs)
++{
++	u32 first = (cs->mem_phys - EMI_MPU_BASE) >> 16;
++	u32 last = first + (cs->mem_size >> 16) - 1;
++	u32 perm = readl(cs->mpu + EMI_MPU_PERM67) & ~EMI_MPU_PERM6;
++
++	writel(perm, cs->mpu + EMI_MPU_PERM67);
++	writel(first << 16 | last, cs->mpu + EMI_MPU_RANGE6);
++	writel(perm | EMI_MPU_CPU_RADIO, cs->mpu + EMI_MPU_PERM67);
++
++	regmap_update_bits(cs->infracfg, INFRA_EMI_MAPPING, EMI_MAPPING_EN | EMI_MAPPING_ADDR,
++			   EMI_MAPPING_EN | FIELD_PREP(EMI_MAPPING_ADDR, cs->mem_phys >> 20));
++}
++
++static int consys_power_on(struct consys *cs)
++{
++	u32 id, xo;
++	int ret;
++
++	WRITE_ONCE(cs->crashed, false);
++	cs->reliable = false;
++	cs->tx_seq = 0;
++	cs->rx_seq = 0;
++
++	/* VCN33 feeds the transmitter. The bit belongs to both of its outputs. */
++	regmap_set_bits(cs->pmic, PMIC_VCN33_CON, VCN33_LOW_POWER);
++	ret = regulator_bulk_enable(ARRAY_SIZE(cs->vcn33), cs->vcn33);
++	if (ret)
++		return ret;
++	ret = regulator_enable(cs->vcn18);
++	if (ret)
++		goto err_vcn33;
++	regmap_clear_bits(cs->pmic, PMIC_VCN18_CON, VCN18_LOW_POWER);
++	udelay(300);
++	ret = clk_prepare_enable(cs->clk);
++	if (ret)
++		goto err_vcn18;
++
++	consys_clock(cs, true);
++	regmap_clear_bits(cs->pmic, PMIC_VCN28_CON, VCN28_ON_CTRL);
++	xo = readl(cs->xo) & ~XO_SEL_MASK;
++	writel(xo, cs->xo);
++	writel(xo | XO_SEL_SHARED, cs->xo);
++
++	/* Its memory. Cleared, as it may hold anything after a start. */
++	memset_io(cs->mem, 0, cs->mem_size);
++	consys_open_memory(cs);
++
++	reset_control_assert(cs->reset);
++	ret = pm_runtime_resume_and_get(cs->dev);
++	if (ret)
++		goto err_clk;
++	udelay(10);
++	ret = readl_poll_timeout(cs->base + CONSYS_CHIP_ID, id, id == CONSYS_CHIP, 20000, 200000);
++	if (ret) {
++		dev_err(cs->dev, "unexpected chip %#x\n", id);
++		goto err_domain;
++	}
++	writel(readl(cs->base + CONSYS_ACR) | CONSYS_ACR_MBIST, cs->base + CONSYS_ACR);
++
++	btif_start(cs);
++	enable_irq(cs->irq);
++	reset_control_deassert(cs->reset);
++	msleep(20);
++
++	ret = consys_setup(cs);
++	if (ret)
++		consys_power_off(cs);
++	return ret;
++
++err_domain:
++	pm_runtime_put_sync_suspend(cs->dev);
++err_clk:
++	consys_clock(cs, false);
++	clk_disable_unprepare(cs->clk);
++err_vcn18:
++	regmap_set_bits(cs->pmic, PMIC_VCN18_CON, VCN18_LOW_POWER);
++	regulator_disable(cs->vcn18);
++err_vcn33:
++	regulator_bulk_disable(ARRAY_SIZE(cs->vcn33), cs->vcn33);
++	return ret;
++}
++
++static bool consys_in_use(struct consys *cs)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(cs->users); i++)
++		if (cs->users[i].active)
++			return true;
++	return false;
++}
++
++int mt6580_consys_get(struct device *consys, enum mt6580_consys_task task,
++		      void (*crashed)(void *priv), void *priv)
++{
++	struct consys *cs = dev_get_drvdata(consys);
++	int ret;
++
++	guard(mutex)(&cs->lock);
++	if (WARN_ON(cs->users[task].active))
++		return -EBUSY;
++	if (!consys_in_use(cs)) {
++		ret = consys_power_on(cs);
++		if (ret)
++			return ret;
++	}
++
++	scoped_guard(spinlock, &cs->crash_lock) {
++		if (cs->crashed)
++			ret = -EIO;
++		else
++			ret = 0;
++		cs->users[task].active = !ret;
++		cs->users[task].crashed = crashed;
++		cs->users[task].priv = priv;
++	}
++	if (ret && !consys_in_use(cs))
++		consys_power_off(cs);
++
++	/* The transmitter's supply. Bluetooth will need this too. */
++	if (!ret && task == MT6580_CONSYS_WIFI)
++		regmap_clear_bits(cs->pmic, PMIC_VCN33_CON, VCN33_LOW_POWER);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(mt6580_consys_get);
++
++void mt6580_consys_put(struct device *consys, enum mt6580_consys_task task)
++{
++	struct consys *cs = dev_get_drvdata(consys);
++
++	guard(mutex)(&cs->lock);
++	if (WARN_ON(!cs->users[task].active))
++		return;
++	if (task == MT6580_CONSYS_WIFI)
++		regmap_set_bits(cs->pmic, PMIC_VCN33_CON, VCN33_LOW_POWER);
++	scoped_guard(spinlock, &cs->crash_lock)
++		cs->users[task].active = false;
++	if (!consys_in_use(cs))
++		consys_power_off(cs);
++}
++EXPORT_SYMBOL_GPL(mt6580_consys_put);
++
++/* Set up */
++
++static struct regmap *consys_pmic(struct device *dev)
++{
++	struct device_node *np __free(device_node) =
++		of_parse_phandle(dev->of_node, "mediatek,pwrap", 0);
++	struct platform_device *pdev = np ? of_find_device_by_node(np) : NULL;
++	struct regmap *map;
++
++	if (!pdev)
++		return ERR_PTR(-EPROBE_DEFER);
++	map = dev_get_regmap(&pdev->dev, NULL);
++	put_device(&pdev->dev);
++	return map ?: ERR_PTR(-EPROBE_DEFER);
++}
++
++static void consys_remove_domain(void *data)
++{
++	struct device *dev = data;
++
++	pm_runtime_disable(dev);
++	pm_genpd_remove_device(dev);
++}
++
++/*
++ * The power domain is in a node of its own. In the block's it would be switched on before
++ * this driver runs, so before the supplies.
++ */
++static int consys_add_domain(struct device *dev)
++{
++	struct device_node *np __free(device_node) =
++		of_get_child_by_name(dev->of_node, "processor");
++	struct of_phandle_args args;
++	int ret;
++
++	ret = of_parse_phandle_with_args(np, "power-domains", "#power-domain-cells", 0, &args);
++	if (ret)
++		return ret;
++	ret = of_genpd_add_device(&args, dev);
++	of_node_put(args.np);
++	if (ret)
++		return ret == -ENOENT ? -EPROBE_DEFER : ret;
++	pm_runtime_enable(dev);
++	return devm_add_action_or_reset(dev, consys_remove_domain, dev);
++}
++
++static int consys_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct resource *res, mem;
++	struct consys *cs;
++	int ret;
++
++	cs = devm_kzalloc(dev, sizeof(*cs), GFP_KERNEL);
++	if (!cs)
++		return -ENOMEM;
++	cs->dev = dev;
++	platform_set_drvdata(pdev, cs);
++	mutex_init(&cs->lock);
++	mutex_init(&cs->tx_lock);
++	spin_lock_init(&cs->crash_lock);
++	init_completion(&cs->acked);
++	init_completion(&cs->answered);
++
++	cs->base = devm_platform_ioremap_resource_byname(pdev, "config");
++	if (IS_ERR(cs->base))
++		return PTR_ERR(cs->base);
++	cs->btif = devm_platform_ioremap_resource_byname(pdev, "btif");
++	if (IS_ERR(cs->btif))
++		return PTR_ERR(cs->btif);
++	cs->mpu = devm_platform_ioremap_resource_byname(pdev, "protection");
++	if (IS_ERR(cs->mpu))
++		return PTR_ERR(cs->mpu);
++	/* Inside the pin controller's range, so don't claim it */
++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "crystal");
++	cs->xo = res ? devm_ioremap(dev, res->start, resource_size(res)) : NULL;
++	if (!cs->xo)
++		return -ENOMEM;
++
++	ret = of_reserved_mem_region_to_resource(dev->of_node, 0, &mem);
++	if (ret)
++		return dev_err_probe(dev, ret, "no memory\n");
++	cs->mem_phys = mem.start;
++	cs->mem_size = resource_size(&mem);
++	cs->mem = devm_ioremap_wc(dev, mem.start, cs->mem_size);
++	if (!cs->mem)
++		return -ENOMEM;
++
++	cs->infracfg = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,infracfg");
++	if (IS_ERR(cs->infracfg))
++		return dev_err_probe(dev, PTR_ERR(cs->infracfg), "no infracfg\n");
++	cs->scpsys = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,scpsys");
++	if (IS_ERR(cs->scpsys))
++		return dev_err_probe(dev, PTR_ERR(cs->scpsys), "no scpsys\n");
++	cs->pmic = consys_pmic(dev);
++	if (IS_ERR(cs->pmic))
++		return dev_err_probe(dev, PTR_ERR(cs->pmic), "no PMIC\n");
++
++	cs->vcn18 = devm_regulator_get(dev, "vcn18");
++	if (IS_ERR(cs->vcn18))
++		return dev_err_probe(dev, PTR_ERR(cs->vcn18), "no vcn18\n");
++	cs->vcn28 = devm_regulator_get(dev, "vcn28");
++	if (IS_ERR(cs->vcn28))
++		return dev_err_probe(dev, PTR_ERR(cs->vcn28), "no vcn28\n");
++	cs->vcn33[0].supply = "vcn33-bt";
++	cs->vcn33[1].supply = "vcn33-wifi";
++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(cs->vcn33), cs->vcn33);
++	if (ret)
++		return dev_err_probe(dev, ret, "no vcn33\n");
++
++	cs->clk = devm_clk_get(dev, NULL);
++	if (IS_ERR(cs->clk))
++		return dev_err_probe(dev, PTR_ERR(cs->clk), "no clock\n");
++	cs->reset = devm_reset_control_get_exclusive(dev, NULL);
++	if (IS_ERR(cs->reset))
++		return dev_err_probe(dev, PTR_ERR(cs->reset), "no reset\n");
++	ret = consys_add_domain(dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "no power domain\n");
++
++	cs->irq = platform_get_irq(pdev, 0);
++	if (cs->irq < 0)
++		return cs->irq;
++	ret = devm_request_threaded_irq(dev, cs->irq, NULL, consys_btif_irq,
++					IRQF_ONESHOT | IRQF_NO_AUTOEN, "mt6580-consys", cs);
++	if (ret)
++		return ret;
++
++	return devm_of_platform_populate(dev);
++}
++
++static const struct of_device_id consys_of_match[] = {
++	{ .compatible = "mediatek,mt6580-consys" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, consys_of_match);
++
++static struct platform_driver consys_driver = {
++	.probe = consys_probe,
++	.driver = {
++		.name = "mt6580-consys",
++		.of_match_table = consys_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++module_platform_driver(consys_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6580 radio block");
++MODULE_LICENSE("GPL");
++MODULE_FIRMWARE("mediatek/mt6580/patch_1_0.bin");
++MODULE_FIRMWARE("mediatek/mt6580/patch_1_1.bin");
+diff --git a/include/linux/soc/mediatek/mt6580-consys.h b/include/linux/soc/mediatek/mt6580-consys.h
+new file mode 100644
+index 0000000..f972635
+--- /dev/null
++++ b/include/linux/soc/mediatek/mt6580-consys.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef __SOC_MEDIATEK_MT6580_CONSYS_H
++#define __SOC_MEDIATEK_MT6580_CONSYS_H
++
++#include <linux/device.h>
++
++/* The parts that share the radio block. The numbers are the firmware's. */
++enum mt6580_consys_task {
++	MT6580_CONSYS_BT = 0,
++	MT6580_CONSYS_FM = 1,
++	MT6580_CONSYS_GPS = 2,
++	MT6580_CONSYS_WIFI = 3,
++	MT6580_CONSYS_NUM_TASKS,
++};
++
++/*
++ * For the drivers of the parts. Their devices are children of the block's, which is the
++ * @consys here. The first get() switches the block on and loads the firmware that all of
++ * them need, in about a second. The last put() switches it off. Both may sleep.
++ *
++ * @crashed is called when that firmware stops working. It must not sleep. To recover, all
++ * users have to put(), then get() again.
++ */
++int mt6580_consys_get(struct device *consys, enum mt6580_consys_task task,
++		      void (*crashed)(void *priv), void *priv);
++void mt6580_consys_put(struct device *consys, enum mt6580_consys_task task);
++
++#endif

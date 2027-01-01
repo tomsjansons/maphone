@@ -113,6 +113,13 @@ def build_ramdisk():
     for name in ("tap", "usb_login", "sound"):  # from src/; init starts the first two
         if (BUILD / name).exists():
             entries.append((f"bin/{name}", program, (0, 0), (BUILD / name).read_bytes()))
+    # Radio firmware and this phone's calibration, from extract_wifi.py
+    firmware = BUILD / "wifi-firmware"
+    paths = sorted(firmware.rglob("*"))
+    if paths:
+        entries.append(("lib/firmware", directory, (0, 0), b""))
+    entries += [(f"lib/firmware/{p.relative_to(firmware)}", *((directory, (0, 0), b"") if p.is_dir() else
+                 (stat.S_IFREG | 0o600, (0, 0), p.read_bytes()))) for p in paths]
     return gzip.compress(cpio(entries), 9, mtime=0)
 
 

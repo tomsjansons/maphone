@@ -1,0 +1,60 @@
+/*
+ * The radio block: Wi-Fi, Bluetooth, GPS, FM. Needs clocks, pmic, cpufreq (for infracfg) and
+ * gpu (for the power switches) before it. Not part of the normal image yet: there is no
+ * driver for any of the four, and their supply has the wrong voltage, see docs/radio.md.
+ */
+&pmic_regulators {
+	vcn18: vcn18 { };
+	vcn28: vcn28 { };
+	vcn33_bt: vcn33-bt { };
+	vcn33_wifi: vcn33-wifi { };
+};
+
+&spm {
+	power-domain@1 {
+		reg = <MT6580_POWER_DOMAIN_CONN>;
+		#power-domain-cells = <0>;
+	};
+};
+
+/ {
+	reserved-memory {
+		/* The firmware runs from here. The stock kernel picks any 2 MB, aligned to
+		 * 2 MB. This is right after the picture from the bootloader. */
+		radio_memory: radio@bf800000 {
+			reg = <0xbf800000 0x200000>;
+			no-map;
+		};
+	};
+
+	/* Can also reset the radio block's processor */
+	watchdog: watchdog@10007000 {
+		compatible = "mediatek,mt6580-wdt", "mediatek,mt6589-wdt";
+		#reset-cells = <1>;
+	};
+
+	radio@18070000 {
+		compatible = "mediatek,mt6580-consys";
+		reg = <0x18070000 0x200>, <0x1100e000 0x1000>, <0x1000513c 0x4>,
+		      <0x10205160 0x60>;
+		reg-names = "config", "btif", "crystal", "protection";
+		interrupts = <GIC_SPI 67 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&topckgen CLK_TOP_BTIF>;
+		resets = <&watchdog 12>;
+		memory-region = <&radio_memory>;
+		mediatek,infracfg = <&infracfg>;
+		mediatek,scpsys = <&scpsys>;
+		mediatek,pwrap = <&pwrap>;
+		vcn18-supply = <&vcn18>;
+		vcn28-supply = <&vcn28>;
+		vcn33-bt-supply = <&vcn33_bt>;
+		vcn33-wifi-supply = <&vcn33_wifi>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		processor {
+			power-domains = <&spm MT6580_POWER_DOMAIN_CONN>;
+		};
+	};
+};

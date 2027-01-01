@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 14:53:25 +0200
+Subject: [PATCH] clk: mediatek: mt6580: add the clock of BTIF
+
+The serial port to the radio block.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/mediatek/clk-mt6580.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index c6c85a1..e36de3d 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -284,6 +284,7 @@ static const struct mtk_gate top_gates[] = {
+ 	GATE_TOP1(CLK_TOP_PWM, "pwm", "axi_sel", 9),
+ 	GATE_TOP1(CLK_TOP_UART0, "uart0", "uart0_sel", 10),
+ 	GATE_TOP1(CLK_TOP_UART1, "uart1", "uart1_sel", 11),
++	GATE_TOP1(CLK_TOP_BTIF, "btif", "axi_sel", 12),
+ 	GATE_TOP1(CLK_TOP_USB, "usb", "usb_sel", 13),
+ 	GATE_TOP1(CLK_TOP_I2C2, "i2c2", "axi_sel", 16),
+ 	GATE_TOP1(CLK_TOP_MSDC0, "msdc0", "msdc0_sel", 17),

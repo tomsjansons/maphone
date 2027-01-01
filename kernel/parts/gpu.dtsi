@@ -7,7 +7,7 @@
 / {
 	/* The chip's power switches. The ones of the processor cores are in here too, but
 	 * arch/arm/mach-mediatek/platsmp.c uses those by itself. */
-	syscon@10006000 {
+	scpsys: syscon@10006000 {
 		compatible = "mediatek,mt6580-scpsys", "syscon", "simple-mfd";
 		reg = <0x10006000 0x1000>;
 
