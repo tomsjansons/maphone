@@ -759,3 +759,11 @@ With the user, on the images with suspend:
   a shorter run found that the world's time could reach the last number there is, where nothing can come after it.
   Time now ends after 3000 years.
 - Eight faults put into `world` on purpose, such as not holding the first call, were each found by its fuzz target.
+- Then a review of these five, and its findings fixed:
+  - `sim` alone knows which programs should run, so it can be quiet while the world is stopped on purpose. The fuzz target for
+    that rule asks three programs while they work, and finds it when the rule asks only once.
+  - Holding or resuming a call is refused while another one rings here, as a real modem would answer that one.
+  - The alarm and the time since the start can't be missing any more, only the time of day.
+  - `watch` tells of each command that was carried out, for `sim record`. For a screen there are only the messages so far.
+  - Texts from one person keep their order.
+  - Each fix was taken out again once, and a test failed each time.

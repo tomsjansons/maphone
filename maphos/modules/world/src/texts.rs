@@ -22,6 +22,8 @@ const MOST: usize = 100;
 struct Coming {
     /// `None` while the phone can't be reached.
     due: Option<Millis>,
+    /// When it was written. Later than now for one that somebody is still typing.
+    written: Millis,
     from: PhoneNumber,
     body: String,
     sent: WallTime,
@@ -54,6 +56,30 @@ impl Texts {
 
     pub fn on_their_way(&self) -> usize {
         self.coming.len()
+    }
+
+    /// What was accepted and hasn't arrived, and what arrived and wasn't taken, each in its order.
+    #[cfg(feature = "fuzz")]
+    pub fn on_both_sides(&self) -> (Vec<&str>, Vec<&str>) {
+        let coming = self.coming.iter().map(|text| text.body.as_str());
+        let waiting = self.waiting.iter().map(|text| text.body.as_str());
+        (coming.collect(), waiting.collect())
+    }
+
+    /// The text from the same person that has to arrive before one written then, if it isn't there yet. `before` is the
+    /// place of the later one.
+    fn older(&self, from: &PhoneNumber, written: Millis, before: usize) -> Option<&Coming> {
+        let mut all = self.coming.iter().enumerate();
+        all.find(|(place, text)| text.from == *from && (text.written, *place) < (written, before))
+            .map(|(_, text)| text)
+    }
+
+    /// The oldest of those that should arrive now.
+    fn next_to_come(&self, at: Millis) -> Option<usize> {
+        let due = self.coming.iter().enumerate();
+        due.filter(|(_, text)| text.due.is_some_and(|due| due <= at))
+            .min_by_key(|(_, text)| text.written)
+            .map(|(place, _)| place)
     }
 
     fn new_id(&mut self) -> TextId {
@@ -147,35 +173,39 @@ impl World {
         }
         let from = people::name_of(Some(&number));
         let text = Coming {
-            due: Some(self.at),
+            due: None,
+            written: self.at,
             from: number,
             body,
             sent: self.clock(),
         };
-        if self.is_reachable() && self.texts.waiting.len() < MAX_WAITING {
+        let behind = self.texts.older(&text.from, text.written, usize::MAX);
+        if behind.is_none() && self.is_reachable() && self.texts.waiting.len() < MAX_WAITING {
             let text = self.arrive(text);
             return Ok(WorldDone::TextArrived { text, from });
         }
         if self.texts.coming.len() >= MOST {
             return Err(WorldProblem::TooManyTexts);
         }
-        self.texts.coming.push_back(Coming { due: None, ..text });
+        self.texts.coming.push_back(text);
         self.deliver_again();
         Ok(WorldDone::TextWaits { from })
     }
 
     /// Somebody writes to the phone by themselves, a little later.
     pub(crate) fn text_later(&mut self, from: PhoneNumber, body: &str, wait: Millis) {
-        if self.texts.coming.len() < MOST {
-            let sent = self.clock().plus(wait);
-            let due = Some(self.at.plus(wait));
-            self.texts.coming.push_back(Coming {
-                due,
-                from,
-                body: body.into(),
-                sent,
-            });
+        if self.texts.coming.len() >= MOST {
+            self.ignore("a text is lost: too many are on their way already");
+            return;
         }
+        let written = self.at.plus(wait);
+        self.texts.coming.push_back(Coming {
+            due: Some(written),
+            written,
+            from,
+            body: body.into(),
+            sent: self.clock().plus(wait),
+        });
     }
 
     fn arrive(&mut self, text: Coming) -> TextId {
@@ -217,13 +247,19 @@ impl World {
         let at = self.at;
         let reachable = self.is_reachable();
         let is_due = |due: Option<Millis>| due.is_some_and(|due| due <= at);
-        while let Some(place) = self.texts.coming.iter().position(|text| is_due(text.due)) {
-            if reachable && self.texts.waiting.len() < MAX_WAITING {
+        while let Some(place) = self.texts.next_to_come(at) {
+            let Some(text) = self.texts.coming.get(place) else {
+                break;
+            };
+            // Texts from one person keep their order, so this one may have to wait for another.
+            let behind = self.texts.older(&text.from, text.written, place);
+            let behind = behind.map(|older| older.due);
+            if reachable && self.texts.waiting.len() < MAX_WAITING && behind.is_none() {
                 if let Some(text) = self.texts.coming.remove(place) {
                     self.arrive(text);
                 }
             } else if let Some(text) = self.texts.coming.get_mut(place) {
-                text.due = None;
+                text.due = behind.flatten();
             }
         }
         let mut done = Vec::new();

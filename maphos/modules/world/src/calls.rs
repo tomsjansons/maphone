@@ -133,6 +133,7 @@ impl World {
         let going_out = self.calls.find(CallState::is_going_out).is_some();
         let active = self.calls.find(CallState::is_active).is_some();
         let held = self.calls.find(is_on_hold).is_some();
+        let ringing = self.calls.find(|s| s == CallState::RingingHere).is_some();
         match request {
             CallsRequest::State => {
                 return Ok(Answer::Calls(CallsState {
@@ -140,7 +141,7 @@ impl World {
                 }));
             }
             CallsRequest::Start { number } => {
-                if going_out || self.calls.find(|s| s == CallState::RingingHere).is_some() {
+                if going_out || ringing {
                     return Err(Error::NotNow);
                 }
                 if active && held {
@@ -168,6 +169,10 @@ impl World {
                 let CallState::Active { since } = self.calls.state(call)? else {
                     return Err(Error::NotNow);
                 };
+                // A real modem would take this, and the next one, as answering the one that rings.
+                if ringing {
+                    return Err(Error::NotNow);
+                }
                 if held {
                     return Err(Error::TooManyCalls);
                 }
@@ -177,7 +182,7 @@ impl World {
                 let CallState::OnHold { since } = self.calls.state(call)? else {
                     return Err(Error::NotNow);
                 };
-                if going_out {
+                if going_out || ringing {
                     return Err(Error::NotNow);
                 }
                 self.make_room();

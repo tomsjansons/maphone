@@ -11,12 +11,12 @@ mod world;
 
 pub use screen::{
     Border, Color, Node, NodeId, Paint, Rect, Role, ScreenCommand, ScreenDone, ScreenProblem,
-    Screenshot, Style, Target, Tree,
+    ScreenReport, Screenshot, Style, Target, Tree,
 };
 pub use wire::{Busy, Counts, LogLine};
 pub use world::{
     ClockMode, Coverage, Fault, FaultKind, FaultOn, Live, OtherSide, Person, SetClock, Situation,
-    Who, WorldCommand, WorldDone, WorldProblem,
+    Who, WorldCommand, WorldDone, WorldProblem, WorldReport,
 };
 
 /// The language of `world.sock`.
@@ -26,20 +26,17 @@ pub enum WorldProtocol {}
 impl wire::Protocol for WorldProtocol {
     type Request = WorldCommand;
     type Answer = Result<WorldDone, WorldProblem>;
-    /// Comes after [`WorldCommand::Watch`], whenever something in it has changed.
-    type Report = Situation;
+    /// Comes after [`WorldCommand::Watch`].
+    type Report = WorldReport;
 }
 
 /// The language of `screen.sock` and `controls.sock`.
 #[derive(Clone, Copy, Debug)]
 pub enum ScreenProtocol {}
 
-/// Screens report nothing. This can't be made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Nothing {}
-
 impl wire::Protocol for ScreenProtocol {
     type Request = ScreenCommand;
     type Answer = Result<ScreenDone, ScreenProblem>;
-    type Report = Nothing;
+    /// Comes after [`ScreenCommand::Watch`].
+    type Report = ScreenReport;
 }

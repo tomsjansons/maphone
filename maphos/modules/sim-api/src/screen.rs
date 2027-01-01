@@ -25,6 +25,32 @@ pub enum ScreenCommand {
         /// What.
         text: String,
     },
+    /// From now on, this connection gets a [`ScreenReport`] for each tap and each text. Answered with
+    /// [`ScreenDone::Watching`].
+    Watch,
+}
+
+/// What a watcher is told, in the order it happened, whether by mouse and keys or by a command. For recording: as a
+/// [`ScreenCommand`] it does the same again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenReport {
+    /// Somebody tapped. With the label, if that alone is enough to find the element again.
+    Tapped(Target),
+    /// Somebody typed.
+    Typed {
+        /// What. Not what is in the field now.
+        text: String,
+    },
+}
+
+impl From<ScreenReport> for ScreenCommand {
+    fn from(report: ScreenReport) -> Self {
+        match report {
+            ScreenReport::Tapped(target) => Self::Tap(target),
+            ScreenReport::Typed { text } => Self::Type { text },
+        }
+    }
 }
 
 /// Where to tap.
@@ -67,6 +93,8 @@ pub enum ScreenDone {
         /// What is in it now.
         value: String,
     },
+    /// Reports come from now on.
+    Watching,
 }
 
 /// A picture that was written.
@@ -383,6 +411,7 @@ impl fmt::Display for ScreenDone {
                 write!(f, "tapped at {x},{y}, where nothing can be tapped")
             }
             Self::Typed { into, value } => write!(f, "\"{into}\" holds \"{value}\" now"),
+            Self::Watching => f.write_str("watching"),
         }
     }
 }

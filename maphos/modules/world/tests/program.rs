@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use wire::shell::{Caller, Event, Hub, Instance, Port, Quiet, What};
-use wire::{LogLine, Message, MessageOf};
+use wire::{LogLine, Message, MessageOf, Running, WhyBusy};
 
 /// Only a failure takes this long.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -67,7 +67,7 @@ impl Phone {
     fn connect(program: &Program) -> Self {
         let mut hub = Hub::new("phone");
         let port = hub
-            .connect("world", &program.instance.socket("device"), |message| {
+            .connect("device", &program.instance.socket("device"), |message| {
                 message
             })
             .unwrap();
@@ -179,32 +179,39 @@ fn mum_calls_and_hangs_up() {
 
 #[test]
 fn it_is_quiet_only_when_the_phone_has_handled_everything() {
-    let program = Program::start(&[]);
+    let mut program = Program::start(&[]);
     let mut phone = Phone::connect(&program);
     let own = program.instance.socket("phone");
     phone
         .hub
         .listen::<DeviceProtocol>(&own, |message| message)
         .unwrap();
-    let programs = [("world", program.instance.socket("world")), ("phone", own)];
-    let mut quiet = Quiet::new("sim", &programs);
+    let phone_runs = (Running::new("phone", &["phone"]), own);
+    let world_runs = (
+        Running::new("world", &["device", "world"]),
+        program.instance.socket("world"),
+    );
+    let mut quiet = Quiet::new("sim", [phone_runs.clone(), world_runs.clone()]);
     let mut sim = program.sim();
+    // Somebody watches and never reads. That keeps nobody waiting.
+    let mut watcher = program.sim();
+    tell(&mut watcher, WorldCommand::Watch);
     // The phone in this test only reads when asked to, so here it doesn't answer.
     tell(&mut sim, WorldCommand::Charging { on: true });
-    let busy = quiet.wait(Duration::from_millis(1)).unwrap_err();
+    let busy = quiet.wait(Duration::from_millis(20)).unwrap_err();
     assert!(busy.iter().any(|busy| busy.program == "phone"), "{busy:?}");
 
-    let reading = std::thread::spawn(move || {
+    let (gone, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut reports = 0;
         while let Some(event) = phone.hub.next(None) {
             let from_world = phone.port.is(&event);
             match event.what {
                 What::Message(Message::Report { .. }) => reports += 1,
-                What::Closed if from_world => break,
+                What::Closed if from_world => _ = gone.send(reports),
                 _ => {}
             }
         }
-        reports
     });
     for level in 0..50 {
         tell(
@@ -215,8 +222,32 @@ fn it_is_quiet_only_when_the_phone_has_handled_everything() {
         );
     }
     quiet.wait(LIMIT).unwrap();
-    drop(program);
-    assert_eq!(reading.join().unwrap(), 51);
+    for level in 0..50 {
+        let level = Percent::new(level).unwrap();
+        let did = loop {
+            match watcher.report::<WorldProtocol>(LIMIT).unwrap() {
+                WorldReport::Did { command, .. }
+                    if command != (WorldCommand::Charging { on: true }) =>
+                {
+                    break command;
+                }
+                _ => {}
+            }
+        };
+        assert_eq!(did, WorldCommand::Battery { level });
+    }
+
+    // The world is killed on purpose: the phone alone can be quiet, without knowing who is gone.
+    program.kill();
+    assert_eq!(told.recv_timeout(LIMIT), Ok(51));
+    Quiet::new("sim", [phone_runs.clone()]).wait(LIMIT).unwrap();
+    // If it should be running, it isn't quiet.
+    let busy = Quiet::new("sim", [phone_runs, world_runs]).wait(Duration::from_millis(500));
+    assert!(
+        busy.unwrap_err()
+            .iter()
+            .any(|busy| busy.why == WhyBusy::NotConnected("device".into()))
+    );
 }
 
 #[test]
@@ -287,9 +318,7 @@ fn the_real_clock_moves_by_itself() {
         panic!()
     };
     let wake = now.at.plus(Millis(30));
-    phone
-        .ask(Request::Time(TimeRequest::WakeAt { at: Some(wake) }))
-        .unwrap();
+    phone.ask(Request::WakeAt { at: Some(wake) }).unwrap();
     let What::Message(Message::Report { body }) = phone.next() else {
         panic!()
     };

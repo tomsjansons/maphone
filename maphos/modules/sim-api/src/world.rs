@@ -71,8 +71,35 @@ pub enum WorldCommand {
     NoFaults,
     /// Tells how everything is now.
     Situation,
-    /// From now on, this connection gets a [`Situation`] whenever something in it has changed.
+    /// From now on, this connection gets a [`WorldReport`] for each thing done, and when something has changed.
+    /// Answered with [`WorldDone::Situation`].
     Watch,
+}
+
+impl WorldCommand {
+    /// Whether it does something to the world. The others only ask.
+    pub fn changes_something(&self) -> bool {
+        !matches!(self, Self::Situation | Self::Watch)
+    }
+}
+
+/// What a watcher is told, in the order it happened.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // There is one of these at a time, not a list of them.
+pub enum WorldReport {
+    /// A command was carried out, whoever sent it. Not told for those that did nothing, or only asked. For recording:
+    /// sending all `command`s again in this order plays the same again.
+    Did {
+        /// When it came, in the time of [`Situation::at`].
+        at: Millis,
+        /// What was asked for.
+        command: WorldCommand,
+        /// What it did. For time, [`WorldDone::Time::target`](WorldDone::Time) tells which commands belong to the same wait.
+        done: WorldDone,
+    },
+    /// Something has changed, by a command or by itself. This is how everything is now.
+    Situation(Situation),
 }
 
 /// Somebody outside.
@@ -258,7 +285,7 @@ pub enum WorldDone {
         /// From whom.
         from: String,
     },
-    /// The text comes when the phone can be reached.
+    /// The text comes when the phone can be reached, and after older ones from the same person.
     TextWaits {
         /// From whom.
         from: String,
@@ -412,7 +439,7 @@ impl fmt::Display for WorldDone {
             Self::Calling { call, from } => write!(f, "{call} from {from}: ringing here"),
             Self::TextArrived { from, .. } => write!(f, "text from {from}: arrived"),
             Self::TextWaits { from } => {
-                write!(f, "text from {from}: waits until the phone can be reached")
+                write!(f, "text from {from}: on its way, comes later")
             }
             Self::Call { call, with, state } => write!(f, "{call} with {with}: {}", State(*state)),
             Self::Battery(state) => battery(f, *state),

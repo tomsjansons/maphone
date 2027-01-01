@@ -38,6 +38,10 @@ impl wire::Protocol for DeviceProtocol {
 }
 
 /// A part of the phone. Each of them can be missing, and can come and go.
+///
+/// Two things are no device, and never missing, as they belong to the connection: the time since the start in
+/// [`Answered::at`] and [`Reported::at`], and the alarm of [`Request::WakeAt`]. So a phone can always count, and give up
+/// waiting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Device {
@@ -49,7 +53,7 @@ pub enum Device {
     Battery,
     /// The connection to the telephone network.
     Network,
-    /// The clock and the alarm.
+    /// The time of day.
     Time,
 }
 
@@ -95,6 +99,17 @@ pub enum Request {
     Network(NetworkRequest),
     /// Of the clock.
     Time(TimeRequest),
+    /// Wake me then, with [`Report::WakeUp`]. Answered with [`Answer::Done`]. Asked of no device, so it is never
+    /// [`Error::Missing`].
+    ///
+    /// There is one alarm: a new one replaces the old one, and `None` takes it away. It rings once. If the moment has
+    /// passed already, it rings at once. It belongs to the connection, and is gone with it.
+    ///
+    /// To be woken at a time of day, work out the moment from [`TimeState::clock`], and again when the clock is set.
+    WakeAt {
+        /// The moment, in the time of [`Answered::at`].
+        at: Option<Millis>,
+    },
 }
 
 /// What the battery can be asked.
@@ -117,18 +132,8 @@ pub enum NetworkRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeRequest {
-    /// What time is it, and when will you wake me? Answered with [`Answer::Time`].
+    /// What time of day is it? Answered with [`Answer::Time`].
     State,
-    /// Wake me then, with [`Report::WakeUp`]. Answered with [`Answer::Done`].
-    ///
-    /// There is one alarm: a new one replaces the old one, and `None` takes it away. It rings once. If the moment has
-    /// passed already, it rings at once. It belongs to the connection, and is gone with it.
-    ///
-    /// To be woken at a time of day, work out the moment from [`TimeState::clock`], and again when the clock is set.
-    WakeAt {
-        /// The moment, in the time of [`Answered::at`].
-        at: Option<Millis>,
-    },
 }
 
 /// The kinds of request, without their content. To say which of them should fail.
@@ -184,14 +189,15 @@ impl Request {
         }
     }
 
-    /// Who has to do it.
-    pub fn device(&self) -> Device {
+    /// Who has to do it. `None` for the alarm, which belongs to no device.
+    pub fn device(&self) -> Option<Device> {
         match self {
-            Self::Calls(_) => Device::Calls,
-            Self::Texts(_) => Device::Texts,
-            Self::Battery(_) => Device::Battery,
-            Self::Network(_) => Device::Network,
-            Self::Time(_) => Device::Time,
+            Self::Calls(_) => Some(Device::Calls),
+            Self::Texts(_) => Some(Device::Texts),
+            Self::Battery(_) => Some(Device::Battery),
+            Self::Network(_) => Some(Device::Network),
+            Self::Time(_) => Some(Device::Time),
+            Self::WakeAt { .. } => None,
         }
     }
 
@@ -211,7 +217,7 @@ impl Request {
             Self::Battery(BatteryRequest::State) => RequestKind::BatteryState,
             Self::Network(NetworkRequest::State) => RequestKind::NetworkState,
             Self::Time(TimeRequest::State) => RequestKind::TimeState,
-            Self::Time(TimeRequest::WakeAt { .. }) => RequestKind::WakeAt,
+            Self::WakeAt { .. } => RequestKind::WakeAt,
         }
     }
 
@@ -225,7 +231,7 @@ impl Request {
             Self::Battery(BatteryRequest::State) => matches!(answer, Answer::Battery(_)),
             Self::Network(NetworkRequest::State) => matches!(answer, Answer::Network(_)),
             Self::Time(TimeRequest::State) => matches!(answer, Answer::Time(_)),
-            Self::Calls(_) | Self::Texts(_) | Self::Time(_) => matches!(answer, Answer::Done),
+            Self::Calls(_) | Self::Texts(_) | Self::WakeAt { .. } => matches!(answer, Answer::Done),
         }
     }
 }
@@ -314,20 +320,21 @@ pub enum Report {
     Network(Network),
     /// The clock was set. Not sent for time that simply passes.
     ClockSet(WallTime),
-    /// The moment of [`TimeRequest::WakeAt`] has come.
+    /// The moment of [`Request::WakeAt`] has come.
     WakeUp,
 }
 
 impl Report {
-    /// Who tells it.
-    pub fn device(&self) -> Device {
+    /// Who tells it. `None` for the alarm, which belongs to no device.
+    pub fn device(&self) -> Option<Device> {
         match self {
-            Self::Here(device) | Self::Gone(device) => *device,
-            Self::Call(_) => Device::Calls,
-            Self::Texts(_) => Device::Texts,
-            Self::Battery(_) => Device::Battery,
-            Self::Network(_) => Device::Network,
-            Self::ClockSet(_) | Self::WakeUp => Device::Time,
+            Self::Here(device) | Self::Gone(device) => Some(*device),
+            Self::Call(_) => Some(Device::Calls),
+            Self::Texts(_) => Some(Device::Texts),
+            Self::Battery(_) => Some(Device::Battery),
+            Self::Network(_) => Some(Device::Network),
+            Self::ClockSet(_) => Some(Device::Time),
+            Self::WakeUp => None,
         }
     }
 }
@@ -378,6 +385,4 @@ pub enum NetworkKind {
 pub struct TimeState {
     /// The time of day at [`Answered::at`]. From then on the phone counts it itself.
     pub clock: WallTime,
-    /// When it will wake the phone.
-    pub wake_at: Option<Millis>,
 }

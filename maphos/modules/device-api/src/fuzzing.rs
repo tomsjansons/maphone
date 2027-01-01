@@ -178,9 +178,9 @@ impl Choose for Request {
             11 => Self::Texts(TextsRequest::Taken {
                 text: TextId::choose(bytes),
             }),
-            12 | 13 => Self::Time(TimeRequest::WakeAt {
+            12 | 13 => Self::WakeAt {
                 at: (bytes.below(4) > 0).then(|| Millis::choose(bytes)),
-            }),
+            },
             _ => Self::state_of(Device::choose(bytes)),
         }
     }
@@ -203,7 +203,6 @@ impl Choose for Answered {
             7 => Ok(Answer::Network(Network::choose(bytes))),
             8 => Ok(Answer::Time(TimeState {
                 clock: WallTime::choose(bytes),
-                wake_at: None,
             })),
             9 => {
                 let id = TextId::choose(bytes);

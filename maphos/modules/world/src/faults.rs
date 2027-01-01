@@ -26,12 +26,12 @@ impl Faults {
     /// The fault that this request runs into. Counts it.
     pub fn meets(&mut self, request: &Request) -> Option<FaultKind> {
         let single = FaultOn::Request(request.kind());
-        let all = FaultOn::Device(request.device());
+        let all = request.device().map(FaultOn::Device);
         let place = self
             .0
             .iter()
             .position(|f| f.on == single)
-            .or_else(|| self.0.iter().position(|f| f.on == all))?;
+            .or_else(|| self.0.iter().position(|f| Some(f.on) == all))?;
         let fault = self.0.get_mut(place)?;
         let kind = fault.kind;
         if let Some(times) = &mut fault.times {

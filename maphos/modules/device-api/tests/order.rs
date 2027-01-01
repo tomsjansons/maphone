@@ -279,7 +279,7 @@ fn texts_end_once() {
 #[test]
 fn nobody_is_woken_too_early() {
     let mut order = Order::new();
-    let wake = |at| Request::Time(TimeRequest::WakeAt { at });
+    let wake = |at| Request::WakeAt { at };
     assert!(order.clone().reported(&report(0, Report::WakeUp)).is_err());
     order.asked(1, &wake(Some(Millis(100)))).unwrap();
     assert!(order.clone().reported(&report(99, Report::WakeUp)).is_err());
@@ -291,6 +291,26 @@ fn nobody_is_woken_too_early() {
     order.asked(2, &wake(None)).unwrap();
     order.answered(2, &ok(0, Answer::Done)).unwrap();
     assert!(order.reported(&report(100, Report::WakeUp)).is_err());
+}
+
+#[test]
+fn the_alarm_is_never_missing() {
+    let mut order = Order::new();
+    let wake = Request::WakeAt {
+        at: Some(Millis(100)),
+    };
+    order.asked(1, &wake).unwrap();
+    let missing = Answered {
+        at: Millis(0),
+        result: Err(Error::Missing),
+    };
+    assert!(order.clone().answered(1, &missing).is_err());
+    order.answered(1, &ok(0, Answer::Done)).unwrap();
+    // The time of day may go, and the alarm rings all the same.
+    order
+        .reported(&report(50, Report::Gone(Device::Time)))
+        .unwrap();
+    order.reported(&report(100, Report::WakeUp)).unwrap();
 }
 
 #[test]

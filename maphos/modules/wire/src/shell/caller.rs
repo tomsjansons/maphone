@@ -1,7 +1,8 @@
 //! Asking a program something, and waiting for the answer. For `sim`.
 use super::{RETRY, socket};
 use crate::{
-    Busy, Counts, Hello, Line, LineOf, Lines, Protocol, Unreadable, decode, encode, quiet,
+    Busy, Counts, Hello, Line, LineOf, Lines, Protocol, Running, Unreadable, WhyBusy, decode,
+    encode, quiet,
 };
 use std::borrow::ToOwned;
 use std::collections::VecDeque;
@@ -10,7 +11,7 @@ use std::format;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::string::{String, ToString};
+use std::string::String;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -47,7 +48,7 @@ impl std::error::Error for CallError {}
 pub struct Caller {
     stream: UnixStream,
     lines: Lines,
-    come: VecDeque<Vec<u8>>,
+    come: VecDeque<Result<Vec<u8>, Unreadable>>,
     last_id: u64,
 }
 
@@ -145,7 +146,7 @@ impl Caller {
         let mut buffer = std::vec![0; 64 * 1024];
         loop {
             if let Some(line) = self.come.pop_front() {
-                return Ok(line);
+                return line.map_err(CallError::Unreadable);
             }
             self.stream
                 .set_read_timeout(Some(left(end)?))
@@ -156,9 +157,8 @@ impl Caller {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(problem(&e)),
             };
-            for line in self.lines.push(buffer.get(..n).unwrap_or(&[])) {
-                self.come.push_back(line.map_err(CallError::Unreadable)?);
-            }
+            self.come
+                .extend(self.lines.push(buffer.get(..n).unwrap_or(&[])));
         }
     }
 }
@@ -179,69 +179,98 @@ fn problem(e: &io::Error) -> CallError {
     }
 }
 
+/// One silent program must not take the time of the others, so each gets at most this long to tell its counts.
+const TURN: Duration = Duration::from_secs(1);
+
 /// Waits until a set of programs is quiet. Keeps its connections, so waiting often is cheap.
 #[derive(Debug)]
 pub struct Quiet {
     asker: String,
-    programs: Vec<(String, PathBuf, Option<Caller>)>,
+    running: Vec<Running>,
+    /// For each of them where to ask, and the connection if there is one.
+    asked: Vec<(PathBuf, Option<Caller>)>,
 }
 
 impl Quiet {
-    /// `programs` are those that should run now, each with a socket it listens on.
-    pub fn new(asker: &str, programs: &[(&str, PathBuf)]) -> Self {
-        let programs = programs
-            .iter()
-            .map(|(name, path)| ((*name).to_string(), path.clone(), None))
-            .collect();
+    /// `programs` are those that should run now, each with a socket it listens on. All others are ignored.
+    ///
+    /// When a program was stopped, others may need a moment to notice, and this doesn't wait for it.
+    pub fn new(asker: &str, programs: impl IntoIterator<Item = (Running, PathBuf)>) -> Self {
+        let (running, asked) = programs
+            .into_iter()
+            .map(|(program, path)| (program, (path, None)))
+            .unzip();
         Self {
             asker: asker.to_owned(),
-            programs,
+            running,
+            asked,
         }
     }
 
-    /// Asks again and again. After `wait` it gives up and says who is busy.
+    /// Asks again and again. After `wait` it gives up and says who is busy, and why: as seen in the last round that
+    /// was complete, as in one that ran out of time everybody would seem silent.
     pub fn wait(&mut self, wait: Duration) -> Result<(), Vec<Busy>> {
         let end = Instant::now() + wait;
-        let mut before = self.round(end);
+        let mut last: Option<(Vec<Counts>, Vec<Busy>)> = None;
         loop {
-            let now = self.round(end);
-            let names: Vec<&str> = self
-                .programs
-                .iter()
-                .map(|(name, ..)| name.as_str())
-                .collect();
-            let busy = quiet(&names, &before, &now);
-            if busy.is_empty() {
-                return Ok(());
-            }
+            let now = match self.round(end) {
+                Ok(now) => now,
+                Err(silent) => return Err(last.map_or_else(|| std::vec![silent], |(_, busy)| busy)),
+            };
+            let busy = match &last {
+                Some((before, _)) => {
+                    let busy = quiet(&self.running, before, &now);
+                    if busy.is_empty() {
+                        return Ok(());
+                    }
+                    busy
+                }
+                None => {
+                    // One round can't say that it is quiet, but it can say who is behind.
+                    let busy = quiet(&self.running, &now, &now);
+                    if busy.is_empty() {
+                        quiet(&self.running, &[], &now)
+                    } else {
+                        busy
+                    }
+                }
+            };
             if Instant::now() >= end {
                 return Err(busy);
             }
+            last = Some((now, busy));
             // Only to leave the processor to those who work. What counts is the rule.
             thread::sleep(Duration::from_micros(200));
-            before = now;
         }
     }
 
-    fn round(&mut self, end: Instant) -> Vec<Counts> {
-        // One silent program must not take the time of the others.
-        let each = end
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_secs(1));
+    /// Asks everybody once. Who doesn't answer isn't in the result. The error is for when the time is over before
+    /// everybody had a full turn, and says who was asked last.
+    fn round(&mut self, end: Instant) -> Result<Vec<Counts>, Busy> {
         let mut all = Vec::new();
-        for (name, path, caller) in &mut self.programs {
+        for (program, (path, caller)) in self.running.iter().zip(&mut self.asked) {
+            let turn = end.saturating_duration_since(Instant::now()).min(TURN);
             if caller.is_none() {
                 *caller = Caller::connect(&self.asker, path, Duration::ZERO).ok();
             }
-            match caller.as_mut().map(|caller| caller.counts(each)) {
+            match caller.as_mut().map(|caller| caller.counts(turn)) {
                 // The name it was asked by, in case it calls itself something else.
                 Some(Ok(counts)) => all.push(Counts {
-                    program: name.clone(),
+                    program: program.program.clone(),
                     ..counts
                 }),
-                _ => *caller = None,
+                other => {
+                    // A late answer must not be taken for one to the next question.
+                    *caller = None;
+                    if matches!(other, Some(Err(CallError::TooLate))) && turn < TURN {
+                        return Err(Busy {
+                            program: program.program.clone(),
+                            why: WhyBusy::Silent,
+                        });
+                    }
+                }
             }
         }
-        all
+        Ok(all)
     }
 }

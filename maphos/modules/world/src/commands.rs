@@ -135,8 +135,7 @@ impl World {
         } else {
             match device {
                 Device::Calls => self.lose_calls(),
-                Device::Time => self.phones.values_mut().for_each(|wake| *wake = None),
-                Device::Texts | Device::Battery | Device::Network => {}
+                Device::Texts | Device::Battery | Device::Network | Device::Time => {}
             }
             self.missing.insert(device);
             self.report(Report::Gone(device));

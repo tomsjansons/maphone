@@ -15,7 +15,7 @@ mod message;
 #[cfg(feature = "std")]
 pub mod shell;
 
-pub use counts::{Busy, Counts, LinkCounts, WhyBusy, quiet};
+pub use counts::{Busy, Counts, LinkCounts, Running, WhyBusy, quiet};
 #[cfg(feature = "fuzz")]
 pub use fuzzing::fuzz;
 pub use lines::{Lines, MAX_LINE};

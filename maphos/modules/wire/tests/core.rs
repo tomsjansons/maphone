@@ -82,60 +82,72 @@ fn counts(program: &str, with: &str, sent: u64, handled: u64) -> Counts {
     }
 }
 
+fn alone(program: &str, missing: &[&str]) -> Counts {
+    Counts {
+        program: program.into(),
+        links: vec![],
+        missing: missing.iter().map(|name| (*name).into()).collect(),
+    }
+}
+
+fn phone() -> Running {
+    Running::new("phone", &["phone"])
+}
+
+/// The phone calls it `device`, and never `world`.
+fn world() -> Running {
+    Running::new("world", &["device", "world"])
+}
+
 #[test]
 fn quiet_needs_two_equal_rounds_with_everything_handled() {
-    let names = ["phone", "world"];
+    let running = [phone(), world()];
     let now = [
-        counts("phone", "world", 2, 5),
+        counts("phone", "device", 2, 5),
         counts("world", "phone", 5, 2),
     ];
-    assert_eq!(quiet(&names, &now, &now), vec![]);
+    assert_eq!(quiet(&running, &now, &now), vec![]);
     let early = [
-        counts("phone", "world", 2, 4),
+        counts("phone", "device", 2, 4),
         counts("world", "phone", 5, 2),
     ];
-    assert_eq!(quiet(&names, &early, &now)[0].why, WhyBusy::Moving);
-    let busy = quiet(&names, &early, &early);
+    assert_eq!(quiet(&running, &early, &now)[0].why, WhyBusy::Moving);
+    let busy = quiet(&running, &early, &early);
     assert_eq!(busy.len(), 1);
     assert_eq!(
         busy[0].to_string(),
-        "phone has handled 4 of 5 messages from world"
+        "phone has handled 4 of 5 messages from device"
     );
 }
 
 #[test]
 fn a_missing_connection_is_not_quiet() {
-    let names = ["phone", "world"];
-    let alone = Counts {
-        program: "world".into(),
-        links: vec![],
-        missing: vec![],
-    };
-    let half = [counts("phone", "world", 0, 0), alone.clone()];
-    assert_eq!(
-        quiet(&names, &half, &half)[0].why,
-        WhyBusy::HalfConnected("world".into())
-    );
-    let lost = [
-        Counts {
-            program: "phone".into(),
-            links: vec![],
-            missing: vec!["world".into()],
-        },
-        alone.clone(),
-    ];
-    assert_eq!(
-        quiet(&names, &lost, &lost)[0].why,
-        WhyBusy::NotConnected("world".into())
-    );
-    assert_eq!(
-        {
-            let all = [alone];
-            quiet(&names, &all, &all)
-        }[0]
-        .why,
-        WhyBusy::Silent
-    );
+    let why = |round: &[Counts]| quiet(&[phone(), world()], round, round)[0].why.clone();
+    let half = [counts("phone", "device", 0, 0), alone("world", &[])];
+    assert_eq!(why(&half), WhyBusy::HalfConnected("device".into()));
+    let half = [alone("phone", &[]), counts("world", "phone", 0, 0)];
+    assert_eq!(why(&half), WhyBusy::HalfConnected("phone".into()));
+    let lost = [alone("phone", &["device"]), alone("world", &[])];
+    assert_eq!(why(&lost), WhyBusy::NotConnected("device".into()));
+    assert_eq!(why(&[alone("world", &[])]), WhyBusy::Silent);
+}
+
+#[test]
+fn a_program_that_should_not_run_does_not_matter() {
+    for left in [
+        alone("phone", &["device"]),
+        // The phone hasn't noticed yet, and has sent something that nobody will handle.
+        counts("phone", "device", 3, 0),
+    ] {
+        let round = [left];
+        assert_eq!(quiet(&[phone()], &round, &round), vec![]);
+        // It should run, but doesn't.
+        let busy = quiet(&[phone(), world()], &round, &round);
+        assert!(
+            busy.iter()
+                .any(|busy| busy.program == "world" && busy.why == WhyBusy::Silent)
+        );
+    }
 }
 
 #[test]

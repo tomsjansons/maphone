@@ -403,15 +403,15 @@ fn a_second_call_waits_and_answering_it_holds_the_first() {
     // And back again.
     play.calls(CallsRequest::Resume { call: first }).unwrap();
     assert_eq!(play.states(), [(1, 2, on_hold(1)), (1, 1, active(0))]);
+    assert_eq!(
+        play.calls(CallsRequest::Hold { call: first }),
+        Err(Error::TooManyCalls)
+    );
 
     // One active, one on hold, one waiting: that is all the network can do.
     let third = play.call_from("dad");
     assert_eq!(
         play.calls(CallsRequest::Answer { call: third }),
-        Err(Error::TooManyCalls)
-    );
-    assert_eq!(
-        play.calls(CallsRequest::Hold { call: first }),
         Err(Error::TooManyCalls)
     );
     let fourth = play.command(WorldCommand::CallFrom {
@@ -428,6 +428,33 @@ fn a_second_call_waits_and_answering_it_holds_the_first() {
     play.command(mum).unwrap();
     play.calls(CallsRequest::Answer { call: third }).unwrap();
     assert_eq!(play.order.calls().len(), 2);
+}
+
+#[test]
+fn hold_and_resume_wait_while_another_call_rings() {
+    // A real modem has one command for these and for answering, so it would answer.
+    let mut play = Play::new();
+    let first = play.call_from("mum");
+    play.calls(CallsRequest::Answer { call: first }).unwrap();
+    let hold = CallsRequest::Hold { call: first };
+    let resume = CallsRequest::Resume { call: first };
+    let second = play.call_from("anna");
+    play.states();
+    assert_eq!(play.calls(hold.clone()), Err(Error::NotNow));
+    play.calls(CallsRequest::HangUp { call: second }).unwrap();
+    play.calls(hold).unwrap();
+    let third = play.call_from("dad");
+    assert_eq!(play.calls(resume.clone()), Err(Error::NotNow));
+    play.calls(CallsRequest::HangUp { call: third }).unwrap();
+    play.calls(resume).unwrap();
+    let expected = [
+        (0, 2, ended(HungUpHere)),
+        (0, 1, on_hold(0)),
+        (0, 3, RingingHere),
+        (0, 3, ended(HungUpHere)),
+        (0, 1, active(0)),
+    ];
+    assert_eq!(play.states(), expected);
 }
 
 #[test]
@@ -591,7 +618,7 @@ fn every_device_can_be_missing() {
         assert!(
             play.told
                 .iter()
-                .all(|(_, report)| report.device() != device),
+                .all(|(_, report)| report.device() != Some(device)),
             "{device}: {:?}",
             play.told
         );
@@ -698,6 +725,96 @@ fn nothing_is_lost_while_out_of_reach() {
     );
 }
 
+/// What the texts say that came since the last look, and when.
+fn bodies(play: &mut Play) -> Vec<(u64, String)> {
+    let texts = play.texts().into_iter();
+    texts
+        .filter_map(|(at, text)| match text {
+            TextsReport::Received(text) => Some((at, text.body)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn texts_from_one_person_keep_their_order() {
+    let network = |play: &mut Play, to| play.command(WorldCommand::Network(to)).unwrap();
+    let mut play = Play::new();
+    network(&mut play, Coverage::None);
+    play.text_from("mum", "1").unwrap();
+    network(&mut play, Coverage::Good);
+    // The first one arrives a second later. The next one from mum has to wait for it, and nobody else.
+    let second = play.text_from("mum", "2").unwrap();
+    assert!(matches!(second, WorldDone::TextWaits { .. }), "{second:?}");
+    play.text_from("anna", "3").unwrap();
+    play.pass(5);
+    let said = |all: &[(u64, &str)]| -> Vec<(u64, String)> {
+        all.iter().map(|(at, body)| (*at, (*body).into())).collect()
+    };
+    assert_eq!(bodies(&mut play), said(&[(0, "3"), (1, "1"), (1, "2")]));
+}
+
+#[test]
+fn what_dad_writes_after_refusing_keeps_its_place() {
+    let network = |play: &mut Play, to| play.command(WorldCommand::Network(to)).unwrap();
+    let mut play = Play::new();
+    play.dial(DAD);
+    play.pass(4);
+    // He writes until second 6. An older text of his is still waiting then, as the network is back only now.
+    network(&mut play, Coverage::None);
+    play.text_from("dad", "older").unwrap();
+    play.pass(1);
+    play.command(WorldCommand::TimeBy { by: Millis(500) })
+        .unwrap();
+    network(&mut play, Coverage::Good);
+    play.pass(5);
+    let came = bodies(&mut play);
+    assert_eq!(came.len(), 2);
+    assert_eq!(came[0].1, "older", "{came:?}");
+    assert!(came[1].1.starts_with("Nevaru"), "{came:?}");
+
+    // What he sends while he is typing the other one is older, and comes at once.
+    let now = play.world.at().whole_secs();
+    play.dial(DAD);
+    play.pass(5);
+    let text = play.text_from("dad", "first").unwrap();
+    assert!(matches!(text, WorldDone::TextArrived { .. }), "{text:?}");
+    play.pass(5);
+    let came = bodies(&mut play);
+    assert_eq!(came[0], (now + 5, "first".into()));
+    assert_eq!(came[1].0, now + 6);
+}
+
+#[test]
+fn a_text_that_finds_no_place_is_logged() {
+    let mut play = Play::new();
+    play.dial(DAD);
+    // His phone rings. The modem for texts is gone, so they pile up.
+    play.command(WorldCommand::Device {
+        device: Device::Texts,
+        here: false,
+    })
+    .unwrap();
+    for _ in 0..100 {
+        play.text_from("mum", "x").unwrap();
+    }
+    assert_eq!(play.text_from("mum", "x"), Err(WorldProblem::TooManyTexts));
+    play.pass(3);
+    let effects = play.world.step(Event::Command {
+        link: SIM,
+        id: 1,
+        command: WorldCommand::TimeBy {
+            by: Millis::secs(1),
+        },
+    });
+    assert!(
+        effects.iter().any(
+            |effect| matches!(effect, Effect::Ignored { why } if why.contains("text is lost"))
+        ),
+        "{effects:?}"
+    );
+}
+
 #[test]
 fn a_text_waits_until_the_phone_has_stored_it() {
     let mut play = Play::new();
@@ -780,7 +897,7 @@ fn battery_and_network_are_told() {
 fn time_stops_at_everything_that_is_due() {
     let mut play = Play::new();
     play.dial(ANNA);
-    let wake = |at| Request::Time(TimeRequest::WakeAt { at });
+    let wake = |at| Request::WakeAt { at };
     play.ask(wake(Some(Millis(2500)))).unwrap();
     let hour = Millis::secs(3600);
     let mut stops = vec![];
@@ -802,7 +919,7 @@ fn time_stops_at_everything_that_is_due() {
 #[test]
 fn an_alarm_rings_once_and_can_be_taken_back() {
     let mut play = Play::new();
-    let wake = |at| Request::Time(TimeRequest::WakeAt { at });
+    let wake = |at| Request::WakeAt { at };
     play.ask(wake(Some(Millis(1000)))).unwrap();
     play.ask(wake(None)).unwrap();
     play.pass(5);
@@ -813,6 +930,34 @@ fn an_alarm_rings_once_and_can_be_taken_back() {
         play.told,
         [(5000, Report::WakeUp)],
         "a moment that has passed rings at once"
+    );
+}
+
+#[test]
+fn a_phone_without_a_clock_can_still_give_up_waiting() {
+    let mut play = Play::new();
+    let wake = |at| Request::WakeAt { at };
+    play.ask(wake(Some(Millis(1000)))).unwrap();
+    let missing = WorldCommand::Device {
+        device: Device::Time,
+        here: false,
+    };
+    play.command(missing).unwrap();
+    assert_eq!(
+        play.ask(Request::state_of(Device::Time)),
+        Err(Error::Missing)
+    );
+    play.pass(2);
+    // Also an alarm that is set only now.
+    play.ask(wake(Some(Millis(3000)))).unwrap();
+    play.pass(2);
+    assert_eq!(
+        play.told,
+        [
+            (0, Report::Gone(Device::Time)),
+            (1000, Report::WakeUp),
+            (3000, Report::WakeUp)
+        ]
     );
 }
 
@@ -936,21 +1081,109 @@ fn the_phone_can_read_the_people_as_contacts() {
 }
 
 #[test]
-fn a_watcher_sees_changes_only() {
+fn a_watcher_is_told_what_was_done_and_what_changed() {
+    const OTHER: u64 = 3;
     let mut world = Play::new().world;
-    let mut shown = |command| {
+    let mut shown = |link, command: &WorldCommand| {
         let effects = world.step(Event::Command {
-            link: SIM,
+            link,
             id: 1,
-            command,
+            command: command.clone(),
         });
         effects
-            .iter()
-            .filter(|effect| matches!(effect, Effect::Show { .. }))
-            .count()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Show { link, body } => Some((link, body)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
     };
-    assert_eq!(shown(WorldCommand::Charging { on: true }), 0);
-    assert_eq!(shown(WorldCommand::Watch), 0);
-    assert_eq!(shown(WorldCommand::Charging { on: true }), 0);
-    assert_eq!(shown(WorldCommand::Charging { on: false }), 1);
+    let charging = |on| WorldCommand::Charging { on };
+    assert_eq!(shown(SIM, &charging(true)), []);
+    assert_eq!(shown(SIM, &WorldCommand::Watch), [], "from now on");
+    let changed = shown(OTHER, &charging(false));
+    let battery = Battery {
+        level: Percent::new(80).unwrap(),
+        charging: false,
+    };
+    let did = (
+        SIM,
+        WorldReport::Did {
+            at: Millis(0),
+            command: charging(false),
+            done: WorldDone::Battery(battery),
+        },
+    );
+    assert_eq!(changed[0], did);
+    assert!(
+        matches!(&changed[1..], [(SIM, WorldReport::Situation(now))] if now.battery == battery),
+        "{changed:?}"
+    );
+    // Done, but nothing is different now.
+    assert_eq!(shown(OTHER, &charging(false)), [did]);
+    // These do nothing.
+    for nothing in [
+        WorldCommand::Situation,
+        WorldCommand::OtherSide {
+            who: None,
+            does: OtherSide::HangsUp,
+        },
+    ] {
+        assert_eq!(shown(OTHER, &nothing), []);
+    }
+}
+
+#[test]
+fn what_was_recorded_plays_the_same_again() {
+    let who = |name| Who::from_word(name);
+    let mut first = Play::new();
+    first.command(WorldCommand::Watch).unwrap();
+    let mut recorded = vec![];
+    let mut next = vec![
+        WorldCommand::CallFrom { who: who("mum") },
+        WorldCommand::TextFrom {
+            who: who("dad"),
+            body: "Kad būsi mājās?".into(),
+        },
+        WorldCommand::CallFrom { who: who("nobody") },
+        WorldCommand::TimeBy {
+            by: Millis::secs(50),
+        },
+        WorldCommand::Situation,
+        WorldCommand::Network(Coverage::Slow),
+    ]
+    .into_iter();
+    let mut rest = None;
+    while let Some(command) = rest.take().or_else(|| next.next()) {
+        for effect in first.world.step(Event::Command {
+            link: 7,
+            id: 1,
+            command,
+        }) {
+            let Effect::Show { body, .. } = effect else {
+                continue;
+            };
+            // Through the line, as `sim record` gets it.
+            let line = wire::encode(&body).unwrap();
+            if let WorldReport::Did { command, done, .. } = wire::decode(&line).unwrap() {
+                if let WorldDone::Time { at, target, .. } = done
+                    && at < target
+                {
+                    rest = Some(WorldCommand::TimeTo { at: target });
+                }
+                recorded.push(command);
+            }
+        }
+    }
+    assert_eq!(
+        recorded.len(),
+        5,
+        "the call ends at 45 s, so time takes two"
+    );
+    let mut second = Play::new();
+    for command in recorded {
+        second.command(command).unwrap();
+    }
+    let situation = |play: &mut Play| play.command(WorldCommand::Situation);
+    assert_eq!(situation(&mut first), situation(&mut second));
 }

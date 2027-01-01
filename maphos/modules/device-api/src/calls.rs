@@ -52,6 +52,8 @@ pub enum CallsRequest {
     },
     /// Puts the active call on hold.
     ///
+    /// [`Error::NotNow`](crate::Error::NotNow) while another call is ringing here: a real modem has one command for
+    /// "hold" and "hold, and answer the one that waits", so it would answer.
     /// [`Error::TooManyCalls`](crate::Error::TooManyCalls) if another one is on hold already. To change places, resume
     /// that one.
     Hold {
@@ -60,7 +62,8 @@ pub enum CallsRequest {
     },
     /// Goes on with a call on hold. An active one goes on hold in its place.
     ///
-    /// [`Error::NotNow`](crate::Error::NotNow) while a call to somebody isn't answered yet.
+    /// [`Error::NotNow`](crate::Error::NotNow) while a call to somebody isn't answered yet, and while another call is
+    /// ringing here, as with [`CallsRequest::Hold`].
     Resume {
         /// Which one.
         call: CallId,

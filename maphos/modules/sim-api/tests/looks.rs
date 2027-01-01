@@ -160,3 +160,52 @@ fn replies_say_what_happened() {
         "there is nobody called bob, only Anna, Mum"
     );
 }
+
+#[test]
+fn what_a_screen_reports_does_the_same_again() {
+    let label = Target::Label("Answer".into());
+    let reports = [
+        (
+            ScreenReport::Tapped(label.clone()),
+            r#"{"tapped":{"label":"Answer"}}"#,
+            ScreenCommand::Tap(label),
+        ),
+        (
+            ScreenReport::Tapped(Target::At { x: 3, y: 4 }),
+            r#"{"tapped":{"at":{"x":3,"y":4}}}"#,
+            ScreenCommand::Tap(Target::At { x: 3, y: 4 }),
+        ),
+        (
+            ScreenReport::Typed {
+                text: "čau".into()
+            },
+            r#"{"typed":{"text":"čau"}}"#,
+            ScreenCommand::Type {
+                text: "čau".into()
+            },
+        ),
+    ];
+    for (report, json, command) in reports {
+        assert_eq!(serde_json::to_string(&report).unwrap(), json);
+        assert_eq!(serde_json::from_str::<ScreenReport>(json).unwrap(), report);
+        assert_eq!(ScreenCommand::from(report), command);
+    }
+}
+
+#[test]
+fn what_the_world_reports_can_be_read_back() {
+    let command = WorldCommand::CallFrom {
+        who: Who::from_word("mum"),
+    };
+    let report = WorldReport::Did {
+        at: Millis(5),
+        command,
+        done: WorldDone::Calling {
+            call: CallId(1),
+            from: "Mum".into(),
+        },
+    };
+    let json = r#"{"did":{"at":5,"command":{"call_from":{"who":{"name":"mum"}}},"done":{"calling":{"call":1,"from":"Mum"}}}}"#;
+    assert_eq!(serde_json::to_string(&report).unwrap(), json);
+    assert_eq!(serde_json::from_str::<WorldReport>(json).unwrap(), report);
+}

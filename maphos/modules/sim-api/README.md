@@ -6,6 +6,7 @@ Messages that control the simulator. `sim` and the controls send the same ones, 
 - `WorldCommand`, on `world.sock`: people call and write, battery, network, both clocks, devices that go missing, requests that
   fail or stay without an answer, and what the other end of a call does.
 - `ScreenCommand`, on `screen.sock` and `controls.sock`: the tree with or without looks, a picture, tap, type.
+- `watch`, to both: from then on the connection is told of everything that is done, in order. For `sim record`.
 - Replies that say what happened, or why nothing did. Each can be printed as it is.
 - `Tree`, `Node` and `Style`: what is on a screen. `ui` fills them.
 
@@ -19,6 +20,13 @@ Messages that control the simulator. `sim` and the controls send the same ones, 
 - **Letting time pass takes several commands.** `time_by` goes to the next thing that is due, and the reply has `at` and `target`. As long as
   they differ: wait for quiet, then send `time_to` with the `target`.
 - `time_*` moves the time since the start. `set_clock` changes what the clock shows, and no time passes.
+- **Recording:** `WorldReport::Did` has the command itself, and `ScreenReport` can be turned into a `ScreenCommand`. Sent again in the
+  same order, they do the same. The world tells only commands that were carried out, and none that only ask. With `time_*`,
+  several commands with the same `target` are one wait. A screen tells every tap and text, by mouse and keys or by command,
+  and a tap by its label if only one element has it. It tells nothing else.
+- Besides that, the world sends a watcher the whole `Situation` after each change.
+- A watcher that says in its hello that it doesn't count keeps nobody waiting, even if it never reads. `Caller` does that. The
+  controls do count, so that it is quiet only when they show the change.
 - **Faults:** `fails` and `ignored` do nothing. `answer_lost` does it and says nothing, which is the hardest case for a phone.
 - A command can come before the world has noticed a phone that connects. Wait for quiet after starting it.
 - A screen writes its picture into a file itself. In a line of JSON it could be longer than 1 MiB.

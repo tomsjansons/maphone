@@ -28,7 +28,7 @@ use device_api::{
 };
 use faults::Faults;
 use serde::Serialize;
-use sim_api::{ClockMode, FaultKind, Situation, WorldCommand, WorldDone, WorldProblem};
+use sim_api::{ClockMode, FaultKind, WorldCommand, WorldDone, WorldProblem, WorldReport};
 
 /// A connection, as numbered by the shell. Never used twice.
 pub type Link = u64;
@@ -117,12 +117,12 @@ pub enum Effect {
         /// The reply.
         body: Result<WorldDone, WorldProblem>,
     },
-    /// What a watcher should see now.
+    /// A report to a watcher.
     Show {
         /// To whom.
         link: Link,
-        /// How everything is.
-        body: Situation,
+        /// What was done, or how everything is now.
+        body: WorldReport,
     },
     /// Only for the log: what came in did nothing.
     Ignored {
@@ -210,8 +210,16 @@ impl World {
                 }
             }
             Event::Command { link, id, command } => {
-                let body = self.command(link, command);
+                let (at, watchers) = (self.at, self.watchers.clone());
+                let body = self.command(link, command.clone());
+                let done = body.clone();
                 self.out.push(Effect::Reply { link, id, body });
+                if let Ok(done) = done
+                    && command.changes_something()
+                {
+                    let body = WorldReport::Did { at, command, done };
+                    self.show(&watchers, &body);
+                }
             }
             Event::ControlLeft { link } => {
                 self.watchers.remove(&link);
@@ -220,14 +228,18 @@ impl World {
         if let Some(before) = before {
             let now = self.situation();
             if now != before {
-                let shown = self.watchers.iter().map(|link| Effect::Show {
-                    link: *link,
-                    body: now.clone(),
-                });
-                self.out.extend(shown);
+                let watchers = self.watchers.clone();
+                self.show(&watchers, &WorldReport::Situation(now));
             }
         }
         core::mem::take(&mut self.out)
+    }
+
+    fn show(&mut self, watchers: &BTreeSet<Link>, body: &WorldReport) {
+        self.out.extend(watchers.iter().map(|link| Effect::Show {
+            link: *link,
+            body: body.clone(),
+        }));
     }
 
     fn ignore(&mut self, why: &'static str) {
@@ -244,7 +256,8 @@ impl World {
 
     /// Tells all phones, if the device is there.
     fn report(&mut self, report: Report) {
-        if !self.here(report.device()) && !matches!(report, Report::Gone(_)) {
+        let missing = report.device().is_some_and(|device| !self.here(device));
+        if missing && !matches!(report, Report::Gone(_)) {
             return;
         }
         let at = self.at;
@@ -302,7 +315,9 @@ impl World {
     }
 
     fn asked(&mut self, link: Link, id: u64, request: Request) {
-        let fault = if self.here(request.device()) {
+        // The alarm belongs to no device, so it is always there.
+        let here = request.device().is_none_or(|device| self.here(device));
+        let fault = if here {
             self.faults.meets(&request)
         } else {
             None
@@ -310,7 +325,7 @@ impl World {
         // What the request causes is reported after its answer.
         let place = self.out.len();
         let result = match fault {
-            _ if !self.here(request.device()) => Err(Error::Missing),
+            _ if !here => Err(Error::Missing),
             Some(FaultKind::Fails) => Err(Error::Failed),
             Some(FaultKind::Ignored) => {
                 self.ignore("a fault: the request is ignored");
@@ -347,14 +362,10 @@ impl World {
             Request::Texts(request) => self.ask_texts(request),
             Request::Battery(BatteryRequest::State) => Ok(Answer::Battery(self.battery)),
             Request::Network(NetworkRequest::State) => Ok(Answer::Network(self.network)),
-            Request::Time(TimeRequest::State) => {
-                let wake_at = self.phones.get(&link).copied().flatten();
-                Ok(Answer::Time(TimeState {
-                    clock: self.clock(),
-                    wake_at,
-                }))
-            }
-            Request::Time(TimeRequest::WakeAt { at }) => {
+            Request::Time(TimeRequest::State) => Ok(Answer::Time(TimeState {
+                clock: self.clock(),
+            })),
+            Request::WakeAt { at } => {
                 self.phones.insert(link, at);
                 // If the moment has passed, it rings at once.
                 self.run_due();

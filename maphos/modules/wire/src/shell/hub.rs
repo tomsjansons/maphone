@@ -100,7 +100,7 @@ enum Inner<M> {
         port: usize,
         link: LinkId,
         hello: Hello,
-        stream: UnixStream,
+        stream: Arc<UnixStream>,
     },
     Line {
         link: LinkId,
@@ -127,7 +127,7 @@ struct Link {
     sent: u64,
     handled: u64,
     closing: bool,
-    stream: UnixStream,
+    stream: Arc<UnixStream>,
     writer: Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
 }
@@ -154,6 +154,8 @@ struct Shared<M> {
     wake: Mutex<Option<Box<dyn Fn() + Send>>>,
     last_link: AtomicU64,
     stop: AtomicBool,
+    /// Every connection that a thread reads from, also those the program doesn't know yet.
+    streams: Mutex<BTreeMap<LinkId, Arc<UnixStream>>>,
 }
 
 impl<M> Shared<M> {
@@ -174,6 +176,33 @@ impl<M> Shared<M> {
 
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Notes a new connection, so that [`Shared::end`] can shut it. `None` if the hub is gone already.
+    fn keep(&self, link: LinkId, stream: UnixStream) -> Option<Arc<UnixStream>> {
+        let mut streams = self.streams.lock().ok()?;
+        if self.stopped() {
+            return None;
+        }
+        let stream = Arc::new(stream);
+        streams.insert(link, Arc::clone(&stream));
+        Some(stream)
+    }
+
+    fn forget(&self, link: LinkId) {
+        if let Ok(mut streams) = self.streams.lock() {
+            streams.remove(&link);
+        }
+    }
+
+    /// Ends all connections, and with them the threads that read and write. No new ones can come after this.
+    fn end(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Ok(mut streams) = self.streams.lock() {
+            for stream in core::mem::take(&mut *streams).into_values() {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
     }
 }
 
@@ -202,6 +231,7 @@ impl<M: Send + 'static> Hub<M> {
                 wake: Mutex::new(None),
                 last_link: AtomicU64::new(0),
                 stop: AtomicBool::new(false),
+                streams: Mutex::new(BTreeMap::new()),
             }),
             events,
             links: BTreeMap::new(),
@@ -250,32 +280,40 @@ impl<M: Send + 'static> Hub<M> {
                         thread::sleep(RETRY);
                         continue;
                     };
-                    let shared = Arc::clone(&shared);
                     let link = shared.new_link();
-                    // If there can't be another thread, the stream is dropped, which closes it.
-                    let _ = thread::Builder::new()
+                    let Some(stream) = shared.keep(link, stream) else {
+                        return;
+                    };
+                    let reader = Arc::clone(&shared);
+                    let started = thread::Builder::new()
                         .name(format!("read {}", link.0))
                         .spawn(move || {
-                            read::<P, M>(&shared, port.number, link, stream, None, wrap)
+                            read::<P, M>(&reader, port.number, link, &stream, None, wrap)
                         });
+                    if started.is_err() {
+                        // There can't be another thread. The stream is dropped, which closes it.
+                        shared.forget(link);
+                    }
                 }
             })?;
         self.listening.push((path.to_owned(), thread));
         Ok(port)
     }
 
-    /// Connects to `program`, and again whenever the connection is lost, until the hub is dropped.
+    /// Connects to the socket at `path`, and again whenever the connection is lost, until the hub is dropped.
+    ///
+    /// `peer` is what this program calls the other end in its counts: the name of the socket, such as `device`. Who is behind
+    /// it only `sim` knows, see [`Running`](crate::Running).
     pub fn connect<P: Protocol>(
         &mut self,
-        program: &str,
+        peer: &str,
         path: &Path,
         wrap: fn(MessageOf<P>) -> M,
     ) -> io::Result<Port<P>> {
         let port = self.port();
-        self.outgoing
-            .insert(port.number, (program.to_owned(), false));
+        self.outgoing.insert(port.number, (peer.to_owned(), false));
         let shared = Arc::clone(&self.shared);
-        let (path, with) = (path.to_owned(), program.to_owned());
+        let (path, with) = (path.to_owned(), peer.to_owned());
         thread::Builder::new()
             .name(format!("connect {}", port.number))
             .spawn(move || {
@@ -295,12 +333,15 @@ impl<M: Send + 'static> Hub<M> {
                     let _ = stream.set_write_timeout(Some(SLOW));
                     let greeted = encode(&line).is_ok_and(|line| stream.write_all(&line).is_ok());
                     if greeted {
-                        // Seen from here the other program is the one at the other end.
+                        // Seen from here the other end is the one with the name.
                         let hello = Hello {
                             program: with.clone(),
                             ..hello
                         };
-                        read::<P, M>(&shared, port.number, link, stream, Some(hello), wrap);
+                        let Some(stream) = shared.keep(link, stream) else {
+                            return;
+                        };
+                        read::<P, M>(&shared, port.number, link, &stream, Some(hello), wrap);
                     } else {
                         thread::sleep(RETRY);
                     }
@@ -361,15 +402,10 @@ impl<M: Send + 'static> Hub<M> {
                 let (with, counted) = (hello.program.clone(), hello.counted);
                 let (writer, lines) = channel();
                 let queued = Arc::new(AtomicUsize::new(0));
-                let Ok(out) = stream.try_clone() else {
-                    // No more files can be opened. Whoever connected sees the end, and tries again.
-                    let _ = stream.shutdown(Shutdown::Both);
-                    return None;
-                };
-                let left = Arc::clone(&queued);
+                let (out, left) = (Arc::clone(&stream), Arc::clone(&queued));
                 let started = thread::Builder::new()
                     .name(format!("write {}", link.0))
-                    .spawn(move || write(out, &lines, &left))
+                    .spawn(move || write(&out, &lines, &left))
                     .is_ok();
                 let mut new = Link {
                     port,
@@ -538,10 +574,7 @@ impl<M: Send + 'static> Hub<M> {
 
 impl<M> Drop for Hub<M> {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
-        for link in self.links.values_mut() {
-            link.close();
-        }
+        self.shared.end();
         // Waking the threads that listen lets them see the stop. When they have ended, the sockets are free again.
         let end = Instant::now() + Duration::from_secs(1);
         for (path, thread) in &self.listening {
@@ -554,18 +587,34 @@ impl<M> Drop for Hub<M> {
     }
 }
 
-/// Reads until the connection ends. `hello` is known already if this program connected.
+/// Reads until the connection ends, and then closes it. `hello` is known already if this program connected.
 fn read<P: Protocol, M: Send + 'static>(
     shared: &Shared<M>,
     port: usize,
     link: LinkId,
-    mut stream: UnixStream,
+    stream: &Arc<UnixStream>,
     hello: Option<Hello>,
     wrap: fn(MessageOf<P>) -> M,
 ) {
-    let Ok(copy) = stream.try_clone() else { return };
-    let _ = copy.set_write_timeout(Some(SLOW));
-    let mut waiting = Some(copy);
+    let _ = stream.set_write_timeout(Some(SLOW));
+    let opened = read_lines::<P, M>(shared, port, link, stream, hello, wrap);
+    let _ = stream.shutdown(Shutdown::Both);
+    shared.forget(link);
+    if opened {
+        shared.tell(Inner::Closed { link });
+    }
+}
+
+/// Says at the end whether the program was told of the connection.
+fn read_lines<P: Protocol, M: Send + 'static>(
+    shared: &Shared<M>,
+    port: usize,
+    link: LinkId,
+    stream: &Arc<UnixStream>,
+    hello: Option<Hello>,
+    wrap: fn(MessageOf<P>) -> M,
+) -> bool {
+    let mut waiting = Some(Arc::clone(stream));
     let mut open = |hello: Hello| match waiting.take() {
         Some(stream) => shared.tell(Inner::Opened {
             port,
@@ -579,12 +628,12 @@ fn read<P: Protocol, M: Send + 'static>(
     if let Some(hello) = hello
         && !open(hello)
     {
-        return;
+        return opened;
     }
     let mut lines = Lines::new();
     let mut buffer = std::vec![0; 64 * 1024];
     'reading: loop {
-        let bytes = match stream.read(&mut buffer) {
+        let bytes = match (&**stream).read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => buffer.get(..n).unwrap_or(&[]),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -632,14 +681,11 @@ fn read<P: Protocol, M: Send + 'static>(
             }
         }
     }
-    let _ = stream.shutdown(Shutdown::Both);
-    if opened {
-        shared.tell(Inner::Closed { link });
-    }
+    opened
 }
 
 /// Writes until the connection ends, or the other end takes nothing for too long.
-fn write(mut stream: UnixStream, lines: &Receiver<Vec<u8>>, queued: &AtomicUsize) {
+fn write(mut stream: &UnixStream, lines: &Receiver<Vec<u8>>, queued: &AtomicUsize) {
     while let Ok(line) = lines.recv() {
         if stream.write_all(&line).is_err() {
             let _ = stream.shutdown(Shutdown::Both);

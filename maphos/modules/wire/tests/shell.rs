@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use wire::shell::{CallError, Caller, Event, Hub, Instance, Log, NotSent, Port, Quiet, What};
-use wire::{LogLine, Message, MessageOf, Protocol, Unreadable, WhyBusy};
+use wire::{Busy, LogLine, Message, MessageOf, Protocol, Running, Unreadable, WhyBusy};
 
 struct Talk;
 impl Protocol for Talk {
@@ -47,7 +47,7 @@ fn listening(at: &Instance) -> (Hub<Msg>, Port<Talk>) {
 fn connecting(at: &Instance) -> (Hub<Msg>, Port<Talk>) {
     let mut hub = Hub::new("client");
     let port = hub
-        .connect::<Talk>("server", &at.socket("talk"), |m| m)
+        .connect::<Talk>("talk", &at.socket("talk"), |m| m)
         .unwrap();
     (hub, port)
 }
@@ -66,7 +66,7 @@ fn a_request_gets_its_answer() {
     assert_eq!(
         there.what,
         What::Opened {
-            with: "server".into(),
+            with: "talk".into(),
             counted: true
         }
     );
@@ -246,7 +246,7 @@ fn a_peer_that_never_reads_blocks_nobody() {
 #[test]
 fn quiet_waits_until_everything_is_handled() {
     let (_folder, at) = Folder::new("a");
-    let programs = [("client", at.socket("own")), ("server", at.socket("talk"))];
+    let here = |name, socket: &str| (Running::new(name, &[socket]), at.socket(socket));
 
     // Without the server the client isn't quiet.
     let (mut client, c) = connecting(&at);
@@ -267,13 +267,18 @@ fn quiet_waits_until_everything_is_handled() {
             }
         }
     });
-    let alone = Caller::connect("test", &at.socket("own"), LIMIT)
-        .unwrap()
-        .counts(LIMIT)
+    let both = [here("client", "own"), here("server", "talk")];
+    let busy = Quiet::new("test", both.clone()).wait(Duration::from_millis(500));
+    let busy = busy.unwrap_err();
+    assert!(
+        busy.iter()
+            .any(|busy| busy.why == WhyBusy::NotConnected("talk".into())),
+        "{busy:?}"
+    );
+    // But if the server isn't meant to run, it is.
+    Quiet::new("test", [here("client", "own")])
+        .wait(LIMIT)
         .unwrap();
-    let round = [alone];
-    let busy = wire::quiet(&["client"], &round, &round);
-    assert_eq!(busy[0].why, WhyBusy::NotConnected("server".into()));
 
     let (mut server, s) = listening(&at);
     let serving = std::thread::spawn(move || {
@@ -292,7 +297,7 @@ fn quiet_waits_until_everything_is_handled() {
         }
         handled
     });
-    Quiet::new("test", &programs).wait(LIMIT).unwrap();
+    Quiet::new("test", both).wait(LIMIT).unwrap();
     // Nobody answers this one, the server ends by it.
     let mut caller = Caller::connect("test", &at.socket("talk"), LIMIT).unwrap();
     assert_eq!(caller.ask::<Talk>(u32::MAX, LIMIT), Err(CallError::Gone));
@@ -300,6 +305,83 @@ fn quiet_waits_until_everything_is_handled() {
     let mut caller = Caller::connect("test", &at.socket("own"), LIMIT).unwrap();
     let _ = caller.ask::<Talk>(1, LIMIT);
     answering.join().unwrap();
+}
+
+#[test]
+fn giving_up_says_the_true_reason() {
+    let (_folder, at) = Folder::new("a");
+    let mut hubs = vec![];
+    for name in ["one", "two"] {
+        let mut hub = Hub::<Msg>::new(name);
+        hub.listen::<Talk>(&at.socket(name), |m| m).unwrap();
+        hubs.push(hub);
+    }
+    // The second one waits for somebody who should be there, and isn't.
+    hubs[1]
+        .connect::<Talk>("other", &at.socket("other"), |m| m)
+        .unwrap();
+    for mut hub in hubs {
+        std::thread::spawn(move || while hub.next(None).is_some() {});
+    }
+    let programs = [
+        (Running::new("one", &["other"]), at.socket("one")),
+        (Running::new("two", &[]), at.socket("two")),
+    ];
+    let mut quiet = Quiet::new("test", programs);
+    let expected = Busy {
+        program: "two".into(),
+        why: WhyBusy::NotConnected("other".into()),
+    };
+    assert_eq!(quiet.wait(Duration::from_secs(1)), Err(vec![expected]));
+}
+
+#[test]
+fn a_hub_that_ends_lets_everybody_go() {
+    let (_folder, at) = Folder::new("a");
+    let (mut server, _) = listening(&at);
+    let (tell, told) = std::sync::mpsc::channel();
+    server.on_event(move || _ = tell.send(()));
+    let connect = || {
+        let stream = UnixStream::connect(at.socket("talk")).unwrap();
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        stream
+    };
+    let silent = connect();
+    let mut greeting = connect();
+    greeting
+        .write_all(b"{\"hello\":{\"program\":\"p\",\"link\":\"p\",\"counted\":true}}\n")
+        .unwrap();
+    // The connections are taken in their order, so now both are. The program never asks for the event.
+    told.recv_timeout(LIMIT).unwrap();
+    drop(server);
+    for mut stream in [silent, greeting] {
+        assert_eq!(stream.read(&mut [0]).unwrap(), 0, "the connection ended");
+    }
+}
+
+#[test]
+fn what_comes_behind_a_line_that_is_too_long_is_kept() {
+    let (_folder, at) = Folder::new("a");
+    let listener = std::os::unix::net::UnixListener::bind(at.socket("talk")).unwrap();
+    let mut caller = Caller::connect("test", &at.socket("talk"), LIMIT).unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    let writing = std::thread::spawn(move || {
+        let mut bytes = vec![b'x'; wire::MAX_LINE + 1];
+        for n in 0..3 {
+            bytes.extend_from_slice(format!("\n{{\"report\":{{\"body\":[{n}]}}}}").as_bytes());
+        }
+        bytes.push(b'\n');
+        stream.write_all(&bytes).unwrap();
+        stream
+    });
+    assert_eq!(
+        caller.report::<Talk>(LIMIT),
+        Err(CallError::Unreadable(Unreadable::TooLong))
+    );
+    for n in 0..3 {
+        assert_eq!(caller.report::<Talk>(LIMIT), Ok(vec![n]));
+    }
+    writing.join().unwrap();
 }
 
 #[test]

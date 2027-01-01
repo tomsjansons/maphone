@@ -1,7 +1,9 @@
 //! What must hold whatever the phones and the commands do.
 use crate::*;
 use alloc::string::String;
-use device_api::{Choose, IncomingText, Order, PhoneNumber, RequestKind};
+use device_api::{
+    Choose, IncomingText, Order, PhoneNumber, RequestKind, TextsReport, TextsRequest,
+};
 use sim_api::{Coverage, Fault, FaultOn, OtherSide, SetClock, Who};
 use wire::chance::Bytes;
 
@@ -12,6 +14,8 @@ const PHONES: Link = 2;
 /// - the same events again give the same effects
 /// - nothing that is due is left behind
 /// - every call can be ended
+/// - a text that was accepted reaches the phone or still waits, and those from one person come in their order
+/// - each watcher is told of each command that was carried out, and of no other
 pub fn fuzz(data: &[u8]) {
     let mut bytes = Bytes::new(data);
     let start = Start {
@@ -25,6 +29,7 @@ pub fn fuzz(data: &[u8]) {
     };
     let (mut world, mut again) = (World::new(start), World::new(start));
     let mut orders: BTreeMap<Link, Order> = BTreeMap::new();
+    let mut texts = Accepted::default();
     let mut id = 0;
     while !bytes.is_empty() {
         id += 1;
@@ -36,6 +41,8 @@ pub fn fuzz(data: &[u8]) {
             "the same input gives the same output"
         );
         follow(&mut orders, &event, &effects);
+        texts.follow(&event, &effects, &world);
+        watched(&event, &effects, &world);
         assert!(
             world.next_due().is_none_or(|due| due > world.at),
             "{:?} {:?}",
@@ -51,6 +58,136 @@ pub fn fuzz(data: &[u8]) {
         if !world.calls.all().is_empty() {
             end_all(world.clone(), orders.clone(), id);
         }
+    }
+    texts.all_arrive(world, id);
+}
+
+/// Each watcher is told once what a command did, if it did something.
+fn watched(event: &Event, effects: &[Effect], world: &World) {
+    let told: Vec<_> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Show {
+                link,
+                body: WorldReport::Did { command, .. },
+            } => Some((*link, command)),
+            _ => None,
+        })
+        .collect();
+    let done = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Reply { body: Ok(_), .. }));
+    let expected: Vec<_> = match event {
+        Event::Command { command, .. } if done && command.changes_something() => {
+            world.watchers.iter().map(|link| (*link, command)).collect()
+        }
+        _ => Vec::new(),
+    };
+    assert_eq!(told, expected);
+}
+
+/// The texts that `text_from` has accepted and that haven't reached the phone, from the oldest. Each body is another one.
+#[derive(Default)]
+struct Accepted(Vec<(PhoneNumber, String)>);
+
+impl Accepted {
+    fn follow(&mut self, event: &Event, effects: &[Effect], world: &World) {
+        if let Event::Command {
+            command: WorldCommand::TextFrom { who, body },
+            ..
+        } = event
+            && effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Reply { body: Ok(_), .. }))
+        {
+            let from = people::number_of(who).expect("it was accepted");
+            self.0
+                .push((from.expect("it can't be hidden"), body.clone()));
+        }
+        let (coming, waiting) = world.texts.on_both_sides();
+        for body in waiting {
+            self.arrived(body);
+        }
+        for (_, body) in &self.0 {
+            assert!(coming.contains(&body.as_str()), "{body:?} is lost");
+        }
+    }
+
+    fn arrived(&mut self, body: &str) {
+        let Some(place) = self.0.iter().position(|(_, text)| text == body) else {
+            return;
+        };
+        let (from, _) = self.0.remove(place);
+        let older = self.0.iter().take(place).find(|(who, _)| *who == from);
+        assert_eq!(older, None, "{body:?} overtakes it");
+    }
+
+    /// When all is well again, and the phone takes what comes, everything arrives.
+    fn all_arrive(mut self, mut world: World, mut id: u64) {
+        let link = PHONES + 1;
+        let command = |command| Event::Command {
+            link: 9,
+            id: 0,
+            command,
+        };
+        world.step(command(WorldCommand::NoFaults));
+        for device in [Device::Texts, Device::Calls] {
+            world.step(command(WorldCommand::Device { device, here: true }));
+        }
+        world.step(command(WorldCommand::Network(Coverage::Good)));
+        world.step(Event::PhoneCame { link });
+        // At most 100 are on their way, and as many in the memory. Each turn lets at least one second pass.
+        for _ in 0..10 {
+            if self.0.is_empty() {
+                return;
+            }
+            id += 1;
+            let request = Request::state_of(Device::Texts);
+            let mut effects = world.step(Event::Asked { link, id, request });
+            let waiting = match effects.pop() {
+                Some(Effect::Answer {
+                    body:
+                        Answered {
+                            result: Ok(Answer::Texts(state)),
+                            ..
+                        },
+                    ..
+                }) => state.waiting,
+                other => panic!("a new phone finds the texts: {other:?}"),
+            };
+            for text in waiting {
+                self.arrived(&text.body);
+                id += 1;
+                let request = Request::Texts(TextsRequest::Taken { text: text.id });
+                world.step(Event::Asked { link, id, request });
+            }
+            let at = world.at.plus(Millis::secs(1));
+            while world.at < at {
+                let event = match world.mode {
+                    ClockMode::Real => Event::Tick { at },
+                    ClockMode::Manual => command(WorldCommand::TimeTo { at }),
+                };
+                for effect in world.step(event) {
+                    if let Effect::Report {
+                        link: to,
+                        body:
+                            Reported {
+                                report: Report::Texts(TextsReport::Received(text)),
+                                ..
+                            },
+                    } = effect
+                        && to == link
+                    {
+                        self.arrived(&text.body);
+                    }
+                }
+                if world.at >= commands::END {
+                    // The end of time. What comes later than that never comes.
+                    return;
+                }
+            }
+        }
+        assert_eq!(self.0, [], "these never arrived");
     }
 }
 
@@ -144,7 +281,7 @@ fn choose_event(bytes: &mut Bytes<'_>, id: u64, now: Millis) -> Event {
         _ => Event::Command {
             link,
             id,
-            command: choose_command(bytes, now),
+            command: choose_command(bytes, id, now),
         },
     }
 }
@@ -163,14 +300,18 @@ fn choose_who(bytes: &mut Bytes<'_>) -> Who {
     }
 }
 
-fn choose_command(bytes: &mut Bytes<'_>, now: Millis) -> WorldCommand {
+fn choose_command(bytes: &mut Bytes<'_>, id: u64, now: Millis) -> WorldCommand {
     match bytes.below(20) {
         0..=3 => WorldCommand::CallFrom {
             who: choose_who(bytes),
         },
         4 => WorldCommand::TextFrom {
             who: choose_who(bytes),
-            body: IncomingText::choose(bytes).body,
+            body: match bytes.below(8) {
+                0 => alloc::format!("{id} {}", IncomingText::choose(bytes).body),
+                1 => String::new(),
+                _ => alloc::format!("{id}"),
+            },
         },
         5..=7 => WorldCommand::OtherSide {
             who: bytes.yes().then(|| choose_who(bytes)),

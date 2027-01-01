@@ -1,7 +1,7 @@
 //! Which order of messages is allowed on one connection.
 use crate::{
     Answer, Answered, Call, CallId, CallState, CallsState, Device, Error, Millis, Report, Reported,
-    Request, SentState, TextId, TextsReport, TextsState, TimeRequest,
+    Request, SentState, TextId, TextsReport, TextsState,
 };
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -54,7 +54,7 @@ enum Known {
 /// - When the calls go missing, none is left.
 /// - The whole state agrees with the reports before it.
 /// - A text is delivered or failed once.
-/// - Nobody is woken who didn't ask for it, or too early.
+/// - Nobody is woken who didn't ask for it, or too early. The alarm is never missing, whatever device is.
 ///
 /// Reports that come before the first whole state may be about calls that began earlier, so there any state is fine.
 #[derive(Clone, Debug, Default)]
@@ -94,7 +94,7 @@ impl Order {
             self.last_request
         );
         self.last_request = Some(id);
-        if let Request::Time(TimeRequest::WakeAt { at: Some(at) }) = request {
+        if let Request::WakeAt { at: Some(at) } = request {
             self.alarms.push((id, *at));
         }
         self.open.insert(id, request.clone());
@@ -108,7 +108,9 @@ impl Order {
         let Some(request) = request else {
             return Err(Broken(format!("an answer to {id}, which has none to come")));
         };
-        let device = request.device();
+        let Some(device) = request.device() else {
+            return self.alarm_answered(id, &request, &answered.result);
+        };
         let known = self.devices.get(&device).copied().unwrap_or_default();
         let answer = match &answered.result {
             Err(Error::Missing) => {
@@ -145,19 +147,36 @@ impl Order {
                 rule!(new, "{text:?} is sent twice");
                 Ok(())
             }
-            (Answer::Done, Request::Time(TimeRequest::WakeAt { .. })) => {
-                // It replaced those before it. Later ones may have been asked already.
-                self.alarms.retain(|(asked, _)| *asked >= id);
-                Ok(())
-            }
             _ => Ok(()),
         }
+    }
+
+    fn alarm_answered(
+        &mut self,
+        id: u64,
+        request: &Request,
+        result: &Result<Answer, Error>,
+    ) -> Result<(), Broken> {
+        match result {
+            Err(error) => rule!(*error != Error::Missing, "the alarm can't be missing"),
+            Ok(answer) => {
+                rule!(
+                    request.fits(answer),
+                    "{answer:?} doesn't answer {request:?}"
+                );
+                // It replaced those before it. Later ones may have been asked already.
+                self.alarms.retain(|(asked, _)| *asked >= id);
+            }
+        }
+        Ok(())
     }
 
     /// The device reported something.
     pub fn reported(&mut self, reported: &Reported) -> Result<(), Broken> {
         self.time(reported.at)?;
-        let device = reported.report.device();
+        let Some(device) = reported.report.device() else {
+            return self.woken(reported.at);
+        };
         let known = self.devices.get(&device).copied().unwrap_or_default();
         if let Report::Here(_) = reported.report {
             rule!(known != Known::Here, "{device} is here twice");
@@ -184,8 +203,7 @@ impl Order {
                         self.calls_known = false;
                     }
                     Device::Texts => self.sent.clear(),
-                    Device::Time => self.alarms.clear(),
-                    Device::Battery | Device::Network => {}
+                    Device::Battery | Device::Network | Device::Time => {}
                 }
                 Ok(())
             }
@@ -193,19 +211,15 @@ impl Order {
                 self.text_done(*text, SentState::Delivered)
             }
             Report::Texts(TextsReport::Failed { text }) => self.text_done(*text, SentState::Failed),
-            Report::WakeUp => {
-                let due = self.alarms.iter().any(|(_, alarm)| *alarm <= reported.at);
-                rule!(
-                    due,
-                    "woken at {:?}, but asked for {:?}",
-                    reported.at,
-                    self.alarms
-                );
-                self.alarms.retain(|(_, alarm)| *alarm > reported.at);
-                Ok(())
-            }
             _ => Ok(()),
         }
+    }
+
+    fn woken(&mut self, at: Millis) -> Result<(), Broken> {
+        let due = self.alarms.iter().any(|(_, alarm)| *alarm <= at);
+        rule!(due, "woken at {at:?}, but asked for {:?}", self.alarms);
+        self.alarms.retain(|(_, alarm)| *alarm > at);
+        Ok(())
     }
 
     /// To be asked when the device has finished a step: besides what holds always, at most one call is on hold and at most

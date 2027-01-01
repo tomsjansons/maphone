@@ -23,7 +23,9 @@ is below it: the simulator now, a real modem later.
    next start. The same `id` with the same `started` is the same text.
 5. Count with `at`, which is in every answer and report. Use `wake_at` to learn that time has passed: in the simulator
    no other clock knows the made-up time. Don't ask to be woken more often than something on the screen changes, as
-   made-up time stops at every alarm. Without the device `time` there are no alarms, so nothing runs out either.
+   made-up time stops at every alarm. Both belong to the connection and are never missing. The device `time` is only the time
+   of day: without it the phone doesn't know what to show, but it still counts and gives up waiting.
+6. `hold` and `resume` are `not_now` while another call is ringing here. Answer that one or hang it up first.
 
 A call and its length survive a restart of the phone: the state says since when it is active.
 
@@ -55,7 +57,7 @@ invalid, and so does this: `too_many_calls`.
   network, and not always. So `busy`, `refused` and `no_answer` can't always be told apart. What isn't known is `failed`, and the
   phone must not promise more than "the call has ended" for it.
 - **Commands mean all calls, not one.** `HoldAndAccept` picks the next call itself: a waiting one goes before a held one. So
-  `resume` while somebody is waiting would answer them. It has to be refused with `not_now` then.
+  `hold` or `resume` while somebody is waiting would answer them. Both have to be refused with `not_now` then.
 - **A held call can't always be ended** while another one waits. GSM doesn't allow it, though most modems have a way. It can take
   ending another call first.
 - **Since when a call is active:** oFono has `StartTime`, as a time of day. ModemManager has nothing. The program must note it itself, so
