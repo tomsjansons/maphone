@@ -1,16 +1,18 @@
 //! The program: sockets, the laptop's clock, and the log. It decides nothing.
 //!
 //! `world --instance <folder> [--clock manual|real] [--utc-offset <minutes>]`, or `world --contacts`.
+use crate::{Effect, Event, Start, World};
 use device_api::{DeviceProtocol, Millis, WallTime};
 use serde::Serialize;
 use sim_api::{ClockMode, WorldProtocol};
-use std::io;
+use std::borrow::ToOwned;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::string::{String, ToString};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{eprintln, format, io};
 use wire::shell::{Event as HubEvent, Hub, Instance, LinkId, Log, NotSent, Port, What};
 use wire::{Message, MessageOf};
-use world::{Effect, Event, Start, World};
 
 const USAGE: &str = "world --instance <folder> [--clock manual|real] [--utc-offset <minutes>]
 world --contacts    prints the made-up people as contacts for the phone";
@@ -56,7 +58,8 @@ fn arguments(mut words: impl Iterator<Item = String>) -> Result<Arguments, Strin
     })
 }
 
-fn main() -> ExitCode {
+/// Reads the command line, and runs until it is killed.
+pub fn main() -> ExitCode {
     let (instance, mode, utc_offset) = match arguments(std::env::args().skip(1)) {
         Ok(Arguments::Run {
             instance,
@@ -64,7 +67,7 @@ fn main() -> ExitCode {
             utc_offset,
         }) => (instance, mode, utc_offset),
         Ok(Arguments::Contacts) => {
-            return match serde_json::to_writer_pretty(io::stdout(), &world::people()) {
+            return match serde_json::to_writer_pretty(io::stdout(), &crate::people()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,
             };
