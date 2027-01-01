@@ -62,6 +62,20 @@ start:
 	mov	r5, #0x2000
 	str	r5, [r4]
 
+#ifdef COLD_USB
+	/* For a test: leave the USB PHY as the bootloader does when it starts without a cable */
+	ldr	r4, =0x11110800
+	ldr	r5, [r4, #0x6c]
+	bic	r5, r5, #0x3f00		/* nothing forced */
+	bic	r5, r5, #0x2c
+	orr	r5, r5, #0x10
+	str	r5, [r4, #0x6c]
+	ldr	r5, [r4, #0x68]
+	ldr	r6, =0x00be00d4		/* saving power, as in usb_phy_savecurrent() */
+	orr	r5, r5, r6
+	str	r5, [r4, #0x68]
+#endif
+
 	ldr	r4, =0x83f10000		/* wipe the crash log, so we never read an old one */
 	mov	r5, #0
 	str	r5, [r4]

@@ -6,6 +6,7 @@
 #
 # Environment: SMP=1 for all four cores, TOUCH=a or b for the panel kind,
 # FINAL=1 for an image that also runs without a laptop,
+# COLD_USB=1 to start with USB as if there was no cable, for a test,
 # NAME for the output (default: phone), SOURCE for the kernel tree (default:
 # build/linux, made by scripts/setup_kernel.sh).
 # Result: build/k/out-KIND/ and build/k/NAME.img
@@ -30,7 +31,7 @@ if [ "$source" = build/linux ]; then
 		echo "warning: $source differs from kernel/patches, see docs/build.md"
 fi
 docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/$out" \
-	-e PARTS="$*" -e SMP="${SMP:-}" -e TOUCH="${TOUCH:-a}" -e FINAL="${FINAL:+loglevel=4}" -e SRC="/w/$source" maphone-kbuild sh -euc '
+	-e PARTS="$*" -e SMP="${SMP:-}" -e TOUCH="${TOUCH:-a}" -e COLD_USB="${COLD_USB:+-DCOLD_USB}" -e FINAL="${FINAL:+loglevel=4}" -e SRC="/w/$source" maphone-kbuild sh -euc '
 	mk() { make -s O=$OUT ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- "$@"; }
 	mkdir -p $OUT
 	configs="/w/kernel/base.config /w/kernel/$KIND.config ${SMP:+/w/kernel/smp.config}"
@@ -51,7 +52,7 @@ docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/
 		sed -i "s/TOUCH_KIND/$TOUCH/; s/BUILD_OPTIONS/${FINAL:-loglevel=8 ignore_loglevel maphone.test}/" a30.dts
 		dtc -q -I dts -O dtb -o a30.dtb a30.dts
 		cat arch/arm/boot/zImage a30.dtb >payload; truncate -s %4096 payload
-		arm-linux-gnueabihf-gcc -nostdlib -static -DWATCHDOG_SECONDS=30 \
+		arm-linux-gnueabihf-gcc -nostdlib -static -DWATCHDOG_SECONDS=30 $COLD_USB \
 			-DSTOCK_DTB_OFFSET=$((4096 + $(stat -c %s payload))) \
 			-Wl,-Ttext=0 -Wl,--build-id=none -o launcher.elf /w/kernel/launcher.S
 		arm-linux-gnueabihf-objcopy -O binary launcher.elf launcher.bin
