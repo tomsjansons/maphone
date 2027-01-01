@@ -28,8 +28,7 @@
 	};
 
 	/* Can also reset the radio block's processor */
-	watchdog: watchdog@10007000 {
-		compatible = "mediatek,mt6580-wdt", "mediatek,mt6589-wdt";
+	watchdog@10007000 {
 		#reset-cells = <1>;
 	};
 

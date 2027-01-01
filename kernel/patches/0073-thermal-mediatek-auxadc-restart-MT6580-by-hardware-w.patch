@@ -1,0 +1,183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 15:33:54 +0200
+Subject: [PATCH] thermal: mediatek: auxadc: restart MT6580 by hardware when
+ too hot
+
+The thermal controller can compare each sample with a limit by itself and
+have the watchdog restart the chip. That works while the kernel hangs, when
+a critical trip point doesn't. Use it if the thermal zone has a "hot" trip
+point.
+
+The vendor's kernel only compares the first sensor. Bits 17:16 of PROTCTL
+can also choose the hottest of the three, as in LVTS, which a Blackview A30
+confirmed: with any one of the sensors replaced by an input that reads low,
+the chip restarted, and with none it didn't.
+
+A sensor that reads nonsense would restart the chip again and again. So wait
+until all of them give believable readings well below the limit. That also
+covers the time after power on, when there are no readings yet.
+---
+ drivers/thermal/mediatek/auxadc_thermal.c | 79 +++++++++++++++++++++++
+ 1 file changed, 79 insertions(+)
+
+diff --git a/drivers/thermal/mediatek/auxadc_thermal.c b/drivers/thermal/mediatek/auxadc_thermal.c
+index be68cc8..2ccaacb 100644
+--- a/drivers/thermal/mediatek/auxadc_thermal.c
++++ b/drivers/thermal/mediatek/auxadc_thermal.c
+@@ -37,6 +37,7 @@
+ #define TEMP_MONCTL0		0x000
+ #define TEMP_MONCTL1		0x004
+ #define TEMP_MONCTL2		0x008
++#define TEMP_MONINT		0x00c
+ #define TEMP_MONIDET0		0x014
+ #define TEMP_MONIDET1		0x018
+ #define TEMP_MSRCTL0		0x038
+@@ -64,6 +65,9 @@
+ #define TEMP_MSR2		0x098
+ #define TEMP_MSR3		0x0B8
+ 
++#define TEMP_PROTCTL		0x0c0
++#define TEMP_PROTTC		0x0cc
++
+ #define TEMP_SPARE0		0x0f0
+ 
+ #define TEMP_ADCPNP0_1          0x148
+@@ -84,6 +88,9 @@
+ 
+ #define TEMP_AHBPOLL_ADC_POLL_INTERVAL(x)	(x)
+ 
++#define TEMP_MONINT_PROT_HOT			BIT(31)
++#define TEMP_PROTCTL_HOTTEST			BIT(16)
++
+ #define TEMP_ADCWRITECTRL_ADC_PNP_WRITE		BIT(0)
+ #define TEMP_ADCWRITECTRL_ADC_MUX_WRITE		BIT(1)
+ 
+@@ -139,6 +146,9 @@
+ #define MT8173_TEMP_MIN		-20000
+ #define MT8173_TEMP_MAX		150000
+ 
++/* Don't arm the restart by hardware if it is almost that hot already */
++#define MTK_THERMAL_RESET_MARGIN	10000
++
+ /*
+  * Layout of the fuses providing the calibration data
+  * These macros could be used for MT8183, MT8173, MT2701, MT2712 and MT6580.
+@@ -347,6 +357,7 @@ struct mtk_thermal_data {
+ 	u32 apmixed_buffer_ctl_reg;
+ 	u32 apmixed_buffer_ctl_mask;
+ 	u32 apmixed_buffer_ctl_set;
++	bool has_reset;	/* can ask the watchdog for a restart when too hot */
+ };
+ 
+ struct mtk_thermal {
+@@ -369,6 +380,10 @@ struct mtk_thermal {
+ 	const struct mtk_thermal_data *conf;
+ 	struct mtk_thermal_bank banks[MAX_NUM_ZONES];
+ 
++	/* Restart by hardware, see mtk_thermal_arm_reset() */
++	int reset_temp;
++	bool reset_armed;
++
+ 	int (*raw_to_mcelsius)(struct mtk_thermal *mt, int sensno, s32 raw);
+ };
+ 
+@@ -610,6 +625,7 @@ static const struct mtk_thermal_data mt6580_thermal_data = {
+ 	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON0,
+ 	.apmixed_buffer_ctl_mask = (u32) ~GENMASK(7, 6),
+ 	.apmixed_buffer_ctl_set = 0,
++	.has_reset = true,
+ };
+ 
+ /*
+@@ -915,6 +931,59 @@ static int mtk_thermal_bank_temperature(struct mtk_thermal_bank *bank)
+ 	return max;
+ }
+ 
++/**
++ * mtk_thermal_arm_reset - let the hardware restart the chip when it is too hot
++ * @bank:	The bank, which the caller has selected
++ *
++ * From here on the thermal controller compares each new sample by itself, and
++ * the watchdog restarts the chip, also if no core runs any more.
++ *
++ * A sensor that reads nonsense would do the same, again after each restart. So
++ * only arm once all sensors give believable readings that are well below the
++ * limit. Right after power on they don't.
++ */
++static void mtk_thermal_arm_reset(struct mtk_thermal_bank *bank)
++{
++	struct mtk_thermal *mt = bank->mt;
++	const struct thermal_bank_cfg *cfg = &mt->conf->bank_data[bank->id];
++	u32 raw, limit = 0;
++	int i, temp;
++
++	for (i = 0; i < cfg->num_sensors; i++) {
++		raw = readl(mt->thermal_base + mt->conf->msr[i]);
++		temp = mt->raw_to_mcelsius(mt, cfg->sensors[i], raw);
++		if (!mtk_thermal_temp_is_valid(temp) ||
++		    temp > mt->reset_temp - MTK_THERMAL_RESET_MARGIN)
++			return;
++
++		/*
++		 * Hotter means a lower reading. There is one limit for all
++		 * sensors: take the one that is reached first.
++		 */
++		raw = 0xfff;
++		while (raw && mt->raw_to_mcelsius(mt, cfg->sensors[i], raw) < mt->reset_temp)
++			raw--;
++		limit = max(limit, raw);
++	}
++
++	writel(TEMP_PROTCTL_HOTTEST, mt->thermal_base + TEMP_PROTCTL);
++	writel(limit, mt->thermal_base + TEMP_PROTTC);
++	writel(TEMP_MONINT_PROT_HOT, mt->thermal_base + TEMP_MONINT);
++	mt->reset_armed = true;
++	dev_info(mt->dev, "restart by hardware at %d degrees, reading %u\n",
++		 mt->reset_temp / 1000, limit);
++}
++
++static int mtk_thermal_get_reset_temp(struct thermal_trip *trip, void *data)
++{
++	struct mtk_thermal *mt = data;
++
++	if (trip->type == THERMAL_TRIP_HOT)
++		mt->reset_temp = trip->temperature;
++
++	return 0;
++}
++
+ static int mtk_read_temp(struct thermal_zone_device *tz, int *temperature)
+ {
+ 	struct mtk_thermal *mt = thermal_zone_device_priv(tz);
+@@ -927,6 +996,8 @@ static int mtk_read_temp(struct thermal_zone_device *tz, int *temperature)
+ 		mtk_thermal_get_bank(bank);
+ 
+ 		tempmax = max(tempmax, mtk_thermal_bank_temperature(bank));
++		if (mt->reset_temp && !mt->reset_armed)
++			mtk_thermal_arm_reset(bank);
+ 
+ 		mtk_thermal_put_bank(bank);
+ 	}
+@@ -956,6 +1027,10 @@ static void mtk_thermal_init_bank(struct mtk_thermal *mt, int num,
+ 
+ 	mtk_thermal_get_bank(bank);
+ 
++	/* no restart by hardware before there are readings */
++	if (conf->has_reset)
++		writel(0, controller_base + TEMP_MONINT);
++
+ 	/* bus clock 66M counting unit is 12 * 15.15ns * 256 = 46.540us */
+ 	writel(TEMP_MONCTL1_PERIOD_UNIT(12), controller_base + TEMP_MONCTL1);
+ 
+@@ -1390,6 +1465,10 @@ static int mtk_thermal_probe(struct platform_device *pdev)
+ 	if (IS_ERR(tzdev))
+ 		return PTR_ERR(tzdev);
+ 
++	/* A "hot" trip point is where the hardware restarts the chip */
++	if (mt->conf->has_reset)
++		thermal_zone_for_each_trip(tzdev, mtk_thermal_get_reset_temp, mt);
++
+ 	ret = devm_thermal_add_hwmon_sysfs(&pdev->dev, tzdev);
+ 	if (ret)
+ 		dev_warn(&pdev->dev, "error in thermal_add_hwmon_sysfs");

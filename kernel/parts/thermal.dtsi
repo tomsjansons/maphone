@@ -1,7 +1,6 @@
 /* The processor's temperature. Needs clocks.dtsi before it.
  *
- * The limits are this phone's own, from /vendor/etc/.tp/thermal.conf. Android also
- * restarts at 117 degrees through the watchdog, in case the shutdown didn't work. */
+ * The limits are this phone's own, from /vendor/etc/.tp/thermal.conf. */
 
 / {
 	efuse@10009000 {
@@ -56,6 +55,14 @@
 					temperature = <100000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+
+				/* If that didn't work, the chip restarts by itself: the
+				 * thermal controller compares, and asks the watchdog. */
+				hardware-restart {
+					temperature = <117000>;
+					hysteresis = <0>;
+					type = "hot";
 				};
 			};
 		};

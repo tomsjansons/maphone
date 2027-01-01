@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 15:33:54 +0200
+Subject: [PATCH] watchdog: mtk_wdt: let MT6580's thermal controller restart
+ the chip
+
+The thermal controller can ask the watchdog for a restart when the chip is
+too hot. After power on the watchdog ignores that. Let it, as the vendor's
+kernel does. Nothing asks before the thermal driver has set a limit.
+---
+ drivers/watchdog/mtk_wdt.c | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
+index 459db4e..fdd0e53 100644
+--- a/drivers/watchdog/mtk_wdt.c
++++ b/drivers/watchdog/mtk_wdt.c
+@@ -60,6 +60,12 @@
+ #define WDT_SWRST		0x14
+ #define WDT_SWRST_KEY		0x1209
+ 
++#define WDT_REQ_MODE		0x30
++#define WDT_REQ_MODE_KEY	0x33000000
++#define WDT_REQ_IRQ_EN		0x34
++#define WDT_REQ_IRQ_EN_KEY	0x44000000
++#define WDT_REQ_THERMAL		BIT(18)
++
+ #define WDT_SWSYSRST		0x18U
+ #define WDT_SWSYS_RST_KEY	0x88000000
+ 
+@@ -91,6 +97,7 @@ struct mtk_wdt_data {
+ 	const u8 *toprgu_sw_rst_tb;
+ 	const int toprgu_sw_rst_num;
+ 	const bool has_swsysrst_en;
++	const bool has_thermal_req;
+ };
+ 
+ static const struct mtk_wdt_data mt2712_data = {
+@@ -99,6 +106,7 @@ static const struct mtk_wdt_data mt2712_data = {
+ 
+ static const struct mtk_wdt_data mt6580_data = {
+ 	.toprgu_sw_rst_num = MT6580_TOPRGU_SW_RST_NUM,
++	.has_thermal_req = true,
+ };
+ 
+ static const struct mtk_wdt_data mt6589_data = {
+@@ -396,6 +404,23 @@ static void mtk_wdt_init(struct watchdog_device *wdt_dev)
+ 	}
+ }
+ 
++/*
++ * The thermal controller can ask for a restart, which the watchdog ignores after
++ * power on. Let it, and make sure it isn't just an interrupt: nobody would handle
++ * that when the kernel hangs.
++ */
++static void mtk_wdt_allow_thermal_reset(struct mtk_wdt_dev *mtk_wdt)
++{
++	void __iomem *wdt_base = mtk_wdt->wdt_base;
++	u32 reg;
++
++	reg = readl(wdt_base + WDT_REQ_IRQ_EN) & ~WDT_REQ_THERMAL;
++	writel(reg | WDT_REQ_IRQ_EN_KEY, wdt_base + WDT_REQ_IRQ_EN);
++
++	reg = readl(wdt_base + WDT_REQ_MODE) | WDT_REQ_THERMAL;
++	writel(reg | WDT_REQ_MODE_KEY, wdt_base + WDT_REQ_MODE);
++}
++
+ static int mtk_wdt_set_pretimeout(struct watchdog_device *wdd,
+ 				  unsigned int timeout)
+ {
+@@ -550,6 +575,8 @@ static int mtk_wdt_probe(struct platform_device *pdev)
+ 		mtk_wdt->toprgu_sw_rst_num = wdt_data->toprgu_sw_rst_num;
+ 		mtk_wdt->toprgu_sw_rst_tb = wdt_data->toprgu_sw_rst_tb;
+ 		mtk_wdt->has_swsysrst_en = wdt_data->has_swsysrst_en;
++		if (wdt_data->has_thermal_req)
++			mtk_wdt_allow_thermal_reset(mtk_wdt);
+ 
+ 		err = toprgu_register_reset_controller(pdev,
+ 						       wdt_data->toprgu_sw_rst_num);
