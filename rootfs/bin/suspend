@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sleep until the Power button, plugging in the charger or an alarm wakes the phone.
+# Sleep until the Power button, the cable (in or out) or an alarm wakes the phone.
 # Usage: suspend [SECONDS]
 #
 # SECONDS sets the alarm. With a cable in it is needed: USB goes off, so nobody could

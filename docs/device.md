@@ -439,6 +439,74 @@ resistor is only known from the vendor's code. The total is not known, only diff
 
 `src/cpuspeed.c` measures the speed a core really has, see [build.md](build.md).
 
+## Sleep
+"Suspend to idle": programs are frozen, every device is switched off, and the four cores wait
+with their clock stopped. Memory stays on, so everything is still there afterwards.
+
+| | |
+|---|---|
+| Go to sleep | `suspend`, or `suspend 600` to wake after 10 minutes at the latest |
+| By itself | `echo 60 >/etc/autosleep`: 60 seconds after the screen went off. 0, as it starts, is never. To keep it, change `rootfs/etc/autosleep` and build again |
+| What wakes it | Power button, plugging the cable in or out, an alarm (`/sys/class/rtc/rtc0/wakealarm`). Not the volume buttons, touch or a headset |
+| The alarm | Is a time on the power chip's clock. Setting that clock later moves the alarm: an hour forward rings it an hour early |
+| With a cable in | `autosleep` never sleeps, `suspend` only with a number of seconds: USB is off, so the laptop can't wake it |
+| Waking | About 0.3 seconds. USB needs up to 2 more until the shell is back |
+
+- **Charging stops.** The power chip only charges while the charger driver looks after it every
+  second, and we don't want it to go on alone. Plugging in the cable wakes the phone, and it charges.
+- **Music** goes on where it was. `autosleep` waits until the sound is over.
+- **The restart at 117 °C is off while asleep**, because the sensors are. It is on again
+  by the time programs run, with the same limit.
+- **The watchdog stays on.** The kernel feeds it, but only once all devices sleep and before the first
+  one wakes. A driver that hangs on the way, or a core that hangs while asleep, restarts the phone into our
+  system within about 30 seconds. So does a hang while waking.
+- **If a device refuses**, everything wakes again and the phone goes on as before. `suspend` tries three
+  times and then says so. If a button or the cable ended the attempt, it doesn't try again.
+- `/sys/power/mem_sleep` only has `s2idle`, so `mem` and `freeze` in `/sys/power/state` are the same.
+
+### Current while asleep
+**About 43 mA, somewhere between 35 and 55.** From full that is roughly two days (40 to 60 hours) with the
+vendor's 2130 mAh. Awake with the screen off it is about 27 mA more, so roughly 30 hours.
+
+- **The difference to awake is measured well:** 27.1 ± 0.2 mA less than idle with the screen off and no USB
+  connection, and 32.0 ± 0.2 less than with one. Asleep and awake in turns, charging stopped.
+- **The total is an estimate.** The phone slept 40 minutes, charged for 20 with a known current, and slept
+  another 40. The battery fell by 24 mV an hour asleep, and the charge lifted it by 29 to 36 mV. The
+  vendor's table for the battery gives 45 mA for the same fall. Both use numbers we can't check: the
+  charger's sense resistor and the battery's real capacity, after eight years.
+- **All of it with the cable in** and charging stopped. Only a night without the cable shows the real value.
+
+
+What was found on the way, each measured by sleeping with and without it in turns:
+
+| Change | Saves |
+|---|---|
+| Modem off. The bootloader leaves its power on | 1.8 ± 0.2 mA, also awake |
+| Memory controller, buses and USB slow down when idle | 0.7 ± 0.1 mA, 4.4 ± 0.5 awake |
+| Buses and processor at 26 MHz, ARMPLL off | 2.7 ± 0.1 mA |
+| UNIVPLL off. The bus to the power chip has to be on 26 MHz then, which it is from the start | 1.5 ± 0.1 mA |
+| MAINPLL off | nothing, so it stays on |
+| Supplies of USB, touch and the panel off | 0.1 mA at most, so they stay on |
+
+| Register | |
+|---|---|
+| `0x1000000c` | Memory controller slows down when idle: `0x08001f8c`, then the same with bit 0 |
+| `0x10000028`, bits 27:26, 11:10 | The same for peripherals and the main bus. `0x1000002c`: how long they wait first, and bit 0 for USB |
+| `0x10006284` | The modem's power. Protect the bus first, bits 7, 6, 3 and 2 of `0x10001220` |
+| PMIC `0x160`, `0x166` | Interrupts that are on. While asleep only 5 (Power), 10 (cable) and 20 (alarm) |
+| PMIC `0x02`, bits 7:4 | Voltage above which a charger is refused. Set to 0 the chip reports "cable out", and back at 10 "cable in". Good for tests without hands |
+
+### The deeper sleep
+What is left is mostly a guess: memory and its own PLL, the power of four waiting cores, and a
+core voltage of 1.15 V. The vendor switches nearly all of that off, in suspend to RAM. We don't, as
+it needs the same things as the vendor's [idle states](#idle):
+- switching off three cores and then the last one, with calls to the secure monitor,
+- the vendor's program for the SPM, which puts memory into self-refresh and stops the 26 MHz crystal. It
+  isn't ours to publish, and would have to come out of the stock kernel,
+- a lower core voltage while asleep, which our rule about voltages forbids.
+
+It is neither small nor safe: a mistake is a phone that doesn't wake up.
+
 ## Graphics chip
 Mali-400 MP2, driven by Linux's `lima`. How to try it: [gpu.md](gpu.md).
 

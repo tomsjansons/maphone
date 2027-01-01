@@ -672,3 +672,53 @@
   Not provoked. The charger's check for a frozen ADC, added earlier, was reviewed too. Known
   gap: it only looks while charging. If the ADC freezes with a full battery, the phone may
   not start charging again. It can't overcharge that way.
+
+### Sleep on Linux 7.4
+- New: 16 patches (0074 to 0089), the commands `suspend` and `autosleep`, and the setting
+  `/etc/autosleep`, which is off. How to use it: [device.md](device.md#sleep).
+- All tests ran with the cable in. What needs a finger or no cable is in
+  [drivers.md](drivers.md#waiting-for-the-user).
+- **Found and fixed on the way,** each seen on the phone:
+  - the read-only eMMC refused to sleep, and with it the whole phone,
+  - the watchdog stopped first and started last, so a driver that hung would have left a dead phone,
+  - the network over USB went on sending into a switched off controller,
+  - waking lit a screen that had been off,
+  - a short press of Power was lost, as the button is released before the driver looks,
+  - volume buttons and headphones would have woken it too.
+- **200 sleeps in a row, no failure**, up to 4 seconds each, half of them through `suspend` with the screen
+  off. The alarm woke it every time. After each one: USB back within 2 seconds, clock right,
+  8 MB from the eMMC right, temperature read and charging. After every tenth, pictures from the
+  graphics chip right to the pixel. Then the picture on the screen, sensors, sound, torch, four
+  cores and 400 MB from the eMMC were right, and 50 seconds of load on everything. Touch and buttons
+  only as far as their drivers go: nobody touched the phone.
+- Falling asleep takes 0.12 seconds and waking 0.34, until programs run.
+- **60 minutes asleep**, before the review: clock 0.05 seconds off before and after, everything worked.
+  After it 30 minutes, woken on time: clock 0.02 seconds off, everything worked.
+- **While something runs**: music goes on with 0 gaps, pictures from the graphics chip are right to the
+  pixel, and the network goes on after USB is back. With the screen off before, it stays off.
+- **Made-up signals:** plugging the cable in or out wakes it. Power switches the screen on, 3 of 3
+  times, and after an alarm it stays off, 3 of 3. The made-up press doesn't wake by itself, as it
+  begins behind the power chip's interrupt. The alarm comes through the same interrupt and does wake it.
+- **Broken on purpose.** A driver that refuses: everything wakes and works. Seconds until the watchdog's restart:
+
+  | Hang | Seconds |
+  |---|---|
+  | While falling asleep | 31 |
+  | Just before the cores stop | 33 |
+  | A core while asleep | 29 to 35 |
+  | While waking, with 5 to 8 seconds asleep | 38 to 41 |
+
+  Our system was back 12 to 13 seconds later each time.
+- **Current:** the table is in [device.md](device.md#current-while-asleep). Each change was measured
+  by sleeping with and without it in turns.
+- **With the slower idle clocks**, awake: 170 seconds of eMMC, graphics, memory, network and sound at once, no
+  errors, 48.6 °C.
+- **After the review:** the bus to the power chip no longer depends on UNIVPLL, which now stops in the vendor's
+  order. It was on 26 MHz before too, so nothing was wrong. `suspend` doesn't try again after a button or the
+  cable. The charger shows only complete measurements. Not provoked: a temperature clock or a
+  USB PHY that fails to start after waking.
+- For these tests only: a driver that makes up signals and hangs and changes registers during a sleep, and a
+  switch to stop charging.
+- The 200 sleeps ran on the final code plus that test driver. The 30 minutes, and music across a sleep,
+  ran on an image of exactly the committed code. The finished image slept once and woke, and `autosleep` left it
+  awake with the cable in. The emulator test passes, no warnings with `W=1`.
