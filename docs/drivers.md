@@ -18,8 +18,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 7 | Flashlight | done |
 | 8 | SD card slot | done, needs a card to test |
 | 9 | Processor speed control and idle | done up to 1001 MHz |
-| 10 | Real screen driver: off, on, sleep | working |
-| 11 | Graphics chip (Mali-400, `lima`) | |
+| 10 | Real screen driver: off, on, sleep | done |
+| 11 | Graphics chip (Mali-400, `lima`) | working |
 | 12 | Sound: speaker, microphone, headset | |
 | 13 | Wi-Fi, then Bluetooth, GPS and FM radio | |
 | 14 | USB host, for plugging in devices | |
@@ -179,3 +179,6 @@ Steps that need hands on the phone. Nothing else waits for these.
 - **Faster processor, a decision:** 1300 MHz instead of 1001 needs 1.31 V instead of 1.15 V on a
   supply that the whole chip shares. Android does that. It means more heat and a good deal of
   work, see [device.md](device.md#more-than-1001-mhz). Not recommended for now.
+- **Power button and screen:** press Power briefly, then for about a second, a few times each:
+  every press must switch the screen off or on once. With the screen off, the volume buttons
+  must not wake it. Look for flicker when it comes on, which the webcam can't show.

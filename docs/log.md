@@ -513,3 +513,8 @@
 - Four cores, sensors, charging, network, eMMC (`boot` matches the backup), memory size, and the
   drivers for touch and buttons work. No new errors in `dmesg`. Both emulator tests pass.
   The kernel grew by 150 KB to 1928 KB.
+- The review compared all 23 panel commands with the stock kernel: the same, byte for byte. It
+  feared that keys wake the screen and that it goes dark after 10 minutes. Neither applies:
+  `tap` puts the console in graphics mode, and `consoleblank` is 0.
+- Known, and only a matter for other MediaTek chips: patch 48 touches the display before
+  switching on its power domain. Fix that before offering it to Linux.
