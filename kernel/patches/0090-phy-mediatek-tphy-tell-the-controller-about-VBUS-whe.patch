@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 23:38:45 +0200
+Subject: [PATCH] phy: mediatek: tphy: tell the controller about VBUS where the
+ PHY can't
+
+In device mode the driver sets the values for "VBUS is valid", but not the bits that make
+them count. Without those the PHY measures VBUS itself. On the Blackview A30 it never sees
+any. USB only worked because the bootloader had set the bits, which it does only if it
+starts with a cable plugged in. After a start without one, the phone never appeared on USB.
+
+Add a property that forces the values, as the vendor's driver does.
+---
+ .../bindings/phy/mediatek,tphy.yaml           |  6 ++++++
+ drivers/phy/mediatek/phy-mtk-tphy.c           | 21 +++++++++++++++++++
+ 2 files changed, 27 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/phy/mediatek,tphy.yaml b/Documentation/devicetree/bindings/phy/mediatek,tphy.yaml
+index 8b240cf..6f23d8a 100644
+--- a/Documentation/devicetree/bindings/phy/mediatek,tphy.yaml
++++ b/Documentation/devicetree/bindings/phy/mediatek,tphy.yaml
+@@ -197,6 +197,12 @@ patternProperties:
+           - const: rx_imp
+           - const: tx_imp
+ 
++      mediatek,force-vbus:
++        description:
++          Tell the controller that VBUS is there whenever the PHY is on, for a
++          USB2 port in device mode whose PHY can't measure it.
++        type: boolean
++
+       # The following optional vendor properties are only for debug or HQA test
+       mediatek,eye-src:
+         description:
+diff --git a/drivers/phy/mediatek/phy-mtk-tphy.c b/drivers/phy/mediatek/phy-mtk-tphy.c
+index 22273a4..0b921f6 100644
+--- a/drivers/phy/mediatek/phy-mtk-tphy.c
++++ b/drivers/phy/mediatek/phy-mtk-tphy.c
+@@ -111,9 +111,17 @@
+ 
+ #define U3P_U2PHYDTM1		0x06C
+ #define P2C_RG_UART_EN			BIT(16)
++#define P2C_FORCE_VBUSVALID		BIT(13)
++#define P2C_FORCE_SESSEND		BIT(12)
++#define P2C_FORCE_BVALID		BIT(11)
++#define P2C_FORCE_AVALID		BIT(10)
++#define P2C_FORCE_VBUS_MASK \
++		(P2C_FORCE_VBUSVALID | P2C_FORCE_SESSEND | \
++		P2C_FORCE_BVALID | P2C_FORCE_AVALID)
+ #define P2C_FORCE_IDDIG		BIT(9)
+ #define P2C_RG_VBUSVALID		BIT(5)
+ #define P2C_RG_SESSEND			BIT(4)
++#define P2C_RG_BVALID			BIT(3)
+ #define P2C_RG_AVALID			BIT(2)
+ #define P2C_RG_IDDIG			BIT(1)
+ 
+@@ -333,6 +341,7 @@ struct mtk_phy_instance {
+ 	int discth;
+ 	int pre_emphasis;
+ 	bool bc12_en;
++	bool force_vbus;
+ 	bool type_force_mode;
+ };
+ 
+@@ -878,6 +887,14 @@ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
+ 
+ 	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_SESSEND);
+ 
++	/*
++	 * The values above only count if they are forced. Otherwise the PHY measures VBUS,
++	 * which takes a board where it can.
++	 */
++	if (instance->force_vbus)
++		mtk_phy_set_bits(com + U3P_U2PHYDTM1,
++				 P2C_RG_BVALID | P2C_FORCE_VBUS_MASK);
++
+ 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
+ 		mtk_phy_set_bits(com + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
+ 
+@@ -898,6 +915,9 @@ static void u2_phy_instance_power_off(struct mtk_tphy *tphy,
+ 
+ 	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
+ 
++	if (instance->force_vbus)
++		mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_BVALID);
++
+ 	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_SESSEND);
+ 
+ 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
+@@ -1133,6 +1153,7 @@ static void phy_parse_property(struct mtk_tphy *tphy,
+ 		return;
+ 
+ 	instance->bc12_en = device_property_read_bool(dev, "mediatek,bc12");
++	instance->force_vbus = device_property_read_bool(dev, "mediatek,force-vbus");
+ 	device_property_read_u32(dev, "mediatek,eye-src",
+ 				 &instance->eye_src);
+ 	device_property_read_u32(dev, "mediatek,eye-vrt",

@@ -728,6 +728,21 @@
   image with suspend. Ping, DNS and a download of 10 MB in 1.5 seconds worked. Afterwards the
   laptop's forwarding and firewall were as before.
 
+### Tests by hand
+With the user, on the images with suspend:
+- **Sleep without the cable:** a short press, a long press and plugging in the cable each woke the phone at
+  once, with the screen on after the presses. Volume buttons and touching did not. Sleeping by itself
+  is now on.
+- **Touch:** taps, lines and two fingers. A finger at rest for 14 seconds gave 60 reports a second without a gap, and
+  none after it was lifted.
+- **Sensors:** all five positions were named rightly, with 8.9 to 10.4 m/s2. A lamp gave 10,000 lux instead of 2. A
+  finger next to the earpiece gave 470, against 5 before.
+- **Power off** without the cable works, and so does starting without it. But then USB never came up when
+  the cable was plugged in. Cause: nothing told the USB controller that there is power on the cable, see
+  [device.md](device.md#network-over-usb). Reproduced with `COLD_USB=1`: nothing in 90 seconds without
+  the fix, up after 10 seconds with it. Then tried again by hand: USB came up as soon as the cable was in.
+- **Holding Power** with the screen on restarts the phone after several seconds, back to our system.
+
 ### A plan for maphOS
 - New: `roadmap/`, with a master plan and a file for each task. Only documents, no code, and nothing
   on the phone.

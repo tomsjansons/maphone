@@ -119,6 +119,7 @@
 			clocks = <&usb_clk>;
 			clock-names = "ref";
 			#phy-cells = <1>;
+			mediatek,force-vbus;	/* the bootloader only does that if the cable is in */
 			mediatek,eye-src = <4>;	/* skips a calibration that needs MT2701 registers */
 		};
 	};
