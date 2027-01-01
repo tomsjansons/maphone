@@ -7,6 +7,7 @@
 	aliases {
 		dsi0 = &dsi0;
 		rdma0 = &rdma0;
+		pwm0 = &backlight_pwm;
 	};
 
 	chosen {

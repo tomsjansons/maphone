@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 10:05:19 +0200
+Subject: [PATCH] clk: mediatek: mt6580: let the backlight's clock stop
+
+The backlight can be switched off now, together with the screen.
+---
+ drivers/clk/mediatek/clk-mt6580.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index cf4f275..30b591e 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -229,9 +229,9 @@ static const struct mtk_gate_regs top2_cg_regs = {
+ 		 &mtk_clk_gate_ops_setclr)
+ 
+ static const struct mtk_gate top_gates[] = {
+-	/* The backlight, which the bootloader leaves on. */
++	/* The backlight. The bootloader leaves it on, so it only stops when told to. */
+ 	GATE_MTK_FLAGS(CLK_TOP_PWM_MM, "pwm_mm", "pwm_mm_sel", &top0_cg_regs, 0,
+-		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL),
++		       &mtk_clk_gate_ops_setclr, CLK_IGNORE_UNUSED),
+ 	/*
+ 	 * The display's 26 MHz. Here a set bit means on. Left alone until a driver
+ 	 * uses it, like the MMSYS gates below.
