@@ -134,6 +134,63 @@ the laptop is probably blocking forwarded traffic.
 - All 30 `mmcblk0*` nodes are marked read-only. The battery charges
 - The Wi-Fi nodes (`stpwmt`, `wmtdetect`) are missing without Android's setup
 
+## Memory
+2 GB from `0x80000000` to the last address, in two halves that meet at `0xc0000000`. Our
+system: 2016 MB in `free`; Android: 1969 MB.
+
+| Area | Size | Who uses it | On our system |
+|---|---|---|---|
+| `0x83f00000` | 64 KB | Stock kernel's crash log (`ram_console`) | Free |
+| `0x83f10000` | 896 KB | Stock kernel's `pstore` | Our crash log in the first 64 KB, rest free |
+| `0x83ff0000` | 64 KB | Stock kernel's crash dump, which `lk` looks for | First 4 KB kept for our crash mark |
+| `0x84000000` | 1 MB | RAM disk, put there by `lk` | Free once unpacked |
+| `0x8e000000` | 84 KB | Device tree from `lk` | Free, we have our own |
+| `0xbf500000` | 11 MB | Three pictures from `lk`. The display reads them all the time | First 3 MB reserved, for the one we use. `kernel/launcher.S` switches the others off; the display's registers show they are |
+| `0xefa00000` | 4 MB | Secure monitor (TrustKernel's TEE) | **Reserved.** The memory controller refuses Linux |
+| `0xefe00000` | 2 MB | Probably for passing data to the secure monitor | Reserved, to be safe. Not protected |
+| `0xfffff000` | 4 KB | | Left out, see below |
+| Anywhere | 24 MB | Modem. The stock kernel picks the place | Not reserved: the modem is off |
+| Anywhere | 2 MB | Wi-Fi, Bluetooth, GPS. The same | Not reserved: they are off |
+
+- **Where this comes from:** `lk` writes what the preloader and it have reserved into the
+  device tree it hands over, at `0x8e000000`. We read that on the phone. There are only two
+  entries, the secure monitor and the pictures. The rest is from the stock device tree.
+- **Protection** is in the memory controller, from `0x10205160`. Area 0 is the secure
+  monitor's, and locked. Area 7 covers all memory and refuses two groups of hardware,
+  probably the modem's. Look there first when the modem or Wi-Fi can't reach its memory.
+- **Rest of the 2048 MB:** 16 MB for the kernel's list of pages, 9 MB reserved above, and
+  6 MB for the kernel and its tables.
+- **The last 4 KB:** with memory up to exactly 4 GB, Linux 7.4 rounds an address up to 0,
+  frees memory from there and crashes before it can log anything.
+- **DMA:** USB, storage and I2C reach all of it. 1400 MB from storage and 400 MB over the
+  network, both in memory together, arrived intact.
+
+`/proc/iomem`, memory only:
+
+```
+80000000-bf4fffff : System RAM
+  80008000-804fffff : Kernel code
+  80600000-806b585b : Kernel data
+bf500000-bf7595ff : simplefb
+bf800000-ef9fffff : System RAM
+f0000000-ffffefff : System RAM
+```
+
+**How the kernel reaches it.** A 32-bit kernel shares 4 GB of addresses with the running
+program.
+
+| | Memory used | Largest program | |
+|---|---|---|---|
+| 3 GB for programs, as before | 760 MB | 3 GB | |
+| The same with `HIGHMEM` | All | 3 GB | The kernel maps memory in and out as needed, and its own data must fit in 760 MB. Linux's developers want to drop it |
+| 2 GB each | 1792 MB | 2 GB | |
+| **1 GB for programs** (`VMSPLIT_1G`) | All | 1 GB (1008 MB) | Nothing to map. Starting a program copies a slightly larger table |
+
+We use the last one. Several programs together can still use everything. If one ever needs
+more than 1 GB, look for `VMSPLIT_2G_OPT` (1.75 GB for programs, all memory): proposed for
+ARM, not in Linux 7.4. Plans for `HIGHMEM`:
+[slides from 2025](https://lpc.events/event/19/contributions/2261/attachments/1823/3963/Highmem%20deprecation%20planning-1.pdf).
+
 ## Temperature
 | | |
 |---|---|
@@ -290,6 +347,9 @@ mode has not been tried.
   compiled data, so that is probably damaged too.
 - Both apps crash in a loop. Likely cause: flash losing charge while unpowered
   since about 2021. That is a guess.
+- `/system/usr/srec/en-US/pumpkin.mmap`, 7.7 MB of it from `0x31d3c000` in `system`, reads
+  differently from our backup. It gives the same every time, also on the 512 MB kernel.
+  The rest of the first 1400 MB matches. Not known which of the two is right.
 - Consequence: read important partitions twice and compare, and don't rely on
   the flash more than we need to.
 

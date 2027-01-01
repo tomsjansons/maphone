@@ -327,3 +327,28 @@
   driver now waits a second before it tries again. Otherwise a level interrupt would bring it
   back at once, for ever. Not provoked on the phone. `sensors`, four cores, and the touch,
   button and charging drivers work with the finished image.
+
+### All 2 GB of memory on Linux 7.4
+- Read the device tree that `lk` hands over, its own memory and the memory controller's
+  protection registers on the running phone, with a test image that has `/dev/mem`. They
+  agree with the disassembly of the preloader and `lk`. The map is in
+  [device.md](device.md#memory).
+- First try died before it could log. The new split alone, with 512 MB, worked. QEMU's
+  `vexpress-a15` has its memory at the same address and crashed the same way with 2 GB:
+  Linux can't handle memory that ends at exactly 4 GB. Leaving out the last 4 KB fixed it,
+  there and on the phone.
+- Started with 11 MB for the screen reserved (2008 MB in `free`), then 3 MB (2016 MB).
+- Wrote `src/memtest.c`. Zeros, ones, two mixed patterns, each place's own number, its
+  inverse, random and one moving bit: 1936 MB on four cores, no errors, 53 seconds, at
+  most 50 °C.
+- The same with 1792 MB, while the network moved 1.9 GB, storage 1.9 GB and the touch
+  controller was polled: no errors, no wrong checksums, no restart. The screen's memory had
+  the same checksum before and after.
+- The webcam shows the picture unchanged while memory is full.
+- Let the watchdog restart the phone with memory full, twice. The crash log was readable, up
+  to the last line. The second time nobody caught it, and our system was back after 15
+  seconds. An ordinary restart also took 15 seconds.
+- A checksum of `system` differed from the backup. It is one file, and the 512 MB kernel
+  reads the same, so memory isn't the cause. Noted under the known fault in `device.md`.
+- Both emulator tests pass. The kernel grew by less than 1 KB, to 1683 KB.
+- The finished image is on the phone.

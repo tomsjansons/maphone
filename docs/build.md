@@ -99,6 +99,16 @@ git -C build/linux format-patch --zero-commit -N --no-signature --abbrev=7 -o "$
 they differ. It never throws away your work. Never commit our patches inside
 `kernel/linux`: other clones could not download that commit.
 
+**The memory test.** Fills all memory a program can get, on four cores, in about a minute,
+and stops at 80 °C. It lists the addresses it used; the gaps are in use by others.
+
+```sh
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 -s -Wall -Wextra -o build/memtest src/memtest.c
+tools/venv/bin/python scripts/push_to_phone.py build/memtest /tmp/memtest
+tools/venv/bin/python scripts/run_on_phone.py '/tmp/memtest >/tmp/memtest.log 2>&1 &'
+tools/venv/bin/python scripts/run_on_phone.py 'cat /tmp/memtest.log'
+```
+
 **The Linux version.** Shown here for a made-up `v7.5`:
 
 ```sh

@@ -16,7 +16,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Touch | Works: ten taps, ten circles, up to the left edge |
 | Volume and Power buttons | Work: 13 of 13 presses counted, codes 115, 114 and 116 |
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
-| Memory | 512 of 2048 MB used, on purpose |
+| Memory | All of it: `free` shows 2016 MB, against 1969 under Android. Tested with eight patterns on four cores. One program can use about 1 GB. See [device.md](device.md#memory) |
 | Processor temperature | Works, calibrated: 37 °C idle, 50 °C after 90 seconds of full load. `/sys/class/thermal/thermal_zone0/temp`, in thousandths |
 | Accelerometer | Works: 10.0 m/s² at rest, notices the vibrator. Gravity points the right way for the one position tried |
 | Light | Works: 5 to 23 lux, following the brightness of a monitor in front of it |
