@@ -73,8 +73,7 @@ static bool model(const struct msdc_guard *g, const struct msdc_guard_cmd *c)
 	case 's':
 		if (c->arg / 16777216 != 3 || c->arg % 256 != 1)
 			return false;
-		return (index == 32 && value == 1 && armed) || (index == 33 && value < 2 && armed) ||
-		       (index == 175 && value == 1) || (index == 183 && value < 3) ||
+		return (index == 175 && value == 1) || (index == 183 && value < 3) ||
 		       (index == 185 && value < 2) || index == 187;
 	}
 	return false;
@@ -87,6 +86,8 @@ static bool model_request(const struct msdc_guard *g, const struct msdc_guard_cm
 		return false;
 	if (cmd->opcode != 18 && cmd->opcode != 25)
 		return !sbc && !stop;
+	if (cmd->opcode == 25 && !sbc)
+		return false;
 	return (sbc || stop) &&
 	       (!sbc || (sbc->opcode == 23 && model(g, sbc) && sbc->arg % 65536 == cmd->blocks)) &&
 	       (!stop || (stop->opcode == 12 && model(g, stop)));
@@ -175,8 +176,9 @@ static void limits(void)
 		struct msdc_guard_cmd count = {23, w[i].blocks & 0xffff}, stop = {12};
 
 		expect(msdc_guard_command_ok(&on, &c), w[i].ok, "CMD25", w[i].first, w[i].blocks);
-		expect(msdc_guard_request_ok(&on, NULL, &c, &stop), w[i].ok, "CMD25+12", w[i].first, w[i].blocks);
+		expect(msdc_guard_request_ok(&on, NULL, &c, &stop), false, "CMD25+12", w[i].first, w[i].blocks);
 		expect(msdc_guard_request_ok(&on, &count, &c, NULL), w[i].ok, "CMD23+25", w[i].first, w[i].blocks);
+		expect(msdc_guard_request_ok(&on, &count, &c, &stop), w[i].ok, "CMD23+25+12", w[i].first, w[i].blocks);
 		expect(msdc_guard_request_ok(&on, NULL, &c, NULL), false, "open CMD25", w[i].first, w[i].blocks);
 		count.arg++;
 		expect(msdc_guard_request_ok(&on, &count, &c, &stop), false, "wrong count", w[i].first, w[i].blocks);
@@ -234,16 +236,16 @@ static void limits(void)
 				expect(msdc_guard_command_ok(&on, &c), false, "forbidden", op, d);
 			}
 	}
-	/* SWITCH: all 2^26 arguments with the lower 26 bits, armed and not */
-	unsigned passed = 0, passed_ro = 0;
+	/* SWITCH: all 2^26 arguments with the lower 26 bits. The state doesn't matter */
+	unsigned passed = 0, cache = 0;
 	for (u32 arg = 0; arg < 1u << 26; arg++) {
-		const struct msdc_guard off = {0, 1, 1, 1};
+		bool ok = msdc_guard_switch_ok(arg);
 
-		passed += msdc_guard_switch_ok(&on, arg);
-		passed_ro += msdc_guard_switch_ok(&off, arg);
+		passed += ok;
+		cache += ok && ((arg >> 16 & 255) == 32 || (arg >> 16 & 255) == 33);
 	}
-	expect(passed == 1 + 2 + 1 + 3 + 2 + 256, true, "number of SWITCHes", passed, 0);
-	expect(passed_ro == 1 + 3 + 2 + 256, true, "number of SWITCHes, read only", passed_ro, 0);
+	expect(passed == 1 + 3 + 2 + 256, true, "number of SWITCHes", passed, 0);
+	expect(cache == 0, true, "SWITCHes of the write cache", cache, 0);
 }
 
 /* ---- 2. against the second set ---- */
@@ -302,7 +304,7 @@ static void compare(unsigned long rounds)
 
 /* ---- 3. the card ---- */
 struct card {
-	u8 area, cache;			/* area: 0 is the main one */
+	u8 area;			/* 0 is the main one */
 	bool sectors, damaged;
 	u32 erase_first, erase_last, count;
 };
@@ -319,22 +321,21 @@ static void obey(struct card *k, const struct msdc_guard_cmd *c, bool real_secto
 
 	k->count = 0;
 	switch (c->opcode) {
-	case 0: k->area = 0; k->cache = 0; if (c->arg) k->damaged = true; break;
+	case 0: k->area = 0; if (c->arg) k->damaged = true; break;
 	case 1: k->sectors = real_sectors; break;
 	case 6: {
 		u8 index = c->arg >> 16, value = c->arg >> 8, mode = c->arg >> 24 & 3;
 
 		if (!mode) break;
 		if (index == 179) k->area = value & 7;
-		else if (index == 33) k->cache = value;
-		else if (index != 32 && index != 175 && index != 183 && index != 185 && index != 187)
+		else if (index != 175 && index != 183 && index != 185 && index != 187)
 			k->damaged = true;
 		break;
 	}
 	case 23: k->count = c->arg & 0xffff; if (c->arg & 1u << 30) k->damaged = true; break;
 	case 24: touch(k, (u64)c->arg * unit, 512); break;
 	case 25:
-		if (n && n != c->blocks) k->damaged = true;
+		if (n != c->blocks) k->damaged = true;	/* 0: it wasn't told */
 		touch(k, (u64)c->arg * unit, (u64)c->blocks * c->blksz);
 		break;
 	case 35: k->erase_first = c->arg; break;

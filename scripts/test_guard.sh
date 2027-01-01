@@ -37,7 +37,9 @@ s/ \&\& sectors == GUARD_CARD_SECTORS//
 s/(ocr >> 30) == 3/(ocr >> 31) == 1/
 s/(ocr >> 30) == 3/(ocr >> 30) \& 1/
 s/opcode == 0 || opcode == 1 || opcode == 5/opcode == 1/
-s/case 33:/case 179: case 33:/
+s/case 175:/case 179: case 175:/
+s/case 175:/case 33: case 175:/
+s/case 175:/case 32: case 175:/
 s/case 175:/case 171: case 175:/
 s/case 175:/case 162: case 175:/
 s/return value == 1;/return true;/
@@ -59,6 +61,7 @@ s/return c->write \&\& c->blocks == 1 \&\&/return c->write \&\&/
 s/c->blocks <= 0xffff \&\& //
 s/if (cmd->opcode == 23)/if (0)/
 s/if (multi \&\& !sbc \&\& !stop)/if (0)/
+s/if (cmd->opcode == 25 \&\& !sbc)/if (0)/
 s/if (!multi \&\& (sbc || stop))/if (0)/
 s/sbc->opcode != 23 || //
 s/(sbc->arg \& 0xffff) != cmd->blocks/0/

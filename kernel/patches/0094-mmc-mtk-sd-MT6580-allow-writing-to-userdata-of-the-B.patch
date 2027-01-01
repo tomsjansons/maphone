@@ -5,7 +5,8 @@ Subject: [PATCH] mmc: mtk-sd: MT6580: allow writing to userdata of the
  Blackview A30
 
 The list of what may be sent is now in its own file, so that it can be tested on its
-own. New in it: writes inside userdata, and the switches for the card's write cache.
+own. New in it: writes inside userdata. The card's write cache stays off: the block layer learns
+only once whether there is one, but the guard would let it on later than that.
 Writing takes all of this: the device tree asks for it, the partition table on the
 phone is the one the limits come from, and since its last reset the card has said that
 its main area is selected and that it counts in sectors. Each command is looked at
@@ -14,9 +15,9 @@ twice: the whole request, and what goes into the controller's registers.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  drivers/mmc/host/Kconfig        |   1 +
- drivers/mmc/host/mtk-sd-guard.h | 226 +++++++++++++++++++++++
- drivers/mmc/host/mtk-sd.c       | 308 +++++++++++++++++++++++++-------
- 3 files changed, 467 insertions(+), 68 deletions(-)
+ drivers/mmc/host/mtk-sd-guard.h | 228 +++++++++++++++++++++++
+ drivers/mmc/host/mtk-sd.c       | 316 +++++++++++++++++++++++++-------
+ 3 files changed, 475 insertions(+), 70 deletions(-)
  create mode 100644 drivers/mmc/host/mtk-sd-guard.h
 
 diff --git a/drivers/mmc/host/Kconfig b/drivers/mmc/host/Kconfig
@@ -33,10 +34,10 @@ index 79bfc42..20351c2 100644
  	  If you have a machine with a integrated SD/MMC card reader, say Y or M here.
 diff --git a/drivers/mmc/host/mtk-sd-guard.h b/drivers/mmc/host/mtk-sd-guard.h
 new file mode 100644
-index 0000000..949004f
+index 0000000..c88799a
 --- /dev/null
 +++ b/drivers/mmc/host/mtk-sd-guard.h
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,228 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * What may be sent to the eMMC of the Blackview A30.
@@ -132,8 +133,11 @@ index 0000000..949004f
 +/*
 + * SWITCH changes one byte of the card's settings. All of these are forgotten at a
 + * reset. The argument is compared as a whole, so no other kind of access gets through.
++ *
++ * Not the write cache (33), ever: the block layer is told only once, at the start, whether
++ * there is something to flush. A cache that came on later would be lost in a restart.
 + */
-+static inline bool msdc_guard_switch_ok(const struct msdc_guard *g, u32 arg)
++static inline bool msdc_guard_switch_ok(u32 arg)
 +{
 +	u32 value = (arg >> 8) & 0xff;
 +
@@ -141,10 +145,6 @@ index 0000000..949004f
 +		return false;
 +
 +	switch ((arg >> 16) & 0xff) {
-+	case 32:	/* FLUSH_CACHE */
-+		return msdc_guard_may_write(g) && value == 1;
-+	case 33:	/* CACHE_CTRL */
-+		return msdc_guard_may_write(g) && value <= 1;
 +	case 175:	/* ERASE_GROUP_DEF: how erase groups are counted. We never erase */
 +		return value == 1;
 +	case 183:	/* BUS_WIDTH */
@@ -180,7 +180,7 @@ index 0000000..949004f
 +	case 10:	/* SEND_CID */
 +		return !data;
 +	case 6:		/* SWITCH */
-+		return !data && msdc_guard_switch_ok(g, c->arg);
++		return !data && msdc_guard_switch_ok(c->arg);
 +	case 8:		/* SEND_EXT_CSD */
 +		return c->read && c->blocks == 1;
 +	case 12:	/* STOP_TRANSMISSION. The low bits would interrupt a write... */
@@ -203,8 +203,9 @@ index 0000000..949004f
 +}
 +
 +/*
-+ * A whole request: maybe a block count, a command, maybe a stop. CMD25 needs one of the
-+ * two, and the count must be that of the data: it could not be left open.
++ * A whole request: maybe a block count, a command, maybe a stop. The count must be that
++ * of the data. CMD25 needs one, so that the card knows the length too and stops by itself.
++ * For CMD18 a stop will do.
 + */
 +static inline bool msdc_guard_request_ok(const struct msdc_guard *g,
 +					 const struct msdc_guard_cmd *sbc,
@@ -216,6 +217,8 @@ index 0000000..949004f
 +	if (!msdc_guard_command_ok(g, cmd))
 +		return false;
 +	if (cmd->opcode == 23)		/* only together with what it counts */
++		return false;
++	if (cmd->opcode == 25 && !sbc)
 +		return false;
 +	if (multi && !sbc && !stop)
 +		return false;
@@ -264,7 +267,7 @@ index 0000000..949004f
 +
 +#endif
 diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
-index c567d69..3b9bba1 100644
+index c567d69..0a260d1 100644
 --- a/drivers/mmc/host/mtk-sd.c
 +++ b/drivers/mmc/host/mtk-sd.c
 @@ -7,7 +7,9 @@
@@ -557,7 +560,7 @@ index c567d69..3b9bba1 100644
  	writel(rawcmd, host->base + SDC_CMD);
  }
  
-@@ -1526,72 +1734,11 @@ static void msdc_cmd_next(struct msdc_host *host,
+@@ -1526,74 +1734,17 @@ static void msdc_cmd_next(struct msdc_host *host,
  		msdc_start_data(host, cmd, cmd->data);
  }
  
@@ -627,11 +630,19 @@ index c567d69..3b9bba1 100644
 -	if (host->read_only && !msdc_request_only_reads(mrq)) {
 -		dev_info_ratelimited(host->dev, "read only: refused CMD%u 0x%08x\n",
 -				     mrq->cmd->opcode, mrq->cmd->arg);
+-		/* The MMC core takes this as "the card can't do that" */
+-		mrq->cmd->error = -EBADMSG;
 +	if (host->read_only && !msdc_guard_check(host, mrq)) {
- 		/* The MMC core takes this as "the card can't do that" */
- 		mrq->cmd->error = -EBADMSG;
++		/*
++		 * The MMC core takes EBADMSG as "the card can't do that". EROFS keeps the
++		 * block driver from trying again, which would only repeat the log.
++		 */
++		mrq->cmd->error = host->writing == MSDC_WRITING_LOG && mrq->data &&
++				  mrq->data->flags & MMC_DATA_WRITE ? -EROFS : -EBADMSG;
  		mmc_request_done(mmc, mrq);
-@@ -2235,6 +2382,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
+ 		return;
+ 	}
+@@ -2235,6 +2386,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
  	int ret;
  
  	msdc_set_buswidth(host, ios->bus_width);
@@ -640,7 +651,7 @@ index c567d69..3b9bba1 100644
  
  	/* Suspend/Resume will do power off/on */
  	switch (ios->power_mode) {
-@@ -2790,6 +2939,7 @@ static void msdc_hw_reset(struct mmc_host *mmc)
+@@ -2790,6 +2943,7 @@ static void msdc_hw_reset(struct mmc_host *mmc)
  {
  	struct msdc_host *host = mmc_priv(mmc);
  
@@ -648,7 +659,7 @@ index c567d69..3b9bba1 100644
  	sdr_set_bits(host->base + EMMC_IOCON, 1);
  	udelay(10); /* 10us is enough */
  	sdr_clr_bits(host->base + EMMC_IOCON, 1);
-@@ -2951,7 +3101,9 @@ static void msdc_cqe_post_disable(struct mmc_host *mmc)
+@@ -2951,7 +3105,9 @@ static void msdc_cqe_post_disable(struct mmc_host *mmc)
  	cqhci_writel(cq_host, reg, CQHCI_CFG);
  }
  
@@ -659,7 +670,7 @@ index c567d69..3b9bba1 100644
  static void msdc_init_card(struct mmc_host *mmc, struct mmc_card *card)
  {
  	struct msdc_host *host = mmc_priv(mmc);
-@@ -2968,6 +3120,7 @@ static const struct mmc_host_ops mt_msdc_ops = {
+@@ -2968,6 +3124,7 @@ static const struct mmc_host_ops mt_msdc_ops = {
  	.get_ro = mmc_gpio_get_ro,
  	.get_cd = msdc_get_cd,
  	.init_card = msdc_init_card,
@@ -667,7 +678,7 @@ index c567d69..3b9bba1 100644
  	.hs400_enhanced_strobe = msdc_hs400_enhanced_strobe,
  	.enable_sdio_irq = msdc_enable_sdio_irq,
  	.ack_sdio_irq = msdc_ack_sdio_irq,
-@@ -3095,6 +3248,23 @@ static bool msdc_may_write(struct msdc_host *host, const struct resource *res)
+@@ -3095,6 +3252,23 @@ static bool msdc_may_write(struct msdc_host *host, const struct resource *res)
  	       !(mmc->caps & MMC_CAP_NONREMOVABLE) && (mmc->caps2 & MMC_CAP2_NO_MMC);
  }
  
@@ -691,7 +702,7 @@ index c567d69..3b9bba1 100644
  static int msdc_drv_probe(struct platform_device *pdev)
  {
  	struct mmc_host *mmc;
-@@ -3201,6 +3371,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
+@@ -3201,6 +3375,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
  	}
  
  	host->dev = &pdev->dev;
@@ -699,7 +710,7 @@ index c567d69..3b9bba1 100644
  	host->src_clk_freq = clk_get_rate(host->src_clk);
  	/* Set host parameters to mmc */
  	mmc->ops = &mt_msdc_ops;
-@@ -3523,6 +3694,7 @@ static struct platform_driver mt_msdc_driver = {
+@@ -3523,6 +3698,7 @@ static struct platform_driver mt_msdc_driver = {
  	.remove = msdc_drv_remove,
  	.driver = {
  		.name = "mtk-msdc",

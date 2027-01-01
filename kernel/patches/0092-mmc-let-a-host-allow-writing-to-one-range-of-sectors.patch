@@ -10,14 +10,14 @@ can reach further than asked, and takes no raw commands from programs.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- drivers/mmc/core/block.c | 88 ++++++++++++++++++++++++++++++++++++++++
+ drivers/mmc/core/block.c | 94 ++++++++++++++++++++++++++++++++++++++++
  drivers/mmc/core/queue.c |  3 +-
  include/linux/mmc/card.h |  6 +++
- include/linux/mmc/host.h | 14 +++++++
- 4 files changed, 110 insertions(+), 1 deletion(-)
+ include/linux/mmc/host.h | 14 ++++++
+ 4 files changed, 116 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/mmc/core/block.c b/drivers/mmc/core/block.c
-index c03eb77..845110f 100644
+index c03eb77..a786842 100644
 --- a/drivers/mmc/core/block.c
 +++ b/drivers/mmc/core/block.c
 @@ -369,6 +369,46 @@ static const struct attribute_group *mmc_disk_attr_groups[] = {
@@ -108,7 +108,20 @@ index c03eb77..845110f 100644
  #ifdef CONFIG_COMPAT
  	.compat_ioctl		= mmc_blk_compat_ioctl,
  #endif
-@@ -2356,6 +2409,20 @@ enum mmc_issued mmc_blk_mq_issue_rq(struct mmc_queue *mq, struct request *req)
+@@ -1903,6 +1956,12 @@ static void mmc_blk_mq_rw_recovery(struct mmc_queue *mq, struct request *req)
+ 	if (brq->data.bytes_xfered)
+ 		return;
+ 
++	/* The host won't write at all. Neither a retry nor a reset would change that */
++	if (brq->cmd.error == -EROFS) {
++		mqrq->retries = MMC_NO_RETRIES;
++		return;
++	}
++
+ 	/* Reset before last retry */
+ 	if (mqrq->retries + 1 == MMC_MAX_RETRIES &&
+ 	    mmc_blk_reset(md, card->host, type))
+@@ -2356,6 +2415,20 @@ enum mmc_issued mmc_blk_mq_issue_rq(struct mmc_queue *mq, struct request *req)
  	struct mmc_host *host = card->host;
  	int ret;
  
@@ -129,7 +142,7 @@ index c03eb77..845110f 100644
  	ret = mmc_blk_part_switch(card, md->part_type);
  	if (ret)
  		return MMC_REQ_FAILED_TO_START;
-@@ -2518,6 +2585,9 @@ static struct mmc_blk_data *mmc_blk_alloc_req(struct mmc_card *card,
+@@ -2518,6 +2591,9 @@ static struct mmc_blk_data *mmc_blk_alloc_req(struct mmc_card *card,
  	 * and the write protect switch.
  	 */
  	md->read_only = mmc_blk_readonly(card);
@@ -139,7 +152,7 @@ index c03eb77..845110f 100644
  
  	if (mmc_host_can_cmd23(card->host) && mmc_card_can_cmd23(card))
  		md->flags |= MMC_BLK_CMD23;
-@@ -2551,6 +2621,8 @@ static struct mmc_blk_data *mmc_blk_alloc_req(struct mmc_card *card,
+@@ -2551,6 +2627,8 @@ static struct mmc_blk_data *mmc_blk_alloc_req(struct mmc_card *card,
  	md->disk->private_data = md;
  	md->parent = parent;
  	set_disk_ro(md->disk, md->read_only || default_ro);
@@ -148,7 +161,7 @@ index c03eb77..845110f 100644
  	if (area_type & MMC_BLK_DATA_AREA_RPMB)
  		md->disk->flags |= GENHD_FL_NO_PART;
  
-@@ -3200,6 +3272,21 @@ static void mmc_blk_rpmb_add(struct mmc_card *card)
+@@ -3200,6 +3278,21 @@ static void mmc_blk_rpmb_add(struct mmc_card *card)
  	}
  }
  
@@ -170,7 +183,7 @@ index c03eb77..845110f 100644
  static int mmc_blk_probe(struct mmc_card *card)
  {
  	struct mmc_blk_data *md;
-@@ -3221,6 +3308,7 @@ static int mmc_blk_probe(struct mmc_card *card)
+@@ -3221,6 +3314,7 @@ static int mmc_blk_probe(struct mmc_card *card)
  		return -ENOMEM;
  	}
  
