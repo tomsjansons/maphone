@@ -1,11 +1,17 @@
 #!/bin/sh
 # Switch the screen on or off. Without a word it changes over, as the Power button does.
 blank=/sys/class/graphics/fb0/blank
-read -r dark </sys/class/backlight/backlight/bl_power
+light=/sys/class/backlight/backlight/bl_power
+read -r dark <$light
 case $1 in
 on) dark=4 ;;
 off) dark=0 ;;
 "") ;;
 *) echo "usage: screen [on|off]" >&2; exit 1 ;;
 esac
-if [ "$dark" = 0 ]; then echo 4 >$blank; else echo 0 >$blank; fi
+if [ "$dark" = 0 ]; then want=4; else want=0; fi
+echo $want >$blank
+# A program that draws through DRM has the screen to itself, and the line above does
+# nothing. Then switch the light at least.
+read -r now <$light
+[ "$now" = $want ] || echo $want >$light
