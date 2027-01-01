@@ -19,7 +19,23 @@ pub struct Target {
 /// ```text
 /// Target { name: "world", run: world::fuzz, short_runs: 50_000 },
 /// ```
-pub const TARGETS: &[Target] = &[];
+pub const TARGETS: &[Target] = &[
+    Target {
+        name: "wire",
+        run: wire::fuzz,
+        short_runs: 10_000,
+    },
+    Target {
+        name: "device-api",
+        run: device_api::fuzz,
+        short_runs: 20_000,
+    },
+    Target {
+        name: "world",
+        run: world::fuzz,
+        short_runs: 10_000,
+    },
+];
 
 /// Small targets that the tests of this module use. Never part of a round.
 pub const EXAMPLES: &[Target] = examples::EXAMPLES;

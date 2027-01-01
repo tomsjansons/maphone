@@ -34,6 +34,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-api"
+version = "0.0.0"
+dependencies = [
+ "device-api",
+ "serde",
+ "serde_json",
+ "wire",
+]
+
+[[package]]
 name = "enumflags2"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -63,8 +73,11 @@ checksum = "0d1b9ec354a411fa7d951de8ee54c378126d56a67bb89840242de8472ee9322c"
 name = "fuzz"
 version = "0.0.0"
 dependencies = [
+ "device-api",
  "libfuzzer-sys",
  "serde_json",
+ "wire",
+ "world",
 ]
 
 [[package]]
@@ -128,6 +141,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "phone-api"
+version = "0.0.0"
+dependencies = [
+ "device-api",
+ "serde",
+ "serde_json",
+ "wire",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -158,6 +181,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]
@@ -198,6 +222,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "sim-api"
+version = "0.0.0"
+dependencies = [
+ "device-api",
+ "serde",
+ "serde_json",
+ "wire",
+]
 
 [[package]]
 name = "syn"
@@ -247,6 +281,28 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "wire"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wire",
+]
+
+[[package]]
+name = "world"
+version = "0.0.0"
+dependencies = [
+ "device-api",
+ "phone-api",
+ "serde",
+ "serde_json",
+ "sim-api",
+ "wire",
+ "world",
+]
 
 [[package]]
 name = "zmij"

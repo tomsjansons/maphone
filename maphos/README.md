@@ -65,8 +65,9 @@ an error. It never ends the program.
 - **A report** comes unasked. After connecting, the phone asks each device for its whole state, so a restarted phone finds
   a call that is going on. A missing device answers "missing".
 - **The device gives calls their numbers**, for both directions.
-- **Time:** every report carries `at`, milliseconds since the device started, which never go back. The time
-  of day is separate and can be set. Lengths of calls are counted with `at`.
+- **Time:** every answer and report carries `at`, milliseconds since the device started, which never go back. Lengths of calls
+  are counted with it. `at` and the alarm belong to the connection, so they are never missing, and the phone can always
+  give up waiting. The time of day is a device, separate, and can be set or missing.
 
 ### Made-up time
 The world owns it. With the clock `manual`, nothing moves until a command says so. With `real` the shell of
@@ -82,7 +83,18 @@ handled, and sleeping "long enough" isn't a way to do that.
 Each program counts, for each connection between programs, messages sent and messages **completely** handled, which
 means that everything caused by them has been sent. Asked with `counts`, it tells them. `sim` asks all programs,
 again and again. When two rounds in a row are the same, and everything sent has been handled, it is quiet.
-Connections to `sim` itself aren't counted. A connection that should exist but doesn't counts as not quiet.
+Connections to `sim` itself aren't counted, so neither is what `sim record` is told after `watch`.
+
+**Only `sim` knows which programs should be running**, and its list is the whole truth:
+- A program on the list that doesn't answer, a missing connection between two of them, or one that only one end knows, is
+  not quiet.
+- Connections to a program that isn't on the list are ignored, whether missing or left over. So it can be quiet after
+  the world was killed on purpose.
+
+**A program names the other end by its socket.** The phone is connected to `device`, and never learns that this is `world`.
+Who listens knows the name from the first line of who connects. `sim` has for each program the sockets it listens on,
+and so finds out who is meant. When a program was stopped, the others may notice it a moment after `sim` finds it quiet:
+wait for what they show then.
 
 Every command of `sim` ends when it is quiet, or fails after 5 real seconds and says who is busy.
 

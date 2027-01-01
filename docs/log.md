@@ -761,3 +761,20 @@ With the user, on the images with suspend:
 - After a review: the source can only be read from inside, except with `maphos/check cargo`. The laptop's `/etc/hosts` is no longer
   copied in. Ending `maphos/check` ends its container. A core with the feature `fuzz` that isn't listed fails a test.
   Fuzzing now finds 16-bit numbers, measured in [its README](../maphos/modules/fuzz/README.md#how-it-works).
+
+### maphOS: the device layer and the made-up world
+- New in `maphos/modules/`: `device-api`, `phone-api`, `sim-api`, `wire` and `world`. Only on the laptop, nothing on the phone.
+- Checked `device-api` against the documentation of ModemManager and oFono, not against a modem. It fits, except mainly that
+  they often can't say why a call ended. The list is in [its README](../maphos/modules/device-api/README.md#checked-against-real-modems).
+- Fuzzed each core for 40 seconds: `wire` 560,000 runs, `device-api` 1.4 million, `world` 46,000. Nothing found in these. Before that,
+  a shorter run found that the world's time could reach the last number there is, where nothing can come after it.
+  Time now ends after 3000 years.
+- Eight faults put into `world` on purpose, such as not holding the first call, were each found by its fuzz target.
+- Then a review of these five, and its findings fixed:
+  - `sim` alone knows which programs should run, so it can be quiet while the world is stopped on purpose. The fuzz target for
+    that rule asks three programs while they work, and finds it when the rule asks only once.
+  - Holding or resuming a call is refused while another one rings here, as a real modem would answer that one.
+  - The alarm and the time since the start can't be missing any more, only the time of day.
+  - `watch` tells of each command that was carried out, for `sim record`. For a screen there are only the messages so far.
+  - Texts from one person keep their order.
+  - Each fix was taken out again once, and a test failed each time.

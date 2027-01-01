@@ -17,6 +17,12 @@ serde_json = { version = "1", default-features = false, features = ["alloc"] }
 libfuzzer-sys = "0.4"
 landlock = "0.4"
 
+# Our own modules. Whoever needs a shell turns on `std`.
+device-api = { path = "modules/device-api" }
+phone-api = { path = "modules/phone-api" }
+sim-api = { path = "modules/sim-api" }
+wire = { path = "modules/wire" }
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"

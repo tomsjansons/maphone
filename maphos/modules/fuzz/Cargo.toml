@@ -9,7 +9,9 @@ publish.workspace = true
 [dependencies]
 libfuzzer-sys.workspace = true
 # The cores, each with its feature `fuzz`:
-# world = { path = "../world", features = ["fuzz"] }
+device-api = { path = "../device-api", features = ["fuzz"] }
+wire = { path = "../wire", features = ["fuzz"] }
+world = { path = "../world", default-features = false, features = ["fuzz"] }
 
 [dev-dependencies]
 serde_json.workspace = true
