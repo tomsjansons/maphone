@@ -11,6 +11,16 @@ label=maphone
 keep=/data/etc
 light=/sys/class/backlight/backlight/brightness
 
+# One at a time: a repair must not meet the check at start. Programs started from here keep
+# the lock, so it lasts as long as they do. First close what the shell had open, for stop().
+exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>$state.lock
+# Wait 3 seconds at most: a check that hangs must not hold up a restart.
+locked() {
+	n=0
+	until flock -n 9; do [ $n -lt 6 ] || return; sleep 0.5; n=$((n + 1)); done
+}
+lock() { locked || { echo "busy: the check at start or another storage command is still running"; exit 1; }; }
+
 say() { echo "$*"; echo "storage: $*" >/dev/kmsg; }
 die() { say "$*"; exit 1; }
 mounted() { grep -q " /data ext4 $1" /proc/mounts; }	# mounted rw, mounted ro, or either
@@ -75,10 +85,11 @@ restore() {
 }
 
 stop() {
+	mounted || lock
+	locked	# if not, go on: whatever hangs is no reason to leave /data as it is
 	mounted || return 0
 	umount_both && return
 	cd /
-	exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
 	trap '' HUP TERM	# the shell that called us may be the one to go
 	! mounted rw || save
 	sync
@@ -104,35 +115,39 @@ umount_both() {
 	say "stopped"
 }
 
+begin() {
+	result=$(start); status=$?
+	[ -z "$result" ] || { echo "$result" >$state; say "$result"; }
+	return $status
+}
+
 case $1 in
 "")
 	cat $state 2>/dev/null || echo "not started yet"
 	! mounted || { df -h /data | tail -1; grep ' /data ' /proc/mounts; }
 	;;
-start)
-	result=$(start); status=$?
-	[ -z "$result" ] || { echo "$result" >$state; say "$result"; }
-	exit $status
-	;;
+start) lock; begin ;;
 stop) stop ;;
 save) save ;;
 repair)
+	lock
 	! mounted || die "it is in use. First: cd /; storage stop"
 	find_partition || die "this kernel can't write to userdata"
 	is_ours || echo "The beginning is damaged, or it was never formatted for us. Trying anyway."
 	e2fsck -f -y "$dev"
 	[ $? -lt 4 ] || die "could not repair it. What is left: storage format userdata"
-	storage start
+	begin
 	;;
 format)
 	[ "$2" = userdata ] || die "this wipes the partition userdata. If you want that: storage format userdata"
+	lock
 	! mounted || die "it is in use. First: cd /; storage stop"
 	find_partition || die "this kernel can't write to userdata"
 	say "wiping userdata, $dev"
 	# Room for 380,000 files. No discard: the kernel refuses it. Everything is written now, not later in the background.
 	mke2fs -F -t ext4 -L $label -m 1 -i 32768 -J size=64 -O metadata_csum,^64bit,^resize_inode \
 		-E nodiscard,lazy_itable_init=0,lazy_journal_init=0 -e remount-ro "$dev" || die "formatting failed"
-	storage start
+	begin
 	;;
 *) sed -n 's/^#   //p' "$0" >&2; exit 1 ;;
 esac
