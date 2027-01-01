@@ -2,6 +2,7 @@
 # Build Linux 7.4 with our patches. First time: see docs/build.md
 #
 # scripts/build_kernel.sh emulator
+# scripts/build_kernel.sh emulator-wifi     see scripts/test_wifi_emulator.sh
 # scripts/build_kernel.sh phone [PART...]   parts are files in kernel/parts
 #
 # Environment: SMP=1 for all four cores, TOUCH=a or b for the panel kind,
@@ -34,7 +35,8 @@ docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/
 	-e PARTS="$*" -e SMP="${SMP:-}" -e TOUCH="${TOUCH:-a}" -e COLD_USB="${COLD_USB:+-DCOLD_USB}" -e FINAL="${FINAL:+loglevel=4}" -e SRC="/w/$source" maphone-kbuild sh -euc '
 	mk() { make -s O=$OUT ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- "$@"; }
 	mkdir -p $OUT
-	configs="/w/kernel/base.config /w/kernel/$KIND.config ${SMP:+/w/kernel/smp.config}"
+	first=; [ $KIND != emulator-wifi ] || first=/w/kernel/emulator.config
+	configs="/w/kernel/base.config $first /w/kernel/$KIND.config ${SMP:+/w/kernel/smp.config}"
 	mk tinyconfig
 	scripts/kconfig/merge_config.sh -m -O $OUT $OUT/.config $configs >$OUT/merge.log
 	mk olddefconfig
