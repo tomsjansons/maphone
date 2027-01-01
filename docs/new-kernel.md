@@ -12,7 +12,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Storage | Works, read only. `boot` and `vendor` match the backup |
 | Battery measuring and charging | Works, about 470 mA, up to 4.20 V |
 | Touch | Works: ten taps, ten circles, up to the left edge |
-| Volume and Power buttons | Devices are there; need a finger to confirm |
+| Volume and Power buttons | Work: 13 of 13 presses counted, codes 115, 114 and 116 |
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
 | Memory | 512 of 2048 MB used, on purpose |
 | Processor temperature | No sensor driver. One minute of full load was fine |

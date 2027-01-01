@@ -173,3 +173,11 @@
   [build.md](build.md).
 - Ran them in a fresh clone. The kernel passed the emulator test and matches the one on
   the phone except for its build date and the like. The new image was not put on the phone.
+
+### Buttons on Linux 7.4
+- The user pressed each button three times. `/proc/interrupts` counted exactly two
+  signals per press (down and up), also for long presses.
+- A recording of `/dev/input/event0` and `event1` during four more presses gave the right
+  codes in the right order: Volume Up 115, Volume Down 114, Power 116 twice.
+- The user confirmed that the volume button clears the circles. Nothing reacts to Power
+  yet.
