@@ -778,9 +778,14 @@ Blank in the backup: `preloader_b`, `seccfg` (both blank in two reads), `expdb`,
 `metadata`, `oemkeystore` and `keystore`.
 
 In sectors of 512 bytes: the card has 30535680, `userdata` is 5718016 to 30452735. Right before
-it ends `cache`, right after it starts `sdrpmb`. The partition table is at the start of the chip,
-with a second copy in its last sectors. **That second copy is not in our backup:**
-`gpt_backup.bin` is byte for byte the first one.
+it ends `cache`, right after it starts `sdrpmb`.
+
+The partition table is at the start of the chip, with a second copy in the last 1024 sectors. There the list of
+partitions comes first, at sector 30534656, and its header is in the very last sector, 30535679. Usually
+they are next to each other. Both copies were intact and said the same on 2027-01-02.
+
+The chip is a Samsung `R821MB`, eMMC 5.0. On that day it reported the lowest level of wear (`life_time`
+0x01 twice, `pre_eol_info` 0x01) and no write protection in its CSD.
 
 ## Files that stay
 **Not tried on the phone yet**, only in an emulator with a made-up storage chip. An image needs

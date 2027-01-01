@@ -759,7 +759,7 @@ With the user, on the images with suspend:
   `storage` and a `reboot` that stops it first, and ext4 in the kernel. What is refused and why is in
   [device.md](device.md#what-keeps-the-rest-of-the-chip-safe).
 - **Found while preparing:** our backup of the second partition table is a copy of the first one.
-  The real second copy, in the chip's last sectors, was never saved.
+  The real second copy, in the chip's last sectors, was only saved on 2027-01-02.
 - **The rules by themselves** (`scripts/test_guard.sh`): every limit, then 197 million random checks
   against a second set of rules written in another way, and against a made-up card that obeys
   whatever gets through. No difference. Then the rules were broken on purpose in 55 ways, one at a

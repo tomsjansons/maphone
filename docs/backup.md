@@ -58,6 +58,20 @@ Needed because mtkclient ignores the checksums the phone sends and can exit
 normally after a failed read. Two equal reads rule out a flaky read, not data
 that was already damaged on the flash.
 
+## Two states of five partitions
+Everything in `backup/a30/full` is from 2026-12-31, before the unlock. `protect1`, `protect2`, `nvdata`,
+`seccfg` and `frp` changed after that: by the unlock, and by Android, which ran twice since. Their state
+of 2027-01-02 is in `backup/a30/2027-01-02`, with a text file that says what differs. Keep both;
+neither replaces the other. All other partitions were still as in `full` on that day, but for `recovery`,
+`para` and `system`.
+
+The partition table's second copy is in `full/gpt_second.bin`, read on 2027-01-02. `gpt_backup.bin` is not
+it: that is the first copy again.
+
+## Ending a session
+**mtkclient's `reset` doesn't restart this phone.** It goes on waiting, deaf to everything, until the
+cable is pulled. Don't use it while nobody is there. A USB reset from the laptop doesn't help.
+
 ## If it goes wrong
 - Restart the phone: unplug it and hold power for 10 seconds or more.
 - Lost session: `rm -f .state`, power the phone off, run the command again, plug in.
