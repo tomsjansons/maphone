@@ -42,15 +42,16 @@ def main():
         if not sys.argv[1:]:
             second = int(time.time()) + 2
             port.write(f"date -u -s @{second}".encode())
-            time.sleep(second - time.time())
+            time.sleep(max(0, second - time.time()))
             # hwclock waits for the right moment to write, as the chip has whole seconds
             ask(port, " >/dev/null && hwclock -u -w; echo SE''T:$?", rb"SET:0")
         found, arrived = ask(port, "adjtimex | grep tv_; echo EN''D",
                              rb"tv_sec: +(\d+)\s+time.tv_usec: +(\d+)[^E]*END")
         system = int(found[1]) + int(found[2]) / 1e6 - arrived
         # Wait for the chip to reach its next second, and see when that arrives here
-        found, arrived = ask(port, "a=$(cat /sys/class/rtc/rtc0/since_epoch); b=$a; "
-                             "while [ $b = $a ]; do b=$(cat /sys/class/rtc/rtc0/since_epoch); "
+        found, arrived = ask(port, "a=$(cat /sys/class/rtc/rtc0/since_epoch); b=$a; n=0; "
+                             "while [ $b = $a ] && [ $n -lt 2000 ]; do n=$((n+1)); "
+                             "b=$(cat /sys/class/rtc/rtc0/since_epoch); "
                              "done; echo RT''C:$b.", rb"RTC:(\d+)\.")
         chip = int(found[1]) - arrived
     print(f"system {system:+.2f} s, power chip {chip:+.2f} s")

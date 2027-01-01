@@ -175,9 +175,12 @@ def main():
                            "touch /tmp/keep; uname -r"], capture_output=True, text=True, timeout=60)
     print("shell: " + (done.stdout or done.stderr).strip().splitlines()[-1])
     # Reading the RAM after a crash resets the clock in the power chip.
-    done = subprocess.run([sys.executable, str(Path(__file__).with_name("set_clock.py"))],
-                          capture_output=True, text=True, timeout=60)
-    print("clock: " + (done.stdout or done.stderr).strip().splitlines()[-1])
+    try:
+        done = subprocess.run([sys.executable, str(Path(__file__).with_name("set_clock.py"))],
+                              capture_output=True, text=True, timeout=60)
+        print("clock: " + (done.stdout or done.stderr).strip().splitlines()[-1])
+    except subprocess.TimeoutExpired:
+        print("clock: not set, no answer")
 
 
 if __name__ == "__main__":

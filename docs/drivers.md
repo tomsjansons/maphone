@@ -10,8 +10,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | # | Item | State |
 |---|---|---|
 | 1 | Processor temperature, and stopping before it overheats | done |
-| 2 | Clock that survives a restart (RTC in the power chip) | working |
-| 3 | USB networking to the laptop | |
+| 2 | Clock that survives a restart (RTC in the power chip) | done |
+| 3 | USB networking to the laptop | working |
 | 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | |
 | 5 | All 2 GB of memory | |
 | 6 | Touch through its interrupt instead of polling | |
@@ -94,8 +94,8 @@ The phone is on USB and only one thread uses it at a time.
 A test build that restarts for any reason comes back without `/tmp/keep`. Create it again
 within a minute, or the watchdog restarts the phone, again and again, until you do.
 
-Images built before the clock was added go to Android after a watchdog restart, and Android
-puts the stock `recovery` back. See [device.md](device.md#getting-into-each-mode) for the
+Images built before the clock was added can go to Android after a watchdog restart, and
+Android puts the stock `recovery` back. See [device.md](device.md#getting-into-each-mode) for the
 way out.
 
 If `try_kernel.py` says LOST, wait a few minutes and look for the phone on USB again. If

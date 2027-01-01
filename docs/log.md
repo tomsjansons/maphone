@@ -243,3 +243,7 @@
   watchdog restart the phone six times with nobody catching it: it came back to our
   system each time, about 16 seconds later. Before, this ended in Android.
 - The finished image is on the phone. The last of those six was on it.
+- Put an image on the phone whose `init` exits at once. `scripts/try_kernel.py` caught the
+  first crash. Then left it crashing: eight restarts in two and a half minutes, 20 seconds
+  apart, never into Android. `try_kernel.py` caught it at the next one and put the finished
+  image back.
