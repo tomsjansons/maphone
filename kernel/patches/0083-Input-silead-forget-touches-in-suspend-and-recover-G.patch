@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:07:20 +0200
+Subject: [PATCH] Input: silead - forget touches in suspend, and recover GSL968
+ after it
+
+A finger that was down when the system fell asleep stayed down for ever.
+
+If the controller doesn't answer after resume, let the poll restart it, as
+it does when the controller stops by itself.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/input/touchscreen/silead.c | 36 +++++++++++++++++++++++-------
+ 1 file changed, 28 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/input/touchscreen/silead.c b/drivers/input/touchscreen/silead.c
+index 7d14e73..1260260 100644
+--- a/drivers/input/touchscreen/silead.c
++++ b/drivers/input/touchscreen/silead.c
+@@ -720,6 +720,14 @@ static bool silead_ts_gsl968_runs(struct i2c_client *client)
+ 	return before >= 0 && after >= 0 && before != after;
+ }
+ 
++static void silead_ts_forget_touches(struct silead_ts_data *data)
++{
++	data->touched = false;
++	data->irq_seen = false;
++	input_mt_sync_frame(data->input);
++	input_sync(data->input);
++}
++
+ /* Forget all fingers, switch the controller off and on, load the firmware again */
+ static int silead_ts_restart(struct silead_ts_data *data)
+ {
+@@ -728,10 +736,7 @@ static int silead_ts_restart(struct silead_ts_data *data)
+ 	if (!data->stopped)
+ 		dev_warn(&data->client->dev, "Controller stopped, restarting it\n");
+ 
+-	data->touched = false;
+-	data->irq_seen = false;
+-	input_mt_sync_frame(data->input);
+-	input_sync(data->input);
++	silead_ts_forget_touches(data);
+ 
+ 	/* A reset is not enough to get it out of a loop in its firmware */
+ 	silead_ts_set_power(data->client, SILEAD_POWER_OFF);
+@@ -952,14 +957,14 @@ static int silead_ts_suspend(struct device *dev)
+ 	if (client->irq)
+ 		disable_irq(client->irq);
+ 	cancel_delayed_work_sync(&data->poll);
++	silead_ts_forget_touches(data);
+ 	silead_ts_set_power(client, SILEAD_POWER_OFF);
+ 	return 0;
+ }
+ 
+-static int silead_ts_resume(struct device *dev)
++static int silead_ts_wake(struct device *dev)
+ {
+ 	struct i2c_client *client = to_i2c_client(dev);
+-	struct silead_ts_data *data = i2c_get_clientdata(client);
+ 	bool second_try = false;
+ 	int error, status;
+ 
+@@ -991,12 +996,27 @@ static int silead_ts_resume(struct device *dev)
+ 		return -ENODEV;
+ 	}
+ 
+-	data->irq_seen = false;
++	return 0;
++}
++
++static int silead_ts_resume(struct device *dev)
++{
++	struct i2c_client *client = to_i2c_client(dev);
++	struct silead_ts_data *data = i2c_get_clientdata(client);
++	int error;
++
++	error = silead_ts_wake(dev);
++	if (error && device_is_compatible(dev, "silead,gsl968")) {
++		dev_warn(dev, "Controller did not wake up, restarting it\n");
++		data->stopped = true;	/* silead_ts_poll() does the rest */
++		error = 0;
++	}
++
+ 	silead_ts_schedule_poll(data, SILEAD_POLL_INTERVAL_MS);
+ 	if (client->irq)
+ 		enable_irq(client->irq);
+ 
+-	return 0;
++	return error;
+ }
+ 
+ static DEFINE_SIMPLE_DEV_PM_OPS(silead_ts_pm, silead_ts_suspend, silead_ts_resume);

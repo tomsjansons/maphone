@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:07:20 +0200
+Subject: [PATCH] ASoC: mediatek: mt6580: power down for suspend
+
+Runtime PM does nothing during system suspend, so a stream that was playing
+left the clocks on.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ sound/soc/mediatek/mt6580/mt6580-afe-pcm.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/sound/soc/mediatek/mt6580/mt6580-afe-pcm.c b/sound/soc/mediatek/mt6580/mt6580-afe-pcm.c
+index c4a3b57..d824e0c 100644
+--- a/sound/soc/mediatek/mt6580/mt6580-afe-pcm.c
++++ b/sound/soc/mediatek/mt6580/mt6580-afe-pcm.c
+@@ -509,6 +509,7 @@ static const struct of_device_id mt6580_afe_match[] = {
+ MODULE_DEVICE_TABLE(of, mt6580_afe_match);
+ 
+ static const struct dev_pm_ops mt6580_afe_pm_ops = {
++	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+ 	RUNTIME_PM_OPS(mt6580_afe_runtime_suspend, mt6580_afe_runtime_resume, NULL)
+ };
+ 

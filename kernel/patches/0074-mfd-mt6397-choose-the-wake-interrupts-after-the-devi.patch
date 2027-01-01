@@ -1,0 +1,191 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:07:18 +0200
+Subject: [PATCH] mfd: mt6397: choose the wake interrupts after the devices
+ have
+
+The PM notifier wrote the wake mask before any device was suspended. Keys
+and clock only call enable_irq_wake() after that, so the PMIC slept with
+the mask of the time before. On MT6350 that was everything: Volume Down and
+headphones would have woken the system too.
+
+Do it when the PMIC itself is suspended, which comes after its children.
+Changes by others in between, like disable_irq(), no longer overwrite the
+mask.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mfd/mt6397-core.c       | 23 ++++++++++++
+ drivers/mfd/mt6397-irq.c        | 66 ++++++++++++---------------------
+ include/linux/mfd/mt6397/core.h |  3 +-
+ 3 files changed, 48 insertions(+), 44 deletions(-)
+
+diff --git a/drivers/mfd/mt6397-core.c b/drivers/mfd/mt6397-core.c
+index b1ec176..99a4b13 100644
+--- a/drivers/mfd/mt6397-core.c
++++ b/drivers/mfd/mt6397-core.c
+@@ -516,10 +516,33 @@ static const struct platform_device_id mt6397_id[] = {
+ };
+ MODULE_DEVICE_TABLE(platform, mt6397_id);
+ 
++static int mt6397_suspend(struct device *dev)
++{
++	struct mt6397_chip *chip = dev_get_drvdata(dev);
++
++	if (chip->irq_suspend)
++		chip->irq_suspend(chip, true);
++
++	return 0;
++}
++
++static int mt6397_resume(struct device *dev)
++{
++	struct mt6397_chip *chip = dev_get_drvdata(dev);
++
++	if (chip->irq_suspend)
++		chip->irq_suspend(chip, false);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(mt6397_pm_ops, mt6397_suspend, mt6397_resume);
++
+ static struct platform_driver mt6397_driver = {
+ 	.probe = mt6397_probe,
+ 	.driver = {
+ 		.name = "mt6397",
++		.pm = pm_sleep_ptr(&mt6397_pm_ops),
+ 		.of_match_table = mt6397_of_match,
+ 	},
+ 	.id_table = mt6397_id,
+diff --git a/drivers/mfd/mt6397-irq.c b/drivers/mfd/mt6397-irq.c
+index 5c6b5e4..cafda8b 100644
+--- a/drivers/mfd/mt6397-irq.c
++++ b/drivers/mfd/mt6397-irq.c
+@@ -8,7 +8,6 @@
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+-#include <linux/suspend.h>
+ #include <linux/mfd/mt6323/core.h>
+ #include <linux/mfd/mt6323/registers.h>
+ #include <linux/mfd/mt6328/core.h>
+@@ -25,18 +24,22 @@ static void mt6397_irq_lock(struct irq_data *data)
+ 	mutex_lock(&mt6397->irqlock);
+ }
+ 
++/* With irqlock held */
++static void mt6397_irq_write_masks(struct mt6397_chip *chip)
++{
++	const u16 *masks = chip->suspended ? chip->wake_mask : chip->irq_masks_cur;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(chip->int_con); i++)
++		if (chip->int_con[i])
++			regmap_write(chip->regmap, chip->int_con[i], masks[i]);
++}
++
+ static void mt6397_irq_sync_unlock(struct irq_data *data)
+ {
+ 	struct mt6397_chip *mt6397 = irq_data_get_irq_chip_data(data);
+ 
+-	regmap_write(mt6397->regmap, mt6397->int_con[0],
+-		     mt6397->irq_masks_cur[0]);
+-	regmap_write(mt6397->regmap, mt6397->int_con[1],
+-		     mt6397->irq_masks_cur[1]);
+-	if (mt6397->int_con[2])
+-		regmap_write(mt6397->regmap, mt6397->int_con[2],
+-			     mt6397->irq_masks_cur[2]);
+-
++	mt6397_irq_write_masks(mt6397);
+ 	mutex_unlock(&mt6397->irqlock);
+ }
+ 
+@@ -133,40 +136,18 @@ static const struct irq_domain_ops mt6397_irq_domain_ops = {
+ 	.map = mt6397_irq_domain_map,
+ };
+ 
+-static int mt6397_irq_pm_notifier(struct notifier_block *notifier,
+-				  unsigned long pm_event, void *unused)
++/*
++ * Leave only the interrupts that may wake the system. The devices inside the PMIC
++ * choose theirs when they are suspended, which comes before this.
++ */
++static void mt6397_irq_suspend(struct mt6397_chip *chip, bool suspended)
+ {
+-	struct mt6397_chip *chip =
+-		container_of(notifier, struct mt6397_chip, pm_nb);
+-
+-	switch (pm_event) {
+-	case PM_SUSPEND_PREPARE:
+-		regmap_write(chip->regmap,
+-			     chip->int_con[0], chip->wake_mask[0]);
+-		regmap_write(chip->regmap,
+-			     chip->int_con[1], chip->wake_mask[1]);
+-		if (chip->int_con[2])
+-			regmap_write(chip->regmap,
+-				     chip->int_con[2], chip->wake_mask[2]);
+-		enable_irq_wake(chip->irq);
+-		break;
+-
+-	case PM_POST_SUSPEND:
+-		regmap_write(chip->regmap,
+-			     chip->int_con[0], chip->irq_masks_cur[0]);
+-		regmap_write(chip->regmap,
+-			     chip->int_con[1], chip->irq_masks_cur[1]);
+-		if (chip->int_con[2])
+-			regmap_write(chip->regmap,
+-				     chip->int_con[2], chip->irq_masks_cur[2]);
+-		disable_irq_wake(chip->irq);
+-		break;
+-
+-	default:
+-		break;
+-	}
++	mutex_lock(&chip->irqlock);
++	chip->suspended = suspended;
++	mt6397_irq_write_masks(chip);
++	mutex_unlock(&chip->irqlock);
+ 
+-	return NOTIFY_DONE;
++	irq_set_irq_wake(chip->irq, suspended);
+ }
+ 
+ int mt6397_irq_init(struct mt6397_chip *chip)
+@@ -216,7 +197,6 @@ int mt6397_irq_init(struct mt6397_chip *chip)
+ 	if (chip->int_con[2])
+ 		regmap_write(chip->regmap, chip->int_con[2], 0x0);
+ 
+-	chip->pm_nb.notifier_call = mt6397_irq_pm_notifier;
+ 	chip->irq_domain = irq_domain_create_linear(dev_fwnode(chip->dev), MT6397_IRQ_NR,
+ 						    &mt6397_irq_domain_ops, chip);
+ 	if (!chip->irq_domain) {
+@@ -234,6 +214,6 @@ int mt6397_irq_init(struct mt6397_chip *chip)
+ 		return ret;
+ 	}
+ 
+-	register_pm_notifier(&chip->pm_nb);
++	chip->irq_suspend = mt6397_irq_suspend;
+ 	return 0;
+ }
+diff --git a/include/linux/mfd/mt6397/core.h b/include/linux/mfd/mt6397/core.h
+index 84da360..ce42a42 100644
+--- a/include/linux/mfd/mt6397/core.h
++++ b/include/linux/mfd/mt6397/core.h
+@@ -63,7 +63,6 @@ enum mt6397_irq_numbers {
+ struct mt6397_chip {
+ 	struct device *dev;
+ 	struct regmap *regmap;
+-	struct notifier_block pm_nb;
+ 	int irq;
+ 	struct irq_domain *irq_domain;
+ 	struct mutex irqlock;
+@@ -74,6 +73,8 @@ struct mt6397_chip {
+ 	u16 int_status[3];
+ 	u16 chip_id;
+ 	void *irq_data;
++	bool suspended;
++	void (*irq_suspend)(struct mt6397_chip *chip, bool suspended);
+ };
+ 
+ int mt6358_irq_init(struct mt6397_chip *chip);

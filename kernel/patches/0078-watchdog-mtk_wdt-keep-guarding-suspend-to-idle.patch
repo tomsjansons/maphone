@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:07:19 +0200
+Subject: [PATCH] watchdog: mtk_wdt: keep guarding suspend to idle
+
+The watchdog was stopped first thing in suspend and started last in resume,
+so nothing helped if a driver got stuck in between.
+
+Suspend to idle leaves the watchdog running, so keep it on. User space
+can't feed it, so do that from a timer, but only while the system really is
+idle and not while drivers suspend or resume.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/watchdog/mtk_wdt.c | 35 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
+index fdd0e53..9a3bfec 100644
+--- a/drivers/watchdog/mtk_wdt.c
++++ b/drivers/watchdog/mtk_wdt.c
+@@ -21,6 +21,7 @@
+ #include <dt-bindings/reset/mt8195-resets.h>
+ #include <linux/delay.h>
+ #include <linux/err.h>
++#include <linux/hrtimer.h>
+ #include <linux/init.h>
+ #include <linux/io.h>
+ #include <linux/kernel.h>
+@@ -29,6 +30,7 @@
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/reset-controller.h>
++#include <linux/suspend.h>
+ #include <linux/types.h>
+ #include <linux/watchdog.h>
+ #include <linux/interrupt.h>
+@@ -83,6 +85,7 @@ static unsigned int timeout;
+ 
+ struct mtk_wdt_dev {
+ 	struct watchdog_device wdt_dev;
++	struct hrtimer asleep;	/* feeds it while suspended to idle */
+ 	void __iomem *wdt_base;
+ 	spinlock_t lock; /* protects WDT_MODE and WDT_SWSYSRST reg */
+ 	struct reset_controller_dev rcdev;
+@@ -517,6 +520,23 @@ static const struct watchdog_ops mtk_wdt_ops = {
+ 	.restart	= mtk_wdt_restart,
+ };
+ 
++/*
++ * Suspend to idle leaves the processor and this watchdog running, so the watchdog can
++ * stay on and restart the system if suspending or waking gets stuck. User space is
++ * frozen and can't feed it. This does, but only between the last device that was
++ * suspended and the first that wakes: never while a driver is at work.
++ */
++static enum hrtimer_restart mtk_wdt_feed_asleep(struct hrtimer *timer)
++{
++	struct mtk_wdt_dev *mtk_wdt = container_of(timer, struct mtk_wdt_dev, asleep);
++
++	if (idle_should_enter_s2idle())
++		mtk_wdt_ping(&mtk_wdt->wdt_dev);
++	hrtimer_forward_now(timer, ms_to_ktime(mtk_wdt->wdt_dev.timeout * MSEC_PER_SEC / 3));
++
++	return HRTIMER_RESTART;
++}
++
+ static int mtk_wdt_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -585,6 +605,8 @@ static int mtk_wdt_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	mtk_wdt_init(&mtk_wdt->wdt_dev);
++	hrtimer_setup(&mtk_wdt->asleep, mtk_wdt_feed_asleep, CLOCK_MONOTONIC,
++		      HRTIMER_MODE_REL);
+ 
+ 	watchdog_stop_on_reboot(&mtk_wdt->wdt_dev);
+ 	err = devm_watchdog_register_device(dev, &mtk_wdt->wdt_dev);
+@@ -604,6 +626,17 @@ static int mtk_wdt_suspend(struct device *dev)
+ {
+ 	struct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);
+ 
++	if (pm_suspend_target_state == PM_SUSPEND_TO_IDLE) {
++		if (watchdog_active(&mtk_wdt->wdt_dev) ||
++		    watchdog_hw_running(&mtk_wdt->wdt_dev)) {
++			mtk_wdt_ping(&mtk_wdt->wdt_dev);
++			hrtimer_start(&mtk_wdt->asleep,
++				      ms_to_ktime(mtk_wdt->wdt_dev.timeout * MSEC_PER_SEC / 3),
++				      HRTIMER_MODE_REL);
++		}
++		return 0;
++	}
++
+ 	if (watchdog_active(&mtk_wdt->wdt_dev) ||
+ 	    watchdog_hw_running(&mtk_wdt->wdt_dev))
+ 		mtk_wdt_stop(&mtk_wdt->wdt_dev);
+@@ -615,6 +648,8 @@ static int mtk_wdt_resume(struct device *dev)
+ {
+ 	struct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);
+ 
++	hrtimer_cancel(&mtk_wdt->asleep);
++
+ 	if (watchdog_active(&mtk_wdt->wdt_dev) ||
+ 	    watchdog_hw_running(&mtk_wdt->wdt_dev)) {
+ 		mtk_wdt_start(&mtk_wdt->wdt_dev);

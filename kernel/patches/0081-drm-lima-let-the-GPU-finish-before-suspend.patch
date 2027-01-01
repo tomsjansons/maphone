@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:07:20 +0200
+Subject: [PATCH] drm/lima: let the GPU finish before suspend
+
+pm_runtime_force_suspend() refuses while a job is running, and with it the
+whole system. Stop handing out jobs and wait for the running ones. The rest
+continues after resume.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/lima/lima_drv.c | 45 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/lima/lima_drv.c b/drivers/gpu/drm/lima/lima_drv.c
+index 5113d95..eaf0e1d 100644
+--- a/drivers/gpu/drm/lima/lima_drv.c
++++ b/drivers/gpu/drm/lima/lima_drv.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0 OR MIT
+ /* Copyright 2017-2019 Qiang Yu <yuq825@gmail.com> */
+ 
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -480,8 +481,50 @@ static const struct of_device_id dt_match[] = {
+ };
+ MODULE_DEVICE_TABLE(of, dt_match);
+ 
++/*
++ * Programs are frozen by now, but the GPU may still be drawing for them, and more may
++ * be waiting. Let it finish what it has begun and keep the rest for later. Without this
++ * the whole system refuses to suspend while something is drawing.
++ */
++static int __maybe_unused lima_system_suspend(struct device *dev)
++{
++	struct lima_device *ldev = dev_get_drvdata(dev);
++	int i, idle, err = 0;
++
++	for (i = 0; i < lima_pipe_num; i++)
++		drm_sched_wqueue_stop(&ldev->pipe[i].base);
++
++	for (i = 0; i < lima_pipe_num && !err; i++)
++		err = read_poll_timeout(atomic_read, idle, !idle, 1000, USEC_PER_SEC,
++					false, &ldev->pipe[i].base.credit_count);
++	if (err)
++		err = -EBUSY;
++	else
++		err = pm_runtime_force_suspend(dev);
++
++	if (err) {
++		for (i = 0; i < lima_pipe_num; i++)
++			drm_sched_wqueue_start(&ldev->pipe[i].base);
++	}
++
++	return err;
++}
++
++static int __maybe_unused lima_system_resume(struct device *dev)
++{
++	struct lima_device *ldev = dev_get_drvdata(dev);
++	int i, err;
++
++	err = pm_runtime_force_resume(dev);
++
++	for (i = 0; i < lima_pipe_num; i++)
++		drm_sched_wqueue_start(&ldev->pipe[i].base);
++
++	return err;
++}
++
+ static const struct dev_pm_ops lima_pm_ops = {
+-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
++	SET_SYSTEM_SLEEP_PM_OPS(lima_system_suspend, lima_system_resume)
+ 	SET_RUNTIME_PM_OPS(lima_device_suspend, lima_device_resume, NULL)
+ };
+ 

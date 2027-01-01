@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:07:20 +0200
+Subject: [PATCH] usb: musb: suspend as a gadget, and for MediaTek at all
+
+Suspend stopped the controller, but the gadget driver didn't learn about
+it. A network card went on sending and touched registers later. Report a
+disconnect first; the host connects again after resume.
+
+The MediaTek glue didn't suspend: PHY and clocks stayed on.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/usb/musb/mediatek.c  | 53 ++++++++++++++++++++++++++++++++++++
+ drivers/usb/musb/musb_core.c | 12 ++++++++
+ 2 files changed, 65 insertions(+)
+
+diff --git a/drivers/usb/musb/mediatek.c b/drivers/usb/musb/mediatek.c
+index d7093b8..6e94542 100644
+--- a/drivers/usb/musb/mediatek.c
++++ b/drivers/usb/musb/mediatek.c
+@@ -544,6 +544,58 @@ static void mtk_musb_remove(struct platform_device *pdev)
+ 	usb_phy_generic_unregister(usb_phy);
+ }
+ 
++/*
++ * Comes after musb_suspend(), which has disconnected from the host. An interrupt that
++ * is still pending must not read registers without a clock: that hangs the processor.
++ */
++static int mtk_musb_suspend(struct device *dev)
++{
++	struct mtk_glue *glue = dev_get_drvdata(dev);
++	struct musb *musb = glue->musb;
++
++	if (!musb)
++		return 0;
++
++	musb_writel(musb->mregs, USB_L1INTM, 0);
++	synchronize_irq(musb->nIrq);
++
++	phy_power_off(glue->phy);
++	phy_exit(glue->phy);
++	clk_bulk_disable_unprepare(MTK_MUSB_CLKS_NUM, glue->clks);
++
++	return 0;
++}
++
++static int mtk_musb_resume(struct device *dev)
++{
++	struct mtk_glue *glue = dev_get_drvdata(dev);
++	struct musb *musb = glue->musb;
++	int ret;
++
++	if (!musb)
++		return 0;
++
++	ret = clk_bulk_prepare_enable(MTK_MUSB_CLKS_NUM, glue->clks);
++	if (ret)
++		return ret;
++
++	ret = phy_init(glue->phy);
++	if (ret)
++		return ret;
++
++	ret = phy_power_on(glue->phy);
++	if (ret)
++		return ret;
++
++	phy_set_mode(glue->phy, glue->phy_mode);
++	musb_writel(musb->mregs, USB_L1INTM, TX_INT_STATUS | RX_INT_STATUS |
++		    USBCOM_INT_STATUS | DMA_INT_STATUS);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(mtk_musb_pm_ops, mtk_musb_suspend, mtk_musb_resume);
++
+ #ifdef CONFIG_OF
+ static const struct of_device_id mtk_musb_match[] = {
+ 	{.compatible = "mediatek,mt6580-musb", .data = &mt6580_musb_hdrc_config},
+@@ -559,6 +611,7 @@ static struct platform_driver mtk_musb_driver = {
+ 	.driver = {
+ 		   .name = "musb-mtk",
+ 		   .of_match_table = of_match_ptr(mtk_musb_match),
++		   .pm = pm_sleep_ptr(&mtk_musb_pm_ops),
+ 	},
+ };
+ 
+diff --git a/drivers/usb/musb/musb_core.c b/drivers/usb/musb/musb_core.c
+index eb29ae4..59981fe 100644
+--- a/drivers/usb/musb/musb_core.c
++++ b/drivers/usb/musb/musb_core.c
+@@ -2834,6 +2834,18 @@ static int musb_suspend(struct device *dev)
+ 
+ 	spin_lock_irqsave(&musb->lock, flags);
+ 
++	/*
++	 * The host sees us go, below. Tell the gadget driver too, or a network card, for
++	 * one, goes on sending and touches registers after their clock has stopped.
++	 */
++	if (!is_host_active(musb) && musb->g.speed != USB_SPEED_UNKNOWN) {
++		u8 power = musb_readb(musb->mregs, MUSB_POWER);
++
++		musb_writeb(musb->mregs, MUSB_POWER, power & ~MUSB_POWER_SOFTCONN);
++		musb_g_disconnect(musb);
++		musb_writeb(musb->mregs, MUSB_POWER, power);
++	}
++
+ 	musb_save_context(musb);
+ 
+ 	if (is_peripheral_active(musb)) {
