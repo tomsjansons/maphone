@@ -20,7 +20,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 9 | Processor speed control and idle | done up to 1001 MHz |
 | 10 | Real screen driver: off, on, sleep | done |
 | 11 | Graphics chip (Mali-400, `lima`) | done |
-| 12 | Sound: speaker, microphone, headset | working |
+| 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
 | 13 | Wi-Fi, then Bluetooth, GPS and FM radio | |
 | 14 | USB host, for plugging in devices | |
 | 15 | Suspend | |
@@ -186,3 +186,21 @@ Steps that need hands on the phone. Nothing else waits for these.
   The shell and the network must come back within a few seconds. If not, hold Power until the
   phone restarts.
 - **Graphics:** run `scripts/gpu_test.sh` and then the cube from [gpu.md](gpu.md), to see it move.
+- **Sound with a headset:** needs one with a microphone and a button. Open a shell on the phone
+  as above. Everything here starts quiet; **put the headset on only after step 2**.
+  1. Run `sound tone 1000 2 -20`: the loudspeaker must play. Plug the headset in and run `sound`
+     after 2 seconds: "Headphone Jack" and "Headset Mic Jack" must be on, "Speaker Switch" off.
+  2. Run the tone again, with the headset at arm's length: it must come from there, and the
+     loudspeaker must be silent. Then put it on, and try `left` and `right` at the end:
+     `sound tone 1000 2 -20 left`.
+  3. Run `sound set "Capture Source" "Headset Mic"`, then `sound record /tmp/a.wav 4` and speak.
+     `sound play /tmp/a.wav` must sound like you. Afterwards set "Main Mic" again.
+  4. Run `hexdump /dev/input/event2` and press the button: each press and each release must
+     show new lines at once. Ctrl+C ends it. (If nothing comes, check with
+     `cat /sys/class/input/event2/device/name` that this is the headset.)
+  5. Pull the headset out while a long tone plays: the loudspeaker must take over within a second.
+  6. The same with plain headphones, without a microphone: "Headphone Jack" must be on within a
+     second and "Headset Mic Jack" off.
+- **Sound by ear:** play some music with `sound play`, on the loudspeaker and the earpiece, at the
+  starting volume and up to `sound set "Master Playback Volume" -5dB`. Listen for crackling
+  and for clicks at the start and end. See [sound.md](sound.md).

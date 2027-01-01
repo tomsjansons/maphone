@@ -553,3 +553,40 @@
 - After the review: `CONFIG_PM` would let the USB controller sleep while the cable is out.
   Waking up was never tried and needs a hand, so `init` keeps the controller awake, as it was
   before.
+
+### Sound on Linux 7.4
+- New: `kernel/parts/sound.dtsi` and eight patches. Three are new drivers: the audio front end and
+  a sound card in `sound/soc/mediatek/mt6580`, both after Linux's MT6797, and the power chip's
+  converters in `codecs/mt6350.c`. Linux's driver for the amplifier, `aw8738`, now sends its pulses
+  without being interrupted, as a pause could select a louder mode, and switches the amplifier
+  off at a panic or restart. `src/sound.c` plays, records and sets volumes. Facts and measurements are in
+  [device.md](device.md#sound), how to use it in [sound.md](sound.md).
+- **No voltage was changed and no supply switched.** The volume can't go above the stock system's.
+- **Each path was checked with tones** of at most a second, 26 dB or more below the most: with
+  the phone's own microphone, and the webcam's for loudspeaker and earpiece. While one path plays,
+  the registers show the others off. The headset socket carries what the loudspeaker plays, as
+  they share an output.
+- Both built-in speakers get only the left channel. The front end now mixes both into it.
+- **Found on the way: the first version froze the battery's ADC.** It switched the 26 MHz for
+  the power chip off while silent, as the stock kernel does. Voltage, current and temperature
+  then stayed at their last values without an error, also for the charger. Now that clock is left
+  alone. Test images with that fault ran for up to 50 minutes in all while charging, at about
+  4.15 V. The charger's own limit of 4.2 V works without the ADC.
+- **Amplifier off:** heard by webcam for a panic and a restart in the middle of a tone, seen on
+  its GPIO for a killed program.
+- **Headset, without one:** a plug, a microphone and three buttons were pretended with registers.
+  Plugging, unplugging, and every press and release arrived, and the sound moved there and back.
+- **10 minutes of everything at once**, on the finished code: an inaudible tone played and recorded
+  at the same time through the chip's digital loopback, without a gap in either direction, and
+  the recording clean to 98 dB below full scale. Meanwhile 136 times 64 MB over the network, 24
+  times 400 MB from eMMC, the turning cube for half of the time, then 23 rounds of checked pictures
+  and of the screen off and on. Nothing new in `dmesg`. 44 °C at the end.
+- Earlier runs of this kind had gaps in the recording. That was our own test program: it took sines of
+  ever larger numbers, which gets five times slower after some minutes.
+- Four cores, sensors, charging, network, eMMC, screen and graphics work, and the drivers for touch
+  and buttons load. Nothing new in `dmesg`. The emulator tests pass, and `W=1` shows no warnings.
+  The kernel grew by 71 KB to 2047 KB.
+- All recordings stayed in memory, were only searched for the tone, and are gone.
+- For these tests only: a switch to stop charging, one to crash, direct access to registers.
+- Not tried: a real headset, music, anything louder than 26 dB below the most, other
+  programs than ours.

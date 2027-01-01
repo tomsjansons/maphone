@@ -471,6 +471,71 @@ Mali-400 MP2, driven by Linux's `lima`. How to try it: [gpu.md](gpu.md).
 - Temperature: 60.5 °C at most in 15 minutes with a light load on this chip and four cores testing
   memory. With both at full speed it reaches 62 °C and both slow down by a step or two.
 
+## Sound
+How to use it: [sound.md](sound.md). Two parts: the audio front end in the processor chip,
+which moves samples between memory and a serial link, and the converters and small amplifiers
+in the power chip, MT6350. On other MediaTek chips Linux has the same split, and our drivers
+follow those.
+
+| | |
+|---|---|
+| Front end | `0x11140000`, interrupt SPI 80. Clock: bits 29:27 of `0x10000000`, gate bit 25 of `0x10000024` (set with `0x10000054`, clear with `0x10000084`) |
+| Link to the power chip | GPIO 26, 27 and 28, function 1. GPIO while silent |
+| Loudspeaker | Headphone output of the power chip, then an amplifier on GPIO 4. Left channel only |
+| Amplifier | Takes pulses like an AW8736, by the stock kernel's code. Three pulses, the stock setting, should limit it to 0.8 W. Linux's `aw8738` drives it |
+| Earpiece | Its own output in the power chip. Left channel only |
+| Microphones | One in the phone, first input of the power chip. The headset's is the second. The stock kernel's third input has nothing on it, as far as we know |
+| Headset plug | GPIO 11, low when plugged in. Then the power chip's "ACCDET" looks for a microphone and buttons |
+| Buttons | By voltage: below 90 mV play/pause, below 240 volume up, below 500 volume down. From the stock kernel |
+| Rates | Playing 8 to 48 kHz, recording 8, 16, 32 and 48 kHz. 16 bit |
+
+- **Most gain the stock system uses**, and the most our driver allows: +3 dB for the headphone
+  output (steps of 2 from -5), +1 dB for the earpiece (steps of 2 from -21), -0.3 dB for the
+  digital volume (register value `0xf74f`).
+- **Android's filter for the loudspeaker** is in `nvdata`, `media/Audio_CompFlt`. Its first numbers
+  look like: high-pass at 200 Hz, low-pass at 11 kHz, +3 dB at 1300 Hz and +2 dB at 1900 Hz.
+  That is our reading of them.
+- **The registers of the front end can't be written while bit 2 of `0x11140000` is set.** They keep their
+  values, though.
+- **Don't switch off the 26 MHz for the power chip's audio part** (bit 31 of `0x10006620`, once
+  bits 27:24 say 1). The ADC that measures the battery runs from it. Without it, battery voltage,
+  charging current and temperature stay at their last values for ever, without any
+  error. The stock kernel switches it on for every measurement; we leave it on, as it always was.
+- No supply is switched and no voltage changed for sound.
+- While it crashes, restarts, or a program is killed, the amplifier goes off at once.
+- The power chip can pretend to find a headset: register `0x792`, bits 4 and 5 on, and bits 9:8 as the
+  comparators' answer (0 pressed button, 1 microphone, 3 nothing). GPIO 11's own pull-down, bit 4 of
+  `0x10015000`, is strong enough to pretend that a plug is in.
+
+**Measured**
+
+With the phone's own microphone, and for the loudspeaker and earpiece also with the webcam's.
+Levels are against the loudest the recording can hold. "Volume" is against full scale at 0 dB.
+
+| | |
+|---|---|
+| Loudspeaker, 1000 Hz, volume -45 dB | -39.8 dB in the phone's microphone; -118 dB without the tone |
+| Earpiece, 1000 Hz, volume -35 dB | -69 dB |
+| Same tone on left or right only | Equal, within 0.1 dB, on both |
+| All rates, playing and recording | 1000 Hz arrives as 1000 Hz, within 0.3 dB |
+| Loudspeaker's harmonics at 1000 Hz | -47 dB against the tone at volume -40 dB, -30 at -30, -23 at -23 |
+| The same at volume -40 dB for 400, 700 and 2000 Hz | -30, -37 and -62 dB |
+| Earpiece's harmonics at 1000 Hz, volume -25 dB | -51 dB against the tone |
+| Microphone's own noise | -67 dB at +12 dB gain, with a steady offset of 0.4% |
+| Click when the amplifier goes on or off | 17 dB below a tone at volume -45 dB |
+
+- The loudspeaker's harmonics stay the same with less microphone gain, so they are real. Low tones
+  are worst, which fits the small speaker moving far. Nothing louder than volume -23 dB was tried,
+  which is 26 dB below the most.
+- **Current**, same method as in [Power](#power), sound that is too quiet to hear:
+
+  | | |
+  |---|---|
+  | Silent, against the registers as they were before this driver | 0.2 ± 0.2 mA more |
+  | Loudspeaker | 22 mA |
+  | Earpiece | 4 mA |
+  | Recording | 9 mA |
+
 ## Movement, light and proximity
 On I2C bus 2 (pins 60 and 63). Run `sensors` on the phone to watch them live.
 
@@ -568,7 +633,7 @@ writes 1 to `/sys/module/musb_hdrc/parameters/kernel_init_done` early on.
 |---|---|
 | Screen | `/dev/graphics/fb0` (29:0), `/dev/fb0` in our system; virtual size 544x3396, 32-bit, stride 2176, so probably three buffers; panel driver `hct_st7703_dsi_vdo_qhd_ivo_55_dzx` |
 | GPU | Mali-400 MP2, `/dev/mali`. In our system `/dev/dri/renderD128`, see [Graphics chip](#graphics-chip) |
-| Headset detect | `event0` (`ACCDET`) |
+| Headset detect | `event0` (`ACCDET`). In our system the input device "Blackview A30 Headset", see [Sound](#sound) |
 | Buttons | `event1` (`mtk-kpd`) |
 | Touch | `event3` (`mtk-tpd`); config selects GSL968 |
 | USB serial (phone side) | `/dev/ttyGS0` (234:0 under Android; the major may be dynamic, so check `/proc/devices`) |

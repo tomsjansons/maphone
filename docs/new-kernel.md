@@ -34,7 +34,8 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Idle | The processor's clock stops while all cores wait, which saves about 15 mA. The vendor's deeper states are left out |
 | Slowing down when hot | Works: processor and graphics chip get slower in steps from 62 °C |
 | Graphics chip | Works: `lima` with both pixel processors, 107 to 501 MHz by load, off while unused. A turning cube at 60 pictures a second. Programs need Mesa, which isn't in the image: see [gpu.md](gpu.md) to try it and [device.md](device.md#graphics-chip) |
-| Wi-Fi, Bluetooth, modem, sound, cameras | Not planned so far |
+| Sound | Works: loudspeaker, earpiece and microphone, each checked by measuring tones. Headset: plug, microphone and button only tested with made-up signals. Volume can't go above Android's. 10 minutes under load without a gap. Run `sound`, see [sound.md](sound.md) and [device.md](device.md#sound) |
+| Wi-Fi, Bluetooth, modem, cameras | Not planned so far |
 
 To build and start it, see [build.md](build.md).
 

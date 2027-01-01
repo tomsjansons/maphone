@@ -43,11 +43,13 @@ Again after changing `rootfs/` or `src/`.
 ```sh
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/tap src/tap.c
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/usb_login src/usb_login.c
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/sound src/sound.c
 python3 scripts/build_image.py
 ```
 
 Without `build/tap` the system still works, but nothing draws on the screen.
-Without `build/usb_login` there is no login over the network. `build_image.py` downloads
+Without `build/usb_login` there is no login over the network, and without `build/sound`
+no program to play and record with. `build_image.py` downloads
 BusyBox and a C library for its network servers, checks their hashes, and writes
 `build/maphone-ramdisk.cpio.gz`. It also makes `build/maphone-recovery.img`, our system
 on the stock kernel.
@@ -56,10 +58,10 @@ on the stock kernel.
 Again after changing `kernel/` or the RAM disk.
 
 ```sh
-NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc sdcard backlight display torch touch thermal sensors smp cpufreq gpu
+NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc sdcard backlight display torch touch thermal sensors smp cpufreq gpu sound
 ```
 
-The result is `build/k/final.img`, about 3.1 MB. The words after `phone` are files in
+The result is `build/k/final.img`, about 3.2 MB. The words after `phone` are files in
 `kernel/parts`, so a driver can be left out while looking for a fault. Leave out
 `FINAL=1` for a test build, which restarts by itself after a minute unless the laptop
 reaches it. The other settings are at the top of `scripts/build_kernel.sh`.
@@ -111,6 +113,8 @@ tools/venv/bin/python scripts/run_on_phone.py 'cat /tmp/memtest.log'
 ```
 
 **The graphics chip.** See [gpu.md](gpu.md).
+
+**Sound.** See [sound.md](sound.md).
 
 **The processor's speed.** Counts how fast one core really runs, here core 2, against the
 13 MHz timer. It shows 0.13% too little.
