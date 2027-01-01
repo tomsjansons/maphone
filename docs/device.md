@@ -260,6 +260,35 @@ On I2C bus 2 (pins 60 and 63). Run `sensors` on the phone to watch them live.
   `events/in_proximity_thresh_rising_value` and `..._falling_value` set first. The names are
   under `/sys/bus/iio/devices`; find the device by its `name`, the numbers can change.
 
+## Torch
+The LED on the back, driven by an SGM3785
+([data sheet](https://www.sg-micro.com/product/SGM3785)). Our driver is `sgm3785`.
+
+| Pin | Chip's input | |
+|---|---|---|
+| GPIO 16 | `ENF` | High for the camera flash. We hold it low |
+| GPIO 8, function 2 | `ENM` | First PWM output, controller at `0x11008000`. High for 5 ms starts the torch, then the PWM sets the brightness. Low for 5 ms switches it off |
+
+- **Where this comes from:** the stock overlay and the stock driver agree on the pins, and
+  nothing else in the stock device tree uses them. The kind of chip is from the stock
+  kernel; nothing on the phone can confirm it, but it behaves as the data sheet says.
+- **Use:** `torch [1-3] [SECONDS]` on the phone. It goes off when the program ends, also
+  after `kill -9`. Writing to `/sys/class/leds/white:torch/brightness` instead leaves it on
+  until someone writes 0.
+- **Levels** are 10, 20 and 30 % of the torch current, which a resistor sets. Android uses
+  30 %, so the driver refuses more. Each start begins with 6 ms at 100 %, as in Android. The
+  current in milliamps is not known.
+- **Flash:** Android uses 80 % of a second, higher current. The chip ends it after 0.6 to 0.8
+  seconds by itself. Left out until there is a camera.
+- **PWM frequency** is 18 kHz; the chip needs 15 to 200. The PWMs count at 68 MHz, half the
+  bus clock.
+- **When the kernel dies** the torch stays on until the restart: 5 seconds after a panic,
+  up to 31 after a hang. The restart itself ends it.
+- **At start** the bootloader sets `ENM` low, but `ENF` is high until our driver runs. Filmed in
+  the dark, that gives no light.
+- There is no LED on the front: the stock kernel has its driver switched off, and its pins
+  are empty in the device tree.
+
 ## Clock
 In the power chip, registers `0x8000` to `0x803e` behind the PMIC wrapper. Keeps running
 through restarts.

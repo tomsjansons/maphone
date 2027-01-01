@@ -383,3 +383,29 @@
 - After the review: one failed read no longer restarts the controller, only two in a row.
   A restart that fails no longer upsets the supply's on and off count or repeats its message.
   Not provoked on the phone; the finished image starts, polls and goes quiet as before.
+
+### Torch on Linux 7.4
+- Found the pins in the stock overlay and the order of the pulses in the stock driver's
+  machine code, and compared both with the chip's data sheet. The facts are in
+  [device.md](device.md#torch).
+- `leds-pwm` can't give the 5 ms pulse the chip needs first, and `leds-sgm3140` has no PWM, so
+  there is a small new driver, `leds-sgm3785`. Mainline's PWM driver works unchanged.
+- Measured on the pin: 10, 20 and 30 % high, 18.3 kHz. The first try gave 9 kHz, below what
+  the chip allows, because the PWMs count at half the bus clock. Fixed in the clock driver.
+- Webcam in a dark room, fixed exposure, screen off. 12 flashes of 1.5 seconds: the first
+  three chose the part of the picture to look at, the other nine gave +4.2 to +4.7, +9.0 to
+  +9.3 and +12.3 to +12.5 for the three levels. With the torch off: between -0.2 and +0.6.
+- The charger gives on average 18, 38 and 53 mA more at the three levels, 3 or 4 readings
+  each. Single readings of neighbouring levels come close to each other, and one where the
+  charger was pausing is left out. This is only the charger's share, not the LED's current.
+- The light sensor, on the front, shows no change: 15 steps with and without the torch.
+- Battery and processor stayed at 30 and 38 degrees. No flash was longer than 1.5 seconds, so
+  longer use is not tried.
+- Filmed with the torch on: an ordinary restart, a panic, and a restart by the hardware
+  watchdog, as after a hang. Each ended the light, and it stayed off until our system was
+  back. For the test the panic's 5 seconds were cut to 1 and the watchdog's 31 to 2.
+- Writing 10 to the LED gives 3. `torch` leaves the LED off after its time is up, Ctrl+C, a
+  closed connection and `kill -9`.
+- Both emulator tests pass. Four cores, sensors, charging, network and backlight work, and the
+  touch and button drivers load. No new errors in `dmesg`. The kernel grew by 2 KB to 1685 KB.
+- The finished image is on the phone.

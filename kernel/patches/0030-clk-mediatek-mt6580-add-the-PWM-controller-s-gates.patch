@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 06:47:25 +0200
+Subject: [PATCH] clk: mediatek: mt6580: add the PWM controller's gates
+
+One for the whole block, one for its bus side and one for each of the five
+outputs. Gates from MediaTek's 3.18 kernel. The PWMs count at half the bus clock:
+a period of 55 us came out as 108 us without the divider and as 55 us with it.
+---
+ drivers/clk/mediatek/clk-mt6580.c             | 20 +++++++++++++++++++
+ .../dt-bindings/clock/mediatek,mt6580-clk.h   |  8 ++++++++
+ 2 files changed, 28 insertions(+)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index f275e6f..c8fb89f 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -141,6 +141,8 @@ static const struct mtk_fixed_factor top_divs[] = {
+ 	FIXED_DIV(CLK_TOP_UNIVPLL_D16, "univpll_d16", "univpll", 16),
+ 	FIXED_DIV(CLK_TOP_UNIVPLL_D20, "univpll_d20", "univpll", 20),
+ 	FIXED_DIV(CLK_TOP_UNIVPLL_D24, "univpll_d24", "univpll", 24),
++	/* What the PWMs count, measured on a pin. No switch of its own. */
++	FIXED_DIV(CLK_TOP_AXI_D2, "axi_d2", "axi_sel", 2),
+ };
+ 
+ static const char * const uart_parents[] = { "clk26m", "univpll_d24" };
+@@ -187,6 +189,12 @@ static const struct mtk_gate_regs top1_cg_regs = {
+ 	.sta_ofs = 0x24,
+ };
+ 
++static const struct mtk_gate_regs top2_cg_regs = {
++	.set_ofs = 0x6c,
++	.clr_ofs = 0x9c,
++	.sta_ofs = 0x3c,
++};
++
+ #define GATE_TOP1(_id, _name, _parent, _shift) \
+ 	GATE_MTK(_id, _name, _parent, &top1_cg_regs, _shift, \
+ 		 &mtk_clk_gate_ops_setclr)
+@@ -194,6 +202,10 @@ static const struct mtk_gate_regs top1_cg_regs = {
+ 	GATE_MTK_FLAGS(_id, _name, _parent, &top1_cg_regs, _shift, \
+ 		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL)
+ 
++#define GATE_TOP2(_id, _name, _parent, _shift) \
++	GATE_MTK(_id, _name, _parent, &top2_cg_regs, _shift, \
++		 &mtk_clk_gate_ops_setclr)
++
+ static const struct mtk_gate top_gates[] = {
+ 	/* The backlight, which the bootloader leaves on. */
+ 	GATE_MTK_FLAGS(CLK_TOP_PWM_MM, "pwm_mm", "pwm_mm_sel", &top0_cg_regs, 0,
+@@ -203,12 +215,20 @@ static const struct mtk_gate top_gates[] = {
+ 	GATE_TOP1(CLK_TOP_APDMA, "apdma", "axi_sel", 2),
+ 	GATE_TOP1(CLK_TOP_I2C0, "i2c0", "axi_sel", 3),
+ 	GATE_TOP1(CLK_TOP_I2C1, "i2c1", "axi_sel", 4),
++	GATE_TOP1(CLK_TOP_PWM, "pwm", "axi_sel", 9),
+ 	GATE_TOP1(CLK_TOP_UART0, "uart0", "uart0_sel", 10),
+ 	GATE_TOP1(CLK_TOP_UART1, "uart1", "uart1_sel", 11),
+ 	GATE_TOP1(CLK_TOP_USB, "usb", "usb_sel", 13),
+ 	GATE_TOP1(CLK_TOP_I2C2, "i2c2", "axi_sel", 16),
+ 	GATE_TOP1(CLK_TOP_MSDC0, "msdc0", "msdc0_sel", 17),
+ 
++	GATE_TOP2(CLK_TOP_PWM_B, "pwm_b", "axi_sel", 8),
++	GATE_TOP2(CLK_TOP_PWM1_FB, "pwm1_fb", "axi_d2", 9),
++	GATE_TOP2(CLK_TOP_PWM2_FB, "pwm2_fb", "axi_d2", 10),
++	GATE_TOP2(CLK_TOP_PWM3_FB, "pwm3_fb", "axi_d2", 11),
++	GATE_TOP2(CLK_TOP_PWM4_FB, "pwm4_fb", "axi_d2", 12),
++	GATE_TOP2(CLK_TOP_PWM5_FB, "pwm5_fb", "axi_d2", 13),
++
+ 	/*
+ 	 * The ADC only needs "aux_adc": without it every sample reads 0. What
+ 	 * the other two feed is unknown; closing them changes nothing here.
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+index 572d598..777d6c3 100644
+--- a/include/dt-bindings/clock/mediatek,mt6580-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -49,5 +49,13 @@
+ #define CLK_TOP_PMIC_26M		33
+ #define CLK_TOP_AUX_ADC			34
+ #define CLK_TOP_THERM			35
++#define CLK_TOP_PWM			36
++#define CLK_TOP_PWM_B			37
++#define CLK_TOP_PWM1_FB			38
++#define CLK_TOP_PWM2_FB			39
++#define CLK_TOP_PWM3_FB			40
++#define CLK_TOP_PWM4_FB			41
++#define CLK_TOP_PWM5_FB			42
++#define CLK_TOP_AXI_D2			43
+ 
+ #endif

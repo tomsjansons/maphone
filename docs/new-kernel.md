@@ -11,6 +11,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Internet through the laptop | Commands written down, not tried |
 | Screen, through `simple-framebuffer` | Works, colours confirmed by camera |
 | Backlight | Works, 40 to 1023 confirmed by camera |
+| Torch | Works, three levels, confirmed by camera. Run `torch 2`, Ctrl+C stops it. Off at start, and after a restart or a crash. At most 1.5 seconds at a time tried. The brighter camera flash is left out. See [device.md](device.md#torch) |
 | Storage | Works, read only. `boot` and `vendor` match the backup |
 | Battery measuring and charging | Works, about 470 mA, up to 4.20 V |
 | Touch | Works: ten taps, ten circles, up to the left edge. Uses its interrupt, so nothing runs while nobody touches, and restarts the controller when it stops during a touch or crashes. The interrupt was tested without a hand; a real finger still to do. See [device.md](device.md#touch-controller) |

@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 06:47:27 +0200
+Subject: [PATCH] dt-bindings: pwm: mediatek: add MT6580
+
+Five channels and the same registers as MT8516, so no driver change.
+---
+ .../devicetree/bindings/pwm/mediatek,mt2712-pwm.yaml          | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/pwm/mediatek,mt2712-pwm.yaml b/Documentation/devicetree/bindings/pwm/mediatek,mt2712-pwm.yaml
+index fc31758..4bbcbd2 100644
+--- a/Documentation/devicetree/bindings/pwm/mediatek,mt2712-pwm.yaml
++++ b/Documentation/devicetree/bindings/pwm/mediatek,mt2712-pwm.yaml
+@@ -29,6 +29,10 @@ properties:
+           - mediatek,mt8183-pwm
+           - mediatek,mt8365-pwm
+           - mediatek,mt8516-pwm
++      - items:
++          - enum:
++              - mediatek,mt6580-pwm
++          - const: mediatek,mt8516-pwm
+       - items:
+           - enum:
+               - mediatek,mt8195-pwm

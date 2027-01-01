@@ -1,0 +1,22 @@
+#!/bin/sh
+# The flash LED on the back as a torch. It goes off when this program ends, however it
+# ends. Usage: torch [1-3] [SECONDS]. Without SECONDS, Ctrl+C stops it.
+led=/sys/class/leds/white:torch
+level=${1:-1}
+case $level in [1-3]) ;; *) echo "usage: torch [1-3] [SECONDS]"; exit 1 ;; esac
+[ -e $led ] || { echo "no torch in this kernel"; exit 1; }
+
+sleep "${2:-2147483647}" &
+timer=$!
+# Watches this program from outside, so that even kill -9 can't leave the torch on.
+(
+	trap '' INT HUP TERM
+	while kill -0 $$ 2>/dev/null; do usleep 100000; done
+	echo 0 >$led/brightness
+	kill $timer
+) 2>/dev/null &
+watcher=$!
+trap 'kill -9 $watcher $timer 2>/dev/null; echo 0 >$led/brightness' EXIT
+trap exit INT HUP TERM
+echo "$level" >$led/brightness
+wait $timer

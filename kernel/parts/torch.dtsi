@@ -1,0 +1,50 @@
+/* The flash LED on the back, as a torch. Needs clocks.dtsi and pinctrl.dtsi.
+ *
+ * An SGM3785 drives it. Pins, and 30 % as the torch's brightness, are from the stock
+ * overlay in odmdtbo. The pulse timing is the chip's datasheet's. Its flash mode, which
+ * Android uses at 80 %, is left out. */
+#include <dt-bindings/leds/common.h>
+
+&pio {
+	torch_off_pins: torch-off-pins {
+		pins-enm {
+			pinmux = <(MTK_PIN_NO(8) | 0)>;		/* GPIO */
+			output-low;
+		};
+	};
+
+	torch_pwm_pins: torch-pwm-pins {
+		pins-enm {
+			pinmux = <(MTK_PIN_NO(8) | 2)>;		/* PWM_A */
+		};
+	};
+};
+
+/ {
+	pwm: pwm@11008000 {
+		compatible = "mediatek,mt6580-pwm", "mediatek,mt8516-pwm";
+		reg = <0x11008000 0x1000>;
+		interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_LOW>;
+		#pwm-cells = <2>;
+		clocks = <&topckgen CLK_TOP_PWM>, <&topckgen CLK_TOP_PWM_B>,
+			 <&topckgen CLK_TOP_PWM1_FB>, <&topckgen CLK_TOP_PWM2_FB>,
+			 <&topckgen CLK_TOP_PWM3_FB>, <&topckgen CLK_TOP_PWM4_FB>,
+			 <&topckgen CLK_TOP_PWM5_FB>;
+		clock-names = "top", "main", "pwm1", "pwm2", "pwm3", "pwm4", "pwm5";
+	};
+
+	led-controller {
+		compatible = "sgmicro,sgm3785";
+		flash-gpios = <&pio 16 GPIO_ACTIVE_HIGH>;
+		pwms = <&pwm 0 55000>;
+		pinctrl-names = "default", "pwm";
+		pinctrl-0 = <&torch_off_pins>;
+		pinctrl-1 = <&torch_pwm_pins>;
+
+		led {
+			function = LED_FUNCTION_TORCH;
+			color = <LED_COLOR_ID_WHITE>;
+			max-brightness = <3>;
+		};
+	};
+};
