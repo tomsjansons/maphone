@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 11:08:01 +0200
+Subject: [PATCH] pmdomain: mediatek: add the graphics chip of MT6580
+
+---
+ drivers/pmdomain/mediatek/mt6580-pm-domains.h | 41 +++++++++++++++++++
+ drivers/pmdomain/mediatek/mtk-pm-domains.c    |  5 +++
+ 2 files changed, 46 insertions(+)
+ create mode 100644 drivers/pmdomain/mediatek/mt6580-pm-domains.h
+
+diff --git a/drivers/pmdomain/mediatek/mt6580-pm-domains.h b/drivers/pmdomain/mediatek/mt6580-pm-domains.h
+new file mode 100644
+index 0000000..60f270c8
+--- /dev/null
++++ b/drivers/pmdomain/mediatek/mt6580-pm-domains.h
+@@ -0,0 +1,41 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++
++#ifndef __SOC_MEDIATEK_MT6580_PM_DOMAINS_H
++#define __SOC_MEDIATEK_MT6580_PM_DOMAINS_H
++
++#include "mtk-pm-domains.h"
++#include <dt-bindings/power/mediatek,mt6580-power.h>
++
++#define MT6580_TOP_AXI_PROT_EN_MFG_ASYNC	BIT(5)
++
++/*
++ * MT6580 power domain support, so far for the graphics chip only. The others are left
++ * as the bootloader has set them.
++ */
++static enum scpsys_bus_prot_block scpsys_bus_prot_blocks_mt6580[] = {
++	BUS_PROT_BLOCK_INFRA
++};
++
++static const struct scpsys_domain_data scpsys_domain_data_mt6580[] = {
++	[MT6580_POWER_DOMAIN_MFG] = {
++		.name = "mfg",
++		.sta_mask = PWR_STATUS_MFG,
++		.ctl_offs = SPM_MFG_PWR_CON,
++		.pwr_sta_offs = SPM_PWR_STATUS,
++		.pwr_sta2nd_offs = SPM_PWR_STATUS_2ND,
++		.sram_pdn_bits = GENMASK(11, 8),
++		.sram_pdn_ack_bits = GENMASK(15, 12),
++		.bp_cfg = {
++			BUS_PROT_INFRA_UPDATE_TOPAXI(MT6580_TOP_AXI_PROT_EN_MFG_ASYNC),
++		},
++	},
++};
++
++static const struct scpsys_soc_data mt6580_scpsys_data = {
++	.domains_data = scpsys_domain_data_mt6580,
++	.num_domains = ARRAY_SIZE(scpsys_domain_data_mt6580),
++	.bus_prot_blocks = scpsys_bus_prot_blocks_mt6580,
++	.num_bus_prot_blocks = ARRAY_SIZE(scpsys_bus_prot_blocks_mt6580),
++};
++
++#endif /* __SOC_MEDIATEK_MT6580_PM_DOMAINS_H */
+diff --git a/drivers/pmdomain/mediatek/mtk-pm-domains.c b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+index 6ec77ed..7805805 100644
+--- a/drivers/pmdomain/mediatek/mtk-pm-domains.c
++++ b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+@@ -18,6 +18,7 @@
+ #include <linux/soc/mediatek/infracfg.h>
+ #include <linux/soc/mediatek/mtk_sip_svc.h>
+ 
++#include "mt6580-pm-domains.h"
+ #include "mt6735-pm-domains.h"
+ #include "mt6795-pm-domains.h"
+ #include "mt6858-pm-domains.h"
+@@ -1281,6 +1282,10 @@ static int scpsys_get_bus_protection(struct device *dev, struct scpsys *scpsys)
+ }
+ 
+ static const struct of_device_id scpsys_of_match[] = {
++	{
++		.compatible = "mediatek,mt6580-power-controller",
++		.data = &mt6580_scpsys_data,
++	},
+ 	{
+ 		.compatible = "mediatek,mt6735-power-controller",
+ 		.data = &mt6735_scpsys_data,

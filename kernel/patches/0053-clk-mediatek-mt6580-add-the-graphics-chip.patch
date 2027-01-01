@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 11:08:01 +0200
+Subject: [PATCH] clk: mediatek: mt6580: add the graphics chip
+
+---
+ drivers/clk/mediatek/clk-mt6580.c | 64 ++++++++++++++++++++++++++++++-
+ 1 file changed, 63 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index 30b591e..482da18 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -3,7 +3,7 @@
+  * Clocks of the MediaTek MT6580, limited to what a small phone system needs.
+  * Register details are from MediaTek's 3.18 kernel (mt_clkmgr.c).
+  *
+- * Clocks missing from the tables (memory, CPU, camera, GPU, modem...)
++ * Clocks missing from the tables (memory, camera, modem...)
+  * keep whatever state the bootloader chose: Linux doesn't know them, so it can't
+  * turn them off as "unused". Clocks that are listed but have to stay on, are
+  * marked CLK_IS_CRITICAL.
+@@ -141,7 +141,13 @@ static const struct mtk_fixed_clk top_fixed_clks[] = {
+ #define MPLL_DIVIDERS		0x038f0f1f
+ #define UPLL_DIVIDERS		0x0307070f
+ 
++/* What "univpll_d3" in mfg_parents really is: UNIVPLL / 3, or 26 MHz. */
++#define CLK_MUX_SEL0		0x0
++#define  MFG_MUX		GENMASK(10, 8)
++#define  MFG_MUX_UNIVPLL_D3	2
++
+ static const struct mtk_fixed_factor top_divs[] = {
++	FIXED_DIV(CLK_TOP_MAINPLL_D3, "mainpll_d3", "mainpll", 3),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D5, "mainpll_d5", "mainpll", 5),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D7, "mainpll_d7", "mainpll", 7),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D8, "mainpll_d8", "mainpll", 8),
+@@ -150,6 +156,7 @@ static const struct mtk_fixed_factor top_divs[] = {
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D12, "mainpll_d12", "mainpll", 12),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D14, "mainpll_d14", "mainpll", 14),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D20, "mainpll_d20", "mainpll", 20),
++	FIXED_DIV(CLK_TOP_UNIVPLL_D3, "univpll_d3", "univpll", 3),
+ 	FIXED_DIV(CLK_TOP_UNIVPLL_D6, "univpll_d6", "univpll", 6),
+ 	FIXED_DIV(CLK_TOP_UNIVPLL_D7, "univpll_d7", "univpll", 7),
+ 	FIXED_DIV(CLK_TOP_UNIVPLL_D12, "univpll_d12", "univpll", 12),
+@@ -183,6 +190,21 @@ static const char * const smi_parents[] = {
+ 	"clk_null", "mainpll_d5", "mainpll_d7", "clk_null", "mainpll_d14",
+ };
+ 
++/*
++ * The graphics chip. Bits 3 to 5 choose UNIVPLL, MAINPLL / 3 or the slower ones, and
++ * only the last of these looks at bits 0 to 2.
++ */
++static const char * const mfg_parents[] = {
++	[0x00 ... 0x07] = "clk_null",
++	[0x08 ... 0x0f] = "univpll_d3",
++	[0x10 ... 0x17] = "mainpll_d3",
++	[0x18 ... 0x20] = "clk_null",
++	[0x21] = "mainpll_d5",
++	[0x22] = "mainpll_d7",
++	[0x23] = "clk_null",
++	[0x24] = "mainpll_d14",
++};
++
+ static const char * const usb_parents[] = {
+ 	"clk_null", "clk26m", "univpll_d16", "clk_null", "mainpll_d20",
+ };
+@@ -195,6 +217,8 @@ static const struct mtk_composite top_muxes[] = {
+ 	FIXED_MUX(CLK_TOP_UART1_SEL, "uart1_sel", uart_parents, 0x0, 19, 1),
+ 	FIXED_MUX(CLK_TOP_MSDC1_SEL, "msdc1_sel", msdc_parents, 0x0, 20, 3),
+ 	FIXED_MUX(CLK_TOP_PMICSPI_SEL, "pmicspi_sel", pmicspi_parents, 0x0, 24, 2),
++	/* The only one that changes. Its parents are all running, so at any time. */
++	MUX_FLAGS(CLK_TOP_MFG_SEL, "mfg_sel", mfg_parents, 0x4, 8, 6, 0),
+ 	FIXED_MUX(CLK_TOP_SMI_SEL, "smi_sel", smi_parents, 0x4, 16, 4),
+ 	FIXED_MUX(CLK_TOP_USB_SEL, "usb_sel", usb_parents, 0x4, 20, 3),
+ };
+@@ -232,6 +256,8 @@ static const struct mtk_gate top_gates[] = {
+ 	/* The backlight. The bootloader leaves it on, so it only stops when told to. */
+ 	GATE_MTK_FLAGS(CLK_TOP_PWM_MM, "pwm_mm", "pwm_mm_sel", &top0_cg_regs, 0,
+ 		       &mtk_clk_gate_ops_setclr, CLK_IGNORE_UNUSED),
++	GATE_MTK(CLK_TOP_MFG_MM, "mfg_mm", "mfg_sel", &top0_cg_regs, 2,
++		 &mtk_clk_gate_ops_setclr),
+ 	/*
+ 	 * The display's 26 MHz. Here a set bit means on. Left alone until a driver
+ 	 * uses it, like the MMSYS gates below.
+@@ -300,6 +326,9 @@ static int clk_mt6580_topck_probe(struct platform_device *pdev)
+ 
+ 	regmap_write(regmap, SET_MPLL_FREDIV_EN, MPLL_DIVIDERS);
+ 	regmap_write(regmap, SET_UPLL_FREDIV_EN, UPLL_DIVIDERS);
++	/* The graphics chip has no power yet, so this can't disturb it. */
++	regmap_update_bits(regmap, CLK_MUX_SEL0, MFG_MUX,
++			   FIELD_PREP(MFG_MUX, MFG_MUX_UNIVPLL_D3));
+ 
+ 	return mtk_clk_simple_probe(pdev);
+ }
+@@ -347,6 +376,24 @@ static const struct mtk_clk_desc mm_desc = {
+ 	.num_clks = ARRAY_SIZE(mm_gates),
+ };
+ 
++/* The graphics chip's own gate, which can only be reached while the chip has power. */
++static const struct mtk_gate_regs mfg_cg_regs = {
++	.set_ofs = 0x4,
++	.clr_ofs = 0x8,
++	.sta_ofs = 0x0,
++};
++
++static const struct mtk_gate mfg_gates[] = {
++	GATE_MTK(CLK_MFG_BG3D, "mfg_bg3d", "mfg_mm", &mfg_cg_regs, 0,
++		 &mtk_clk_gate_ops_setclr),
++};
++
++static const struct mtk_clk_desc mfg_desc = {
++	.clks = mfg_gates,
++	.num_clks = ARRAY_SIZE(mfg_gates),
++	.need_runtime_pm = true,
++};
++
+ /*
+  * The processor's clock: a mux, and behind it a divider that all four cores share. The
+  * PLL's own rate stays as the bootloader set it. It is the highest the vendor allows at
+@@ -563,6 +610,21 @@ static struct platform_driver clk_mt6580_infracfg_drv = {
+ };
+ builtin_platform_driver(clk_mt6580_infracfg_drv);
+ 
++static const struct of_device_id of_match_clk_mt6580_mfg[] = {
++	{ .compatible = "mediatek,mt6580-mfgcfg", .data = &mfg_desc },
++	{ /* sentinel */ }
++};
++
++static struct platform_driver clk_mt6580_mfg_drv = {
++	.probe = mtk_clk_simple_probe,
++	.driver = {
++		.name = "clk-mt6580-mfg",
++		.of_match_table = of_match_clk_mt6580_mfg,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(clk_mt6580_mfg_drv);
++
+ /* Made by drivers/soc/mediatek/mtk-mmsys.c */
+ static const struct platform_device_id clk_mt6580_mm_id_table[] = {
+ 	{ .name = "clk-mt6580-mm", .driver_data = (kernel_ulong_t)&mm_desc },

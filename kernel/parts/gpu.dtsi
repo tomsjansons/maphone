@@ -1,0 +1,77 @@
+/*
+ * The graphics chip, a Mali-400 with two pixel processors. Needs clocks, thermal and
+ * cpufreq (for infracfg) before it. Programs use it through Mesa, see docs/gpu.md.
+ */
+#include <dt-bindings/power/mediatek,mt6580-power.h>
+
+/ {
+	/* The chip's power switches. The ones of the processor cores are in here too, but
+	 * arch/arm/mach-mediatek/platsmp.c uses those by itself. */
+	syscon@10006000 {
+		compatible = "mediatek,mt6580-scpsys", "syscon", "simple-mfd";
+		reg = <0x10006000 0x1000>;
+
+		spm: power-controller {
+			compatible = "mediatek,mt6580-power-controller";
+			access-controllers = <&infracfg>;
+			#power-domain-cells = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			power-domain@0 {
+				reg = <MT6580_POWER_DOMAIN_MFG>;
+				clocks = <&topckgen CLK_TOP_MFG_MM>;
+				clock-names = "mfg";
+				#power-domain-cells = <0>;
+			};
+		};
+	};
+
+	mfgcfg: syscon@13000000 {
+		compatible = "mediatek,mt6580-mfgcfg", "syscon";
+		reg = <0x13000000 0x1000>;
+		power-domains = <&spm MT6580_POWER_DOMAIN_MFG>;
+		#clock-cells = <1>;
+	};
+
+	/* All at 1.15 V, which nothing changes: the stock kernel's table has that voltage
+	 * for each of them, and these are all it has. */
+	gpu_opps: opp-table-gpu {
+		compatible = "operating-points-v2";
+
+		opp-107250000 { opp-hz = /bits/ 64 <107250000>; };
+		opp-214500000 { opp-hz = /bits/ 64 <214500000>; };
+		opp-300300000 { opp-hz = /bits/ 64 <300300000>; };
+		opp-416000000 { opp-hz = /bits/ 64 <416000000>; };
+		opp-500500000 { opp-hz = /bits/ 64 <500500000>; };
+	};
+
+	gpu: gpu@13010000 {
+		compatible = "mediatek,mt6580-mali", "arm,mali-400";
+		reg = <0x13010000 0x10000>;
+		interrupts = <GIC_SPI 144 IRQ_TYPE_LEVEL_LOW>,
+			     <GIC_SPI 145 IRQ_TYPE_LEVEL_LOW>,
+			     <GIC_SPI 146 IRQ_TYPE_LEVEL_LOW>,
+			     <GIC_SPI 147 IRQ_TYPE_LEVEL_LOW>,
+			     <GIC_SPI 148 IRQ_TYPE_LEVEL_LOW>,
+			     <GIC_SPI 149 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-names = "gp", "gpmmu", "pp0", "ppmmu0", "pp1", "ppmmu1";
+		/* One gate for both */
+		clocks = <&mfgcfg CLK_MFG_BG3D>, <&mfgcfg CLK_MFG_BG3D>;
+		clock-names = "bus", "core";
+		power-domains = <&spm MT6580_POWER_DOMAIN_MFG>;
+		operating-points-v2 = <&gpu_opps>;
+		#cooling-cells = <2>;
+	};
+
+	thermal-zones {
+		cpu-thermal {
+			cooling-maps {
+				map1 {
+					trip = <&cpu_passive>;
+					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
+};

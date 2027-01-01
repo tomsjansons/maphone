@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 11:08:00 +0200
+Subject: [PATCH] dt-bindings: clock: mediatek: add the graphics chip of MT6580
+
+---
+ .../devicetree/bindings/clock/mediatek,syscon.yaml         | 5 ++++-
+ include/dt-bindings/clock/mediatek,mt6580-clk.h            | 7 +++++++
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml b/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
+index a52f90b..0eb8300 100644
+--- a/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
++++ b/Documentation/devicetree/bindings/clock/mediatek,syscon.yaml
+@@ -28,6 +28,7 @@ properties:
+               - mediatek,mt2712-mfgcfg
+               - mediatek,mt2712-vdecsys
+               - mediatek,mt2712-vencsys
++              - mediatek,mt6580-mfgcfg
+               - mediatek,mt6735-imgsys
+               - mediatek,mt6735-mfgcfg
+               - mediatek,mt6735-vdecsys
+@@ -93,7 +94,9 @@ if:
+   properties:
+     compatible:
+       contains:
+-        const: mediatek,mt8183-mfgcfg
++        enum:
++          - mediatek,mt6580-mfgcfg
++          - mediatek,mt8183-mfgcfg
+ then:
+   properties:
+     power-domains: true
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+index c36e223..7d9d1a1 100644
+--- a/include/dt-bindings/clock/mediatek,mt6580-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -65,11 +65,18 @@
+ #define CLK_TOP_SMI_SEL			48
+ #define CLK_TOP_SMI_MM			49
+ #define CLK_TOP_MIPI_26M		50
++#define CLK_TOP_MAINPLL_D3		51
++#define CLK_TOP_UNIVPLL_D3		52
++#define CLK_TOP_MFG_SEL			53
++#define CLK_TOP_MFG_MM			54
+ 
+ /* INFRACFG */
+ #define CLK_INFRA_CPU			0
+ #define CLK_INFRA_NR_CLK		1
+ 
++/* MFGCFG */
++#define CLK_MFG_BG3D			0
++
+ /* MMSYS */
+ #define CLK_MM_SMI_COMMON		0
+ #define CLK_MM_SMI_LARB0		1

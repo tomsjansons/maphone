@@ -56,7 +56,7 @@ on the stock kernel.
 Again after changing `kernel/` or the RAM disk.
 
 ```sh
-NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc sdcard backlight display torch touch thermal sensors smp cpufreq
+NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc sdcard backlight display torch touch thermal sensors smp cpufreq gpu
 ```
 
 The result is `build/k/final.img`, about 3.1 MB. The words after `phone` are files in
@@ -109,6 +109,8 @@ tools/venv/bin/python scripts/push_to_phone.py build/memtest /tmp/memtest
 tools/venv/bin/python scripts/run_on_phone.py '/tmp/memtest >/tmp/memtest.log 2>&1 &'
 tools/venv/bin/python scripts/run_on_phone.py 'cat /tmp/memtest.log'
 ```
+
+**The graphics chip.** See [gpu.md](gpu.md).
 
 **The processor's speed.** Counts how fast one core really runs, here core 2, against the
 13 MHz timer. It shows 0.13% too little.

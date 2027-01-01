@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 11:08:01 +0200
+Subject: [PATCH] dt-bindings: power: mediatek: add MT6580
+
+---
+ .../devicetree/bindings/mfd/mediatek,mt8195-scpsys.yaml   | 1 +
+ .../bindings/power/mediatek,power-controller.yaml         | 2 ++
+ include/dt-bindings/power/mediatek,mt6580-power.h         | 8 ++++++++
+ 3 files changed, 11 insertions(+)
+ create mode 100644 include/dt-bindings/power/mediatek,mt6580-power.h
+
+diff --git a/Documentation/devicetree/bindings/mfd/mediatek,mt8195-scpsys.yaml b/Documentation/devicetree/bindings/mfd/mediatek,mt8195-scpsys.yaml
+index 9f073d0..df37a0f 100644
+--- a/Documentation/devicetree/bindings/mfd/mediatek,mt8195-scpsys.yaml
++++ b/Documentation/devicetree/bindings/mfd/mediatek,mt8195-scpsys.yaml
+@@ -19,6 +19,7 @@ properties:
+   compatible:
+     items:
+       - enum:
++          - mediatek,mt6580-scpsys
+           - mediatek,mt6795-scpsys
+           - mediatek,mt6893-scpsys
+           - mediatek,mt8167-scpsys
+diff --git a/Documentation/devicetree/bindings/power/mediatek,power-controller.yaml b/Documentation/devicetree/bindings/power/mediatek,power-controller.yaml
+index d03e4a9..f094c34 100644
+--- a/Documentation/devicetree/bindings/power/mediatek,power-controller.yaml
++++ b/Documentation/devicetree/bindings/power/mediatek,power-controller.yaml
+@@ -23,6 +23,7 @@ properties:
+ 
+   compatible:
+     enum:
++      - mediatek,mt6580-power-controller
+       - mediatek,mt6735-power-controller
+       - mediatek,mt6795-power-controller
+       - mediatek,mt6858-power-controller
+@@ -103,6 +104,7 @@ $defs:
+       reg:
+         description: |
+           Power domain index. Valid values are defined in:
++              "include/dt-bindings/power/mediatek,mt6580-power.h" - for MT6580 type power domain.
+               "include/dt-bindings/power/mt6795-power.h" - for MT8167 type power domain.
+               "include/dt-bindings/power/mediatek,mt6858-power.h" - for MT6858 type power domain.
+               "include/dt-bindings/power/mediatek,mt6893-power.h" - for MT6893 type power domain.
+diff --git a/include/dt-bindings/power/mediatek,mt6580-power.h b/include/dt-bindings/power/mediatek,mt6580-power.h
+new file mode 100644
+index 0000000..02dd859
+--- /dev/null
++++ b/include/dt-bindings/power/mediatek,mt6580-power.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_POWER_MT6580_POWER_H
++#define _DT_BINDINGS_POWER_MT6580_POWER_H
++
++#define MT6580_POWER_DOMAIN_MFG		0
++
++#endif
