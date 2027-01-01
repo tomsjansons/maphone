@@ -380,3 +380,6 @@
 - Suspend and resume were changed to match but can't be tried yet.
 - Both emulator tests pass. The kernel grew by 1 KB to 1683 KB.
 - The finished image is on the phone.
+- After the review: one failed read no longer restarts the controller, only two in a row.
+  A restart that fails no longer upsets the supply's on and off count or repeats its message.
+  Not provoked on the phone; the finished image starts, polls and goes quiet as before.

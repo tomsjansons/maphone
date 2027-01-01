@@ -14,8 +14,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 3 | USB networking to the laptop | done |
 | 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | done |
 | 5 | All 2 GB of memory | done |
-| 6 | Touch through its interrupt instead of polling | working: needs review |
-| 7 | Flashlight | |
+| 6 | Touch through its interrupt instead of polling | done, finger test waits for the user |
+| 7 | Flashlight | working |
 | 8 | SD card slot | |
 | 9 | Processor speed control and idle | |
 | 10 | Real screen driver: off, on, sleep | |
@@ -27,7 +27,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 16 | Cameras | |
 | 17 | Mobile modem | |
 | 18 | Writing to internal storage, `userdata` only | |
-| 19 | Vibrator strength | |
+| 19 | Vibrator strength | hold: needs a decision |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | |
 
 ## Rules
@@ -143,3 +143,6 @@ Steps that need hands on the phone. Nothing else waits for these.
     was lost for 0.2 seconds after 2 seconds, with polling too.
   - If touch is worse than before, delete the `interrupts-extended` line in
     `kernel/parts/touch.dtsi` and build again: then it polls as before.
+- **Vibrator strength, a decision:** its supply is at 1.2 V and stock Android sets it higher.
+  Our rule is never to change a voltage. May we set this one to exactly what Android uses?
+  Nothing else hangs on that supply, as far as we know.

@@ -21,11 +21,11 @@ help after an endless loop in the firmware.
 A crashed firmware interrupts 900 times a second with the last report, finger
 included. Only a new scan number counts as a sign of life.
 ---
- drivers/input/touchscreen/silead.c | 151 ++++++++++++++++++++++++-----
- 1 file changed, 129 insertions(+), 22 deletions(-)
+ drivers/input/touchscreen/silead.c | 165 +++++++++++++++++++++++++----
+ 1 file changed, 143 insertions(+), 22 deletions(-)
 
 diff --git a/drivers/input/touchscreen/silead.c b/drivers/input/touchscreen/silead.c
-index 8aa7be8..ba36d6e 100644
+index 8aa7be8..7d14e73 100644
 --- a/drivers/input/touchscreen/silead.c
 +++ b/drivers/input/touchscreen/silead.c
 @@ -10,6 +10,7 @@
@@ -53,7 +53,7 @@ index 8aa7be8..ba36d6e 100644
  
  enum silead_ts_power {
  	SILEAD_POWER_ON  = 1,
-@@ -90,6 +94,12 @@ struct silead_ts_data {
+@@ -90,6 +94,14 @@ struct silead_ts_data {
  	const u16 *map_y;
  	u16 map_size_x;
  	u16 map_size_y;
@@ -61,12 +61,14 @@ index 8aa7be8..ba36d6e 100644
 +	struct delayed_work poll;
 +	bool irq_seen;		/* the interrupt works, no need to poll */
 +	bool stopped;		/* could not be restarted yet */
++	bool unpowered;		/* because the supplies did not come on */
++	bool read_failed;	/* the last time it was asked */
 +	bool touched;
 +	u16 scan;		/* GSL968: number of the scan reported, 0 if none */
  };
  
  struct silead_fw_data {
-@@ -126,8 +136,6 @@ static void silead_apply_efi_fw_min_max(struct silead_ts_data *data)
+@@ -126,8 +138,6 @@ static void silead_apply_efi_fw_min_max(struct silead_ts_data *data)
  	}
  }
  
@@ -75,7 +77,7 @@ index 8aa7be8..ba36d6e 100644
  static int silead_ts_request_input_dev(struct silead_ts_data *data)
  {
  	struct device *dev = &data->client->dev;
-@@ -155,15 +163,6 @@ static int silead_ts_request_input_dev(struct silead_ts_data *data)
+@@ -155,15 +165,6 @@ static int silead_ts_request_input_dev(struct silead_ts_data *data)
  	data->input->name = SILEAD_TS_NAME;
  	data->input->phys = "input/ts";
  	data->input->id.bustype = BUS_I2C;
@@ -91,7 +93,7 @@ index 8aa7be8..ba36d6e 100644
  
  	error = input_register_device(data->input);
  	if (error) {
-@@ -271,7 +270,7 @@ static void silead_ts_get_pos(struct silead_ts_data *data, const u8 *buf,
+@@ -271,7 +272,7 @@ static void silead_ts_get_pos(struct silead_ts_data *data, const u8 *buf,
  	touchscreen_set_mt_pos(pos, &data->prop, x, y);
  }
  
@@ -100,7 +102,7 @@ index 8aa7be8..ba36d6e 100644
  {
  	struct silead_ts_data *data = i2c_get_clientdata(client);
  	struct input_dev *input = data->input;
-@@ -284,9 +283,12 @@ static void silead_ts_read_data(struct i2c_client *client)
+@@ -284,9 +285,12 @@ static void silead_ts_read_data(struct i2c_client *client)
  					      SILEAD_TS_DATA_LEN, buf);
  	if (error < 0) {
  		dev_err_ratelimited(dev, "Data read error %d\n", error);
@@ -114,7 +116,7 @@ index 8aa7be8..ba36d6e 100644
  	if (buf[0] > SILEAD_MAX_FINGERS) {
  		dev_warn(dev, "More touches reported then supported %d > %d\n",
  			 buf[0], SILEAD_MAX_FINGERS);
-@@ -340,13 +342,8 @@ static void silead_ts_read_data(struct i2c_client *client)
+@@ -340,13 +344,8 @@ static void silead_ts_read_data(struct i2c_client *client)
  	input_mt_sync_frame(input);
  	input_report_key(input, KEY_LEFTMETA, softbutton_pressed);
  	input_sync(input);
@@ -129,7 +131,7 @@ index 8aa7be8..ba36d6e 100644
  }
  
  static int silead_ts_init(struct i2c_client *client)
-@@ -672,16 +669,107 @@ static int silead_ts_setup(struct i2c_client *client)
+@@ -672,16 +671,119 @@ static int silead_ts_setup(struct i2c_client *client)
  	return 0;
  }
  
@@ -156,10 +158,10 @@ index 8aa7be8..ba36d6e 100644
 -	struct i2c_client *client = data->client;
 +	u16 last_scan;
 +	int error;
-+
-+	guard(mutex)(&data->lock);
  
 -	silead_ts_read_data(client);
++	guard(mutex)(&data->lock);
++
 +	data->irq_seen = true;
 +	last_scan = data->scan;
 +	error = silead_ts_read_data(data->client);
@@ -189,7 +191,8 @@ index 8aa7be8..ba36d6e 100644
 +{
 +	int error;
 +
-+	dev_warn(&data->client->dev, "Controller stopped, restarting it\n");
++	if (!data->stopped)
++		dev_warn(&data->client->dev, "Controller stopped, restarting it\n");
 +
 +	data->touched = false;
 +	data->irq_seen = false;
@@ -198,10 +201,12 @@ index 8aa7be8..ba36d6e 100644
 +
 +	/* A reset is not enough to get it out of a loop in its firmware */
 +	silead_ts_set_power(data->client, SILEAD_POWER_OFF);
-+	regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
++	if (!data->unpowered)
++		regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
 +	msleep(SILEAD_POWER_SLEEP);
 +	error = regulator_bulk_enable(ARRAY_SIZE(data->regulators),
 +				      data->regulators);
++	data->unpowered = error;
 +	if (!error)
 +		error = silead_ts_setup(data->client);
 +
@@ -218,11 +223,20 @@ index 8aa7be8..ba36d6e 100644
 +	struct silead_ts_data *data = container_of(work, struct silead_ts_data,
 +						   poll.work);
 +	struct i2c_client *client = data->client;
++	bool failed_before;
 +	int error;
 +
 +	guard(mutex)(&data->lock);
 +
++	failed_before = data->read_failed;
 +	error = silead_ts_read_data(client);
++	data->read_failed = error;
++
++	/* One failed read may be a disturbance on the bus. Look again soon. */
++	if (error && !failed_before && !data->stopped) {
++		silead_ts_schedule_poll(data, SILEAD_SILENCE_MS);
++		return;
++	}
 +
 +	if (device_is_compatible(&client->dev, "silead,gsl968") &&
 +	    (error || data->stopped || (data->irq_seen && !silead_ts_gsl968_runs(client))))
@@ -239,7 +253,7 @@ index 8aa7be8..ba36d6e 100644
  static void silead_ts_read_props(struct i2c_client *client)
  {
  	struct silead_ts_data *data = i2c_get_clientdata(client);
-@@ -813,8 +901,19 @@ static int silead_ts_probe(struct i2c_client *client)
+@@ -813,8 +915,19 @@ static int silead_ts_probe(struct i2c_client *client)
  	if (error)
  		return error;
  
@@ -260,7 +274,7 @@ index 8aa7be8..ba36d6e 100644
  
  	error = devm_request_threaded_irq(dev, client->irq,
  					  NULL, silead_ts_threaded_irq_handler,
-@@ -825,15 +924,20 @@ static int silead_ts_probe(struct i2c_client *client)
+@@ -825,15 +938,20 @@ static int silead_ts_probe(struct i2c_client *client)
  		return error;
  	}
  
@@ -281,7 +295,7 @@ index 8aa7be8..ba36d6e 100644
  	silead_ts_set_power(client, SILEAD_POWER_OFF);
  	return 0;
  }
-@@ -841,6 +945,7 @@ static int silead_ts_suspend(struct device *dev)
+@@ -841,6 +959,7 @@ static int silead_ts_suspend(struct device *dev)
  static int silead_ts_resume(struct device *dev)
  {
  	struct i2c_client *client = to_i2c_client(dev);
@@ -289,7 +303,7 @@ index 8aa7be8..ba36d6e 100644
  	bool second_try = false;
  	int error, status;
  
-@@ -872,6 +977,8 @@ static int silead_ts_resume(struct device *dev)
+@@ -872,6 +991,8 @@ static int silead_ts_resume(struct device *dev)
  		return -ENODEV;
  	}
  
