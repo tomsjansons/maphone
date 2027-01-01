@@ -849,3 +849,20 @@ The phone was still in use for other measurements.
 - Sizes: kernel 2351 KB instead of 2047, image 4.0 MB without the firmware and 4.7 with it. The two login
   programs make the RAM disk larger.
 - The ordinary emulator test passes too. What happens on the phone without firmware was not tried.
+
+### Wi-Fi: after the review, on the laptop only
+Another look at the code before it runs for the first time. Nothing was tried on the phone.
+
+- **Voltage:** a fuse that asks for 3.6 V would have passed without a change, as the supply starts there. Now
+  only 3.5 V is accepted.
+- **Keys:** the driver waits until the firmware has carried out the command, so the first packets can't overtake it.
+  What should be encrypted and has no key is dropped.
+- **Crash fixed:** switching Wi-Fi off under traffic could have used memory that was already freed.
+- **Limits per country:** compared with the phone's own module, field by field. Our country `EU` isn't in its table, so
+  the firmware would have got no limits with it. Our own cap of 20 dBm was there. Now it gets what
+  stock sends in Europe.
+- **Refused:** calibrations with two features that this phone's doesn't have and nobody has understood.
+- Protected management frames: no longer trusted unseen. To be tested on the phone.
+- Without firmware in the image there is one plain line in `dmesg` instead of an error.
+- New: `scripts/check_wifi_closed.py`, for the test from the laptop that nothing on the phone can be reached.
+- Where each layout comes from is in [radio.md](radio.md#the-wi-fi-interface).

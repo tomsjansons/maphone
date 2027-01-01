@@ -22,8 +22,8 @@ tries. The stock driver (`wmt_set_pmic_voltage` in `wmt_drv.ko`) turns that into
 before it calibrates the radio. So Android never uses the radio at 3.6 V here.
 
 **Approved by the user on 2027-01-01:** 3.5 V on this supply, and no other value. Our regulator
-driver can't set another one. The radio driver reads the fuse, sets the voltage, reads the register back
-and only then goes on. It is one field of one register, from 3 to 2, and 0.1 V **lower**. Nothing else
+driver can't set another one. The radio driver reads the fuse, refuses any value but 2, sets the voltage, reads the
+register back and only then goes on. It is one field of one register, from 3 to 2, and 0.1 V **lower**. Nothing else
 hangs on `VCN33` in the stock device tree. Written, not tried on the phone yet.
 
 Until then the supply is on at 3.6 V in its low power mode, for about 0.6 seconds. Stock
@@ -99,20 +99,43 @@ It takes and gives data as Ethernet frames, where `mac80211` wants them as in th
 `mt76` can't be used: its SDIO chips have the same registers, but newer packets and commands.
 
 ### Checking the login on the phone
-The laptop's Wi-Fi and the phone are in the same network then. From the laptop, and only against the
-phone's own address there:
+For when the phone is in the laptop's Wi-Fi. Only the phone is asked, and no setting of the laptop changes.
 
-1. `nc -l -p 99` on the phone, and connect to it from the laptop. This must work, or the rest proves nothing.
-   Many routers keep Wi-Fi devices apart.
-2. All TCP ports of the phone's Wi-Fi address: none open. Port 23 over the cable: open.
-3. With the cable's network switched off on the laptop, send to `10.213.77.1` through the Wi-Fi with the phone's MAC
-   address set by hand: no answer on port 23. Needs `sudo` on the laptop, so the user decides.
+```sh
+# on the phone, over the cable
+wifi status                          # shows its address
+nc -lk -p 9999 -e /bin/true &        # shows that packets of the test arrive
+netstat -ltun                        # open: 10.213.77.1:23, and this 9999. Nothing else
+# on the laptop
+sudo python3 -I scripts/check_wifi_closed.py ADDRESS
+# on the phone
+kill $!
+```
+
+It should print eleven lines: ten with `ok`, then `OK: nothing but the test's own server can be reached`.
+
+- **First four lines:** the test's own server answers on the phone's Wi-Fi address, the login answers over the cable,
+  and packets made by hand arrive, also with the laptop's cable address as sender. If one of these
+  is `BAD`, the rest proves nothing. Many routers keep Wi-Fi devices apart.
+- **Next four:** login and server at `10.213.77.1`, asked through the Wi-Fi, with the laptop's own
+  address and with its cable address as sender. All must say `no answer`.
+- **Last two:** of all 65535 ports on the Wi-Fi address only 9999 is open, and every port answered. Silent ports
+  can also come from a bad connection, so then run it again.
+
+Tried between two pretend machines on the laptop: all fine with the rule of `/init`, and four times `BAD` without it.
 
 ## What is left
 1. **Try it on the phone**, step by step: 3.5 V and calibration, firmware, scan, join, traffic.
 2. **Measure**: current with Wi-Fi off, idle and connected; speed; an hour of scans; 50 times off and on.
-3. To find out there, because the source doesn't say: whether frames come marked as encrypted, whether the firmware
-   removes what encryption added to protected management frames, and whether beacons still arrive while connected.
+3. Find out there, because the source doesn't say:
+   - Whether received frames come marked as encrypted, and whether beacons still arrive while connected.
+   - **Protected management frames, received.** Does the firmware decrypt them, and drop old ones sent again? Until that is
+     known, the driver doesn't claim so, and Linux decrypts and checks them itself. If the firmware did it already, Linux
+     drops them: then a goodbye from the access point goes unnoticed until its beacons stop.
+   - **The same, sent.** The driver hands them over unencrypted but marked as protected. The vendor's source says that the
+     hardware sees the mark and encrypts. If it doesn't, Linux has to (`IEEE80211_KEY_FLAG_SW_MGMT_TX`).
+   - To test both: an access point that requires protection, leave with `wifi off`, and let it send the phone away.
+   - 30 seconds after the start, whether `dmesg` has "disabling" lines for `vcn18`, `vcn28` or `vcn33`.
 4. **Keep the login** over a restart, once the phone has storage that we may write.
 5. Bluetooth, GPS and FM.
 
@@ -120,8 +143,27 @@ For transmitting: power only from this phone's calibration and the stock limits,
 at most 20 dBm. The driver has both limits built in and doesn't start without calibration.
 
 ## The Wi-Fi interface
-From the vendor's source and `wlan_drv.ko`. **None of this has been tried.** Numbers are
-little endian.
+**None of this has been tried.** Numbers are little endian.
+
+**Where it comes from:**
+- **Source:** the driver "gen2" in <https://github.com/docs007/MT6580-Kernel-3.18>, commit `ad5fad49665d` of
+  2017-09-19, in `drivers/misc/mediatek/connectivity/wlan/gen2`. It is for the same chip, but another phone.
+  The kernel source in `ref-3.18.79` doesn't have it.
+- **Module:** this phone's own `wlan_drv.ko`, from the `vendor` partition in the backup, by disassembly.
+
+| Layout | Known from |
+|---|---|
+| Registers, loading the firmware | Source and module |
+| **Transmit power `0x28`, radio settings `0x31`, channels `0x13`, limits `0x4a` and `0x36`, `0x3d`** | **Module, each field**, same as the source |
+| **Scan `0x04`, channel for the login `0x20`, radio part of the access point `0x1d`** | **Module, each field**, same as the source |
+| Access point `0x16`, and the header of sent packets | Source. Offsets in the module match |
+| Access point's station, its priorities, keys, multicast, sleeping, aggregation window | Source. Only the sizes were compared with the module |
+| Header of received packets, events | Source only |
+| `reserved` bit that marks a login as not encrypted | Source, where stock uses it. Its meaning is a guess |
+| Received frames marked as encrypted mean "decrypted and checked" | Guess. Stock acts as if |
+| The answer to a question after a key shows that the key is set | Guess, from commands being carried out in order |
+
+So everything that decides on transmit power or channels is proven from the module.
 
 **Registers** at `0x180f0000`, interrupt SPI 155:
 
@@ -157,11 +199,18 @@ queues have room for 1, 36, 1, 1, 4 and 1 packets: background, normal, video, vo
 | `0x28` transmit power | 40 bytes at 12, as byte 196 is 1 |
 | `0x31` radio settings | 144 bytes at 52 |
 | `0x13` allowed channels | Ours: 2.4 GHz, 1 to 13 |
-| `0x4a` limits per country | Stock's default, no entries |
+| `0x4a` limits per country | 20 dBm on channels 1 to 14, as stock sends for European countries |
 | `0x36` limits on channels 1 and 11 | Bytes 199 to 201, as byte 198 is 1 |
+| `0x3d` bands | Zeros: no 5 GHz |
 
-The MAC address is at 4. Command `0xc9` has more power offsets, 200 bytes at 268. It is only sent if byte
-468 is set, which it isn't on this phone. The last byte of `0x36` says whether channels 12 and 13 are allowed.
+The MAC address is at 4. The last byte of `0x36` says whether channels 12 and 13 are allowed.
+
+- **Country:** stock's table of limits has `DE`, `LV` and so on, but not `EU`. For that one it sends no limits. In the
+  source, all 27 countries of the EU have 20 dBm in it for 2.4 GHz, so the driver says `DE`.
+- **Refused calibrations:** with byte 468 set, stock also sends `0xc9`, 200 bytes of power offsets from 268. With
+  bit 27 of the number at 124 set and the number at 80 zero, stock works that number out. Neither is
+  so on this phone. Nobody has understood them, so driver and extractor refuse both.
+- **Left out:** after `0x4a` stock sends a list of channels where it only listens while scanning. We set none.
 
 ## Other facts
 - **Serial port to the processor** (`BTIF`, `0x1100e000`): gate 12 in the same register as the other
