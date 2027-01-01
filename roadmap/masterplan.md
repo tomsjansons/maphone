@@ -114,7 +114,7 @@ it, as one line of JSON each. It is easy to log, replay and test, and fits the c
 The development environment uses lines of JSON over a local socket. That is decided, and doesn't bind the phone.
 
 ## Licence
-**Proposed: GPL-3.0 for all of our code but the kernel.** Until it is changed, GPL-2.0-only holds for everything.
+**Decided: GPL-3.0-only for our own code, GPL-2.0-only for `kernel/`.**
 
 - **The problem:** GPL-2.0 lets nobody add conditions of their own. Apache-2.0 has some: who sues over patents
   loses the licence. So a program that contains both can't be passed on without breaking one of them. The FSF and Apache
@@ -125,8 +125,10 @@ The development environment uses lines of JSON over a local socket. That is deci
 - **What can:** everything else here. Git shows no other person as author, so the user may decide alone. What was
   published already stays available under version 2 as well.
 - **No clash on the phone:** the kernel, BusyBox and maphOS are separate programs next to each other.
-- **Apps:** say clearly that Luau apps that only use the phone's functions may have any licence. Otherwise people
-  who want to write one have to wonder.
+- **Apps, decided:** our own Luau apps, such as the dialer, are GPL-3.0-only. Apps by others that only use the phone's
+  functions may have any licence. Whoever changes and shares one of ours keeps it GPL-3.0. The licence itself doesn't say
+  clearly what holds for apps, so this needs a written exception next to it, before the first app interface is
+  published.
 
 This is how the licences are commonly read, not advice from a lawyer.
 
@@ -152,6 +154,7 @@ This is how the licences are commonly read, not advice from a lawyer.
 | Workspaces | One for the user, others for agents | Decided |
 | Browser | Must have. Engine open, WebKit first to try | Engine proposed |
 | Code | Modules with READMEs, pure cores, fuzzing | Decided |
+| Licence | GPL-3.0-only, and GPL-2.0-only for `kernel/`. Apps by others: any | Decided |
 | Shell | `brush`, a bash in Rust. Real bash if that falls short | Proposed |
 | Linux apps | Our own small Wayland compositor with Smithay | Proposed, late |
 | Android apps | Try Android Translation Layer. Don't write our own | Proposed, late |
@@ -291,7 +294,6 @@ In rough order. Only task 00 is worked out. The others get their details when th
 ## Open questions
 | Question | Needed for |
 |---|---|
-| Licence: is GPL-3.0 right for everything but the kernel? See [licence](#licence) | 00 |
 | How do the parts of the phone talk to each other? See [messages](#messages-between-the-parts) | 01 |
 | Is the Command Code plan GOAT, Pro or Max? Go has no API access | 04 |
 | How does the Obsidian vault sync now? | 08 |

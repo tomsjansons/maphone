@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-3.0-only
 /* How fast does each core really run? Needs nothing from the kernel's speed control.
  *
  * cpuspeed [CORE]        default: all of them, one after the other

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-3.0-only
 /* Memory test: fills all memory a program can get, and reads it back.
  *
  * memtest [LEAVE_MB [ROUNDS]]    default: leave 48 MB for the system, one round

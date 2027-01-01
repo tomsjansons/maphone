@@ -29,5 +29,9 @@ draws a circle where you tap. The phone starts it by itself. See
 
 ## Licence
 
-[GPL-2.0-only](LICENSE), the same as Linux. `device-info/` is output from the phone and
+- Our own code: [GPL-3.0-only](LICENSE).
+- Everything in `kernel/`: [GPL-2.0-only](kernel/LICENSE), the same as Linux, which it is a part of.
+- A file that names another licence has that one.
+
+Until 2027-01-02 all of it was GPL-2.0-only. `device-info/` is output from the phone and
 is there for reference.

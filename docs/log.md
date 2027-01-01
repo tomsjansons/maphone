@@ -734,3 +734,4 @@
 - New rule for all code but the kernel, in `CLAUDE.md`: modules with a README, a pure core and fuzzing.
 - Tried on the laptop for it: Alpine in a container, and the small model Needle with Latvian commands. Results are in
   [the master plan](../roadmap/masterplan.md#what-we-measured).
+- Licence changed by the user's decision: GPL-3.0-only for our own code. `kernel/` stays GPL-2.0-only.

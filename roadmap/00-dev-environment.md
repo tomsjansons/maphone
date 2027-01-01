@@ -121,7 +121,7 @@ sim network none          # or slow, good
 sim time +1h
 sim device calls off      # as if the phone had no modem
 
-sim tree                  # what is on the screen, as text or JSON
+sim tree                  # what is on the screen, as text or JSON. --style adds the looks
 sim screenshot now.png
 sim tap "Answer"          # by its label, or by position
 sim type "On my way"
@@ -157,13 +157,35 @@ screen is our own, so we have the tree, the input and the clock in our hands alr
 The model is `egui_kittest` from the Rust library egui: find an element by its label, tap it, let everything settle,
 and look again. It builds on **AccessKit**, a description of what is on a screen, made for screen readers.
 
-**Proposed: our tree can be given out as AccessKit's.** Then tests, agents and screen readers all
-read the same thing, and its test library `kittest` may fit without our own. Try that first.
+**AccessKit isn't enough for looks.** It has fields for background and text colour, font, size and place, but none for
+borders, rounded corners, spacing, shadows or what lies on top of what. So there are three things to look at, all from the
+same screen:
+
+| | Answers | Comes from |
+|---|---|---|
+| **Meaning** | Is there a button "Answer", and can it be pressed? | AccessKit's format, proposed. Also for agents and screen readers |
+| **Style** | Is it blue? How large, where, in which font? Does it cover something? | Our own tree, after layout and themes are worked out |
+| **Picture** | Does it really look right? | The finished drawing |
+
+```
+expect "Answer"
+expect "Answer" enabled
+expect "Answer" color = theme.accept
+expect "Answer" height >= 48
+```
+
+- **Compare with the theme, not with a number**, where possible. Then a new shade of green breaks no test, but a wrong
+  button does.
+- **Some rules hold for every screen** and are checked by themselves: text can be told from its background, buttons are
+  large enough for a finger, no text is cut off, nothing lies outside the screen.
+- `sim tree` shows the meaning, `sim tree --style` the rest.
+- Try `kittest`, the test library on top of AccessKit, before writing our own for the first kind.
 
 | Kind of test | Finds | How many |
 |---|---|---|
 | Cores, by fuzzing | States that nobody thought of | Most |
-| Tree: tap, and read what is there | Wrong behaviour | Many |
+| Meaning: tap, and read what is there | Wrong behaviour | Many |
+| Style: read colour, size and place | A wrong state, unreadable or cut off text | Some |
 | Picture compared with a stored one | Wrong looks | Few. They break with every change of the design |
 
 Pictures in tests are drawn by the processor alone, as graphics chips differ in details.
@@ -199,7 +221,6 @@ Pictures in tests are drawn by the processor alone, as graphics chips differ in 
 Luau, apps, a real design, permissions, agents, voice, the sound of a call, sandboxing our own programs.
 
 ## To decide when starting
-- **Licence**, see [the proposal](masterplan.md#licence). Before the first line.
 - **What draws the window.** The test screen is thrown away in 01, but the window should come from a library that can
   stay.
 

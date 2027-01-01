@@ -12,6 +12,7 @@ Somebody else writes one from our documentation alone, and it installs from a li
 - **It says what it needs**, and the phone enforces that.
 - **An agent can't install one** without the user's yes.
 - **Remove it** and nothing is left.
+- **Any licence** is allowed, see [licence](masterplan.md#licence).
 - **A stable interface** with a version number, and documentation that models can read.
 
 Users judge for themselves what they install, as with `pi`'s extensions. That doesn't make the sandbox optional: strangers' code is the
