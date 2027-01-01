@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 03:12:26 +0200
+Subject: [PATCH] mfd: mt6397: add the clock to MT6350
+
+It is at the same place and uses the same interrupt as in MT6323.
+---
+ drivers/mfd/mt6397-core.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/mfd/mt6397-core.c b/drivers/mfd/mt6397-core.c
+index c003e11..8ef6090 100644
+--- a/drivers/mfd/mt6397-core.c
++++ b/drivers/mfd/mt6397-core.c
+@@ -173,6 +173,11 @@ static const struct mfd_cell mt6350_devs[] = {
+ 	{
+ 		.name = "mt6323-auxadc",
+ 		.of_compatible = "mediatek,mt6323-auxadc",
++	}, {
++		.name = "mt6350-rtc",
++		.num_resources = ARRAY_SIZE(mt6323_rtc_resources),
++		.resources = mt6323_rtc_resources,
++		.of_compatible = "mediatek,mt6350-rtc",
+ 	}, {
+ 		.name = "mt6350-regulator",
+ 	}, {

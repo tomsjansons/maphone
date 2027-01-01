@@ -1,6 +1,7 @@
 /* Runs before the kernel, straight from the phone's bootloader.
  *
- * 1. Starts the hardware watchdog, so a frozen kernel restarts the phone.
+ * 1. Makes the bootloader come back to us after a crash, and starts the hardware
+ *    watchdog, so a frozen kernel restarts the phone.
  * 2. Silences the bootloader's timers, which would crash the new kernel, and
  *    starts the one the processor's own timer depends on.
  * 3. Turns on the USB clocks, as there is no clock driver for this chip yet.
@@ -25,6 +26,13 @@ _start:
 
 start:
 	cpsid	aif
+	/* After a watchdog restart the bootloader saves a crash dump and starts Android.
+	 * These four bytes, "\0ELF", tell it that the kernel has already saved one. Then
+	 * it starts as usual, so the note in "para" brings our system back. */
+	ldr	r4, =0x83ff0000
+	ldr	r5, =0x464c4500
+	str	r5, [r4]
+	dsb
 	ldr	r4, =0x10007000		/* watchdog */
 	ldr	r5, =((WATCHDOG_SECONDS * 64) << 5) | 0x8
 	str	r5, [r4, #4]		/* time limit */

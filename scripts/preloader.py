@@ -6,7 +6,8 @@ over to fastboot, or read and write memory. Used by try_kernel.py.
 Why memory access matters: after a watchdog restart the bootloader assumes a crash
 and goes straight to Android, ignoring fastboot requests and the note in `para`
 (function at 0x1f04 in lk, checking the RAM console's watchdog status). Asking the
-chip for a software restart from here clears that.
+chip for a software restart from here clears that. Our launcher.S also prevents it, for
+images that get that far.
 """
 import struct
 import time

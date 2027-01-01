@@ -5,7 +5,7 @@ Usage: tools/venv/bin/python scripts/try_kernel.py IMAGE [SECONDS]
 
 Needs no button presses as long as the phone is running our system, is in
 fastboot, or restarts by itself. Ends with one of:
-  UP     our USB serial port appeared
+  UP     our USB serial port appeared; the phone's clock is set from the laptop's
   DIED   the phone restarted; it is caught and left in fastboot, and the
          kernel's last messages are saved next to the image as IMAGE.log
   LOST   nothing seen for SECONDS (default 90); it may need a long press on Power
@@ -174,6 +174,10 @@ def main():
     done = subprocess.run([sys.executable, str(Path(__file__).with_name("run_on_phone.py")),
                            "touch /tmp/keep; uname -r"], capture_output=True, text=True, timeout=60)
     print("shell: " + (done.stdout or done.stderr).strip().splitlines()[-1])
+    # Reading the RAM after a crash resets the clock in the power chip.
+    done = subprocess.run([sys.executable, str(Path(__file__).with_name("set_clock.py"))],
+                          capture_output=True, text=True, timeout=60)
+    print("clock: " + (done.stdout or done.stderr).strip().splitlines()[-1])
 
 
 if __name__ == "__main__":

@@ -46,6 +46,11 @@
 			reg = <0x83f10000 0x10000>;
 			console-size = <0x10000>;
 		};
+
+		/* kernel/launcher.S leaves a mark here for the bootloader. Keep it. */
+		crash-mark@83ff0000 {
+			reg = <0x83ff0000 0x1000>;
+		};
 	};
 
 	/* Fed by MediaTek timer 6, which kernel/launcher.S starts. */

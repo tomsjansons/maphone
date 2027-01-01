@@ -41,10 +41,15 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
 - **Recovery:** `fastboot oem reboot-recovery`. Works.
 - Every start shows an "Orange State" warning for 5 seconds.
 - `lk` decides the mode at `0x1f04` (load address `0x81e00000`). It checks, in order:
-  crash, preloader request, the fastboot flag, `boot-recovery` in `para`, buttons.
-  After a watchdog restart the first check wins and Android starts. A software
-  restart is not treated as a crash.
-- After a crash `lk` may also write a dump to `expdb`.
+  crash, preloader request, the fastboot flag, the recovery flag, `boot-recovery` in
+  `para`, buttons. The two flags are in the clock, see [Clock](#clock).
+- A watchdog restart counts as a crash, a software restart doesn't. After a crash `lk`
+  skips all other checks, writes a dump to `expdb` and starts Android.
+- **Unless** RAM at `0x83ff0000` holds `00 45 4c 46`. Then `lk` thinks the kernel has
+  saved a dump already, and carries on with the other checks. RAM survives the restart.
+  `kernel/launcher.S` writes those bytes, so with the note in `para` our system comes back
+  by itself. An image that keeps crashing restarts for ever instead of ending in Android;
+  `scripts/try_kernel.py` can catch it at any restart.
 - **Out of Android without touching the phone:** the stock kernel accepts a USB keyboard
   and touchscreen from the laptop (Android Open Accessory 2, requests 51 and 54 to 57),
   also with USB debugging off. Hold the power key (consumer usage `0x30`) for 1.5 seconds,
@@ -101,6 +106,29 @@ kernel does, as root, and uses about 24 MB of the 1969 MB RAM.
 - The limits are in `/vendor/etc/.tp/thermal.conf`. It is scrambled: each character is
   moved up by its position in the line modulo 10, within the 91 characters from space on.
   The 117 and 100 are also the first two built into the stock kernel.
+
+## Clock
+In the power chip, registers `0x8000` to `0x803e` behind the PMIC wrapper. Keeps running
+through restarts.
+
+- Holds UTC. Year 0 is 1968: the preloader, `lk`, the stock kernel and ours all agree, so
+  Android shows the time we set, in its own time zone. Android itself resets any date after
+  2038-01-19 to 2010-01-01.
+- Set it: `tools/venv/bin/python scripts/set_clock.py`. `scripts/try_kernel.py` does so too.
+- The preloader sets it to 2018-01-01 when it thinks the clock has stopped. mtkclient's
+  helper causes that every time, so `scripts/read_ram.py`, and any crash caught by
+  `try_kernel.py`, resets the clock.
+- It is surrounded by other data. Only change these bits on purpose:
+
+  | Register | |
+  |---|---|
+  | `0x802c` | Bit 4 start recovery, 6 skip the power key, 7 switch on at a set time, 13 fastboot, 14 charging screen |
+  | `0x802e`, `0x8030`, `0x8032` | The time to switch on, and a few flags |
+  | `0x801c`, bits 14:8 | Android's battery level in percent |
+
+- The recovery flag is no use after a crash: `lk` reads it after its crash check, like the
+  note in `para`. `lk` clears it on the same start, and clears the fastboot flag when it
+  enters fastboot. Read from the disassembly, not tried.
 
 ## Boot images
 Read from the backup. `boot` and `recovery` hold the same kernel, byte for byte.

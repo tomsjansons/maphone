@@ -81,6 +81,9 @@ and verified backup from [plan.md](plan.md), `fastboot` in
 tools/venv/bin/python scripts/try_kernel.py build/k/final.img
 ```
 
+This also sets the phone's clock. To set it at another time, run `scripts/set_clock.py`
+the same way.
+
 # Changing things
 
 **A patch.** Commit the change in `build/linux`, then write all patches again:

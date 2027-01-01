@@ -216,3 +216,30 @@
   `vendor`, went from 36.7 to 48.6 °C. None was wrong and no step was over 1.9 °C. Four
   cores, touch, buttons, charging and storage started as before.
 - The finished image is on the phone. An ordinary restart comes back to it.
+
+### Clock on Linux 7.4
+- Extended mainline's `rtc-mt6397.c`. Unchanged it would have stored 2027 as year 127,
+  which Android reads as 2095 and throws away. Ours counts from 1968 like the preloader,
+  `lk` and the stock kernel, checked in all three.
+- Before we first set it, the clock said 2018-01-02 06:00, so it had been reset about 30
+  hours earlier.
+- The kernel sets the system's time 0.16 seconds after it starts, to within half a second.
+  `scripts/set_clock.py` gets both clocks to within 0.03 seconds of the laptop.
+- Drift against the laptop: less than 0.5 milliseconds in 4 minutes, with three watchdog
+  restarts in between. So at most about 2 seconds in 10 days; a longer test would tell more.
+- The alarm came on time in every try. It clears a bit that the vendor's driver puts back, so
+  ours does too. Checked before and after in the registers.
+- Setting the time and the alarm left the neighbouring registers alone.
+- Twice the clock was back at 2018-01-01 after reading RAM through mtkclient's helper.
+  Without the helper it never was, after ordinary or watchdog restarts. The first time also
+  wiped Android's stored battery level, 79 %.
+
+### Back to our system after a crash
+- Looked at using the recovery flag in the clock, as the notes from the first drivers
+  suggested. It can't work alone: after a watchdog restart `lk` never reads it.
+- `lk` skips the crash handling if the kernel has already saved a dump, which it sees from
+  four bytes at `0x83ff0000`. `kernel/launcher.S` now writes them.
+- First checked that the bytes survive a watchdog restart, by reading the RAM. Then let the
+  watchdog restart the phone six times with nobody catching it: it came back to our
+  system each time, about 16 seconds later. Before, this ended in Android.
+- The finished image is on the phone. The last of those six was on it.

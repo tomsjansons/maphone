@@ -92,9 +92,11 @@ The phone is on USB and only one thread uses it at a time.
 4. Finish by flashing the `FINAL=1` image, so the phone is left in a good state.
 
 A test build that restarts for any reason comes back without `/tmp/keep`. Create it again
-within a minute, or the watchdog restarts the phone and the bootloader goes to Android.
-That also puts the stock `recovery` back. See [device.md](device.md#getting-into-each-mode)
-for the way out.
+within a minute, or the watchdog restarts the phone, again and again, until you do.
+
+Images built before the clock was added go to Android after a watchdog restart, and Android
+puts the stock `recovery` back. See [device.md](device.md#getting-into-each-mode) for the
+way out.
 
 If `try_kernel.py` says LOST, wait a few minutes and look for the phone on USB again. If
 it stays away, stop and report: it may need the user to hold Power. Don't drain the

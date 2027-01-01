@@ -16,6 +16,9 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
 | Memory | 512 of 2048 MB used, on purpose |
 | Processor temperature | Works, calibrated: 37 °C idle, 50 °C after 90 seconds of full load. `/sys/class/thermal/thermal_zone0/temp`, in thousandths |
+| Clock | Works: sets the system's time at start, keeps time through restarts, no measurable drift in 4 minutes. UTC, same year numbering as Android |
+| Alarm | Works while running. Switching the phone on with it not tried |
+| Coming back after a crash | Works: a watchdog restart returns to our system instead of Android, see [device.md](device.md#getting-into-each-mode) |
 | Stopping when too hot | Works: powers off at 100 °C, like Android. With USB plugged in it restarts instead. Real power off without USB not tried |
 | Restart by hardware when too hot | Not yet. If the kernel hangs or the sensor fails, nothing watches the temperature; a hang still ends with the 30 second watchdog |
 | Slowing down when hot | Not yet, needs processor speed control. The limit for it, 62 °C, is in the device tree |
