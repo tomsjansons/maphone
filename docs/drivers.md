@@ -22,13 +22,13 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 11 | Graphics chip (Mali-400, `lima`) | done |
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
 | 13 | Wi-Fi, then Bluetooth, GPS and FM radio | hold: needs a decision. The radio block starts, see [radio.md](radio.md) |
-| 14 | USB host, for plugging in devices | |
+| 14 | USB host, for plugging in devices | hold: needs an adapter, a USB device and hands |
 | 15 | Suspend | |
 | 16 | Cameras | |
 | 17 | Mobile modem | |
-| 18 | Writing to internal storage, `userdata` only | |
+| 18 | Writing to internal storage, `userdata` only | hold: needs a decision |
 | 19 | Vibrator strength | hold: needs a decision |
-| 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | |
+| 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | working |
 
 ## Rules
 On top of those in `CLAUDE.md`:
@@ -209,3 +209,9 @@ Steps that need hands on the phone. Nothing else waits for these.
 - **Sound by ear:** play some music with `sound play`, on the loudspeaker and the earpiece, at the
   starting volume and up to `sound set "Master Playback Volume" -5dB`. Listen for crackling
   and for clicks at the start and end. See [sound.md](sound.md).
+- **USB host:** needs a USB-C or micro USB OTG adapter and something to plug in, such as a keyboard
+  or a stick. The phone has one port, which is also our way in, so nobody can test this alone.
+- **Writing to internal storage, a decision:** saving files across restarts means opening the
+  write protection that guards the IMEI and radio data. It would be limited to the `userdata`
+  partition (11.8 GB), by address, in the driver. An SD card does the same without that
+  risk. Wanted?

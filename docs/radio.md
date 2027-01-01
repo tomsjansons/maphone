@@ -50,7 +50,8 @@ memory, processor in reset, power domain, ID, processor out of reset. Off is the
 
 Three things that are easy to miss:
 - **Memory protection.** The bootloader bars the radio block from all memory, with area 7 of the
-  memory controller. The driver opens its 2 MB with area 6, as stock does.
+  memory controller. The driver opens its 2 MB with area 6. Stock does the
+  same for 512 KB of them.
 - **The power domain is in a node of its own** in the device tree. In the block's own node Linux
   would switch it on before the driver runs, so before the supplies. A device made for that node
   would keep the graphics chip's domain on for good, as Linux then waits for its driver.

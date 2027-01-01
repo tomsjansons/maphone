@@ -117,6 +117,7 @@ def build_ramdisk():
     firmware = BUILD / "wifi-firmware"
     paths = sorted(firmware.rglob("*"))
     if paths:
+        print("with the radio firmware and this phone's calibration: don't share these images")
         entries.append(("lib/firmware", directory, (0, 0), b""))
     entries += [(f"lib/firmware/{p.relative_to(firmware)}", *((directory, (0, 0), b"") if p.is_dir() else
                  (stat.S_IFREG | 0o600, (0, 0), p.read_bytes()))) for p in paths]
