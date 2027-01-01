@@ -323,3 +323,7 @@
 - 4000 readings in 3 seconds: no bus errors, no odd values. Both emulator tests pass.
 - The kernel grew by 4 KB to 1682 KB.
 - The finished image is on the phone.
+- After the review: if the bus fails while the proximity interrupt is being handled, the
+  driver now waits a second before it tries again. Otherwise a level interrupt would bring it
+  back at once, for ever. Not provoked on the phone. `sensors`, four cores, and the touch,
+  button and charging drivers work with the finished image.

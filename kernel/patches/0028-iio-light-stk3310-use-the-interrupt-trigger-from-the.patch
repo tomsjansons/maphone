@@ -8,14 +8,18 @@ The chip holds its line low until the driver clears the flag. If that happened
 before the driver started, such as across a warm restart, a falling edge never
 comes again. Keep the falling edge where no trigger is described.
 ---
- drivers/iio/light/stk3310.c | 11 +++++++++--
- 1 file changed, 9 insertions(+), 2 deletions(-)
+ drivers/iio/light/stk3310.c | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/iio/light/stk3310.c b/drivers/iio/light/stk3310.c
-index a2e5713..cab78b2 100644
+index a2e5713..c9b3f86 100644
 --- a/drivers/iio/light/stk3310.c
 +++ b/drivers/iio/light/stk3310.c
-@@ -13,6 +13,7 @@
+@@ -10,9 +10,11 @@
+ #include <linux/array_size.h>
+ #include <linux/bits.h>
+ #include <linux/dev_printk.h>
++#include <linux/delay.h>
  #include <linux/err.h>
  #include <linux/i2c.h>
  #include <linux/interrupt.h>
@@ -23,7 +27,18 @@ index a2e5713..cab78b2 100644
  #include <linux/module.h>
  #include <linux/mutex.h>
  #include <linux/pm.h>
-@@ -798,11 +799,17 @@ static int stk3310_probe(struct i2c_client *client)
+@@ -742,6 +744,10 @@ static irqreturn_t stk3310_irq_event_handler(int irq, void *private)
+ out:
+ 	mutex_unlock(&data->lock);
+ 
++	/* The line may still be low, which brings us back here at once. */
++	if (ret < 0)
++		msleep(1000);
++
+ 	return IRQ_HANDLED;
+ }
+ 
+@@ -798,11 +804,17 @@ static int stk3310_probe(struct i2c_client *client)
  		return ret;
  
  	if (client->irq > 0) {
