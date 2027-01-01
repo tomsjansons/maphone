@@ -4,6 +4,10 @@ Goal: every device in the phone works on our kernel. One item at a time: one thr
 writes and tests it on the phone, another model reviews it, the findings are fixed, and
 it is merged into `main` and pushed. Then the next item.
 
+**What it is for**, in the user's words: a mini Linux box. It starts our system by itself, runs
+without the cable, and keeps files. So standing alone (power, Wi-Fi, storage, input on
+the phone itself) matters more than the cameras and the modem.
+
 ## Queue
 States: `next`, `working`, `done`, `hold` (waits for the user, see the last section).
 
@@ -21,13 +25,13 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 10 | Real screen driver: off, on, sleep | done |
 | 11 | Graphics chip (Mali-400, `lima`) | done |
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
-| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | hold: needs a decision. The radio block starts, see [radio.md](radio.md) |
+| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: Wi-Fi first. 3.5 V is approved. See [radio.md](radio.md) |
 | 14 | USB host, for plugging in devices | hold: needs an adapter, a USB device and hands |
 | 15 | Suspend | working |
 | 16 | Cameras | |
 | 17 | Mobile modem | |
 | 18 | Writing to internal storage, `userdata` only | hold: needs a decision |
-| 19 | Vibrator strength | hold: needs a decision |
+| 19 | Vibrator strength | working, together with 13. Android's voltage is approved |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
 
 ## Rules
@@ -37,7 +41,9 @@ On top of those in `CLAUDE.md`:
   read only in the kernel.
 - Never change a regulator's voltage. Switching on a supply at the voltage the bootloader
   left is fine if the stock kernel does the same. If an item can't work without changing a
-  voltage, stop and report.
+  voltage, stop and report. Approved by the user on 2027-01-01, and nothing beyond them:
+  - `VCN33` from 3.6 to 3.5 V, as the fuse asks.
+  - `VIBR` from 1.2 V to exactly what stock Android uses.
 - Don't transmit on mobile bands, and don't guess radio calibration values.
 - Keep serial numbers, IMEIs and MAC addresses out of the repository, logs and reports.
 - Vendor firmware is not ours to publish. Extract it with a script into `build/`.
@@ -173,14 +179,6 @@ Steps that need hands on the phone. Nothing else waits for these.
      2 seconds. Put it in again: step 3 and 5 must work as before.
   7. Run `dmesg | grep mmc1`. If there are errors with `-84`, set `max-frequency` in
      `kernel/parts/sdcard.dtsi` to 25000000 and build again.
-- **Vibrator strength, a decision:** its supply is at 1.2 V and stock Android sets it higher.
-  Our rule is never to change a voltage. May we set this one to exactly what Android uses?
-  Nothing else hangs on that supply, as far as we know.
-- **Wi-Fi's voltage, a decision:** the transmitters' supply, `VCN33`, is at 3.6 V. A fuse in this
-  phone's chip asks for 3.5 V, and stock Android sets exactly that before it uses the radio.
-  May we set this one from 3.6 to 3.5 V, and no other value? Nothing else hangs on that supply in the
-  stock device tree. Without it there is no Wi-Fi and no Bluetooth. Recommended. See
-  [radio.md](radio.md#the-voltage).
 - **Faster processor, a decision:** 1300 MHz instead of 1001 needs 1.31 V instead of 1.15 V on a
   supply that the whole chip shares. Android does that. It means more heat and a good deal of
   work, see [device.md](device.md#more-than-1001-mhz). Not recommended for now.
@@ -211,7 +209,12 @@ Steps that need hands on the phone. Nothing else waits for these.
   and for clicks at the start and end. See [sound.md](sound.md).
 - **USB host:** needs a USB-C or micro USB OTG adapter and something to plug in, such as a keyboard
   or a stick. The phone has one port, which is also our way in, so nobody can test this alone.
-- **Writing to internal storage, a decision:** saving files across restarts means opening the
-  write protection that guards the IMEI and radio data. It would be limited to the `userdata`
-  partition (11.8 GB), by address, in the driver. An SD card does the same without that
-  risk. Wanted?
+- **Writing to internal storage, a decision:** saving files across restarts, for the goal at the top,
+  means letting our kernel write to the phone's own storage. Today it refuses every write.
+  - Only `userdata` (11.8 GB) would open, by its address, checked in the driver for every
+    command. Everything else stays shut, so the IMEI, the radio data and the bootloader
+    can't be reached by a mistake elsewhere.
+  - It wipes Android's data. Android itself would still start, as after a factory reset.
+  - The storage already shows damage, see [device.md](device.md#known-fault-damaged-data-on-flash).
+    So test the whole partition first, and keep copies of files that matter.
+  - Recommended now. An SD card works too, and would come first if the test finds bad spots.

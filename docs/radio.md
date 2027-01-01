@@ -21,7 +21,8 @@ A fuse in the radio block says what this chip needs. On this phone it reads 2, i
 tries. The stock driver (`wmt_set_pmic_voltage` in `wmt_drv.ko`) turns that into 3.5 V, each time
 before it calibrates the radio. So Android never uses the radio at 3.6 V here.
 
-Our rule is never to change a voltage, so the driver compares the two and gives up. The
+**Approved by the user on 2027-01-01:** 3.5 V on this supply, and no other value. Until then our
+rule forbade it, so the driver still compares the two and gives up. The
 change would be one field of one register, from 3 to 2, which is 0.1 V **lower**. Nothing else
 hangs on `VCN33` in the stock device tree.
 
