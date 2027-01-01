@@ -832,3 +832,20 @@ Work on the laptop only. The phone was in use for the suspend measurements.
 - The radio driver sets what the fuse asks for, reads it back and stops if anything differs.
 - Found the vibrator's voltage in Android: 3.0 V. Evidence in [device.md](device.md#vibrator).
 - Compiled without warnings. Nothing tried on the phone.
+
+### Wi-Fi: driver and login, on the laptop only
+The phone was still in use for other measurements.
+
+- **Driver** on `mac80211`, about 1,900 lines, from the vendor's source and checked against the sizes in the
+  phone's own module. Compiles without warnings with `W=1`. Nothing of it has run.
+- **Login:** `wpa_supplicant` 2.11 with wolfSSL 5.9.6, cut down to WPA2 and WPA3: 864 KB, and 90 KB for
+  `wpa_cli`. The library passes its own tests, built with our settings.
+- **In the emulator** with two simulated cards, 42 checks pass: scan, wrong password, WPA2, WPA3, download,
+  names, connecting again after the access point was gone, after sleep, and after the supplicant died, nothing left after
+  `wifi off`, and the password in no command line, environment or kernel log.
+- **Found by the test:** an ordinary server on the cable's address answers on Wi-Fi as well. That is how
+  `push_to_phone.py` receives files. `/init` has a rule against it now.
+- Also found: our first settings left the library without random numbers. WPA3 refused to work, nothing worse.
+- Sizes: kernel 2351 KB instead of 2047, image 4.0 MB without the firmware and 4.7 with it. The two login
+  programs make the RAM disk larger.
+- The ordinary emulator test passes too. What happens on the phone without firmware was not tried.

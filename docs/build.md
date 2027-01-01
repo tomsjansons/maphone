@@ -44,11 +44,19 @@ Again after changing `rootfs/` or `src/`.
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/tap src/tap.c
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/usb_login src/usb_login.c
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/sound src/sound.c
+scripts/build_wpa.sh
 python3 scripts/build_image.py
 ```
 
-For work on the radios there is also `scripts/extract_wifi.py`, see [radio.md](radio.md). Images
-with its files identify the phone, so the normal image goes without.
+The fourth downloads and builds what Wi-Fi needs to log in, in under a minute. Wi-Fi also needs the
+phone's firmware and calibration:
+
+```sh
+python3 -I scripts/extract_wifi.py backup/a30/full build/wifi-firmware
+```
+
+`build_image.py` puts them into the image if they are there. **Such an image holds the phone's MAC address,
+so don't share it.** Without them everything else works, and `wifi` says that there is no Wi-Fi.
 
 Without `build/tap` the system still works, but nothing draws on the screen.
 Without `build/usb_login` there is no login over the network, and without `build/sound`
@@ -61,10 +69,10 @@ on the stock kernel.
 Again after changing `kernel/` or the RAM disk.
 
 ```sh
-NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc userdata sdcard backlight display torch touch thermal sensors smp cpufreq gpu sound
+NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc userdata sdcard backlight display torch touch thermal sensors smp cpufreq gpu sound radio
 ```
 
-The result is `build/k/final.img`, about 3.9 MB. The words after `phone` are files in
+The result is `build/k/final.img`, about 5 MB, or 6 MB with the Wi-Fi firmware. The words after `phone` are files in
 `kernel/parts`, so a driver can be left out while looking for a fault. Without `userdata` the
 phone's storage is read only. Leave out
 `FINAL=1` for a test build, which restarts by itself after a minute unless the laptop
@@ -78,7 +86,13 @@ scripts/test_kernel_emulator.sh
 ```
 
 That checks the kernel, `init` and the shell, but none of the phone's drivers. Storage has its own
-tests, see [below](#changing-things).
+tests, see [below](#changing-things). The command `wifi`, and that
+nobody in a Wi-Fi reaches the phone, has one with simulated Wi-Fi cards:
+
+```sh
+scripts/build_kernel.sh emulator-wifi
+scripts/test_wifi_emulator.sh
+```
 
 ## 5. Put it on the phone
 **This writes to the phone's `recovery` partition.** It needs the unlocked bootloader

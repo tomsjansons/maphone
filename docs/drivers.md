@@ -25,7 +25,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 10 | Real screen driver: off, on, sleep | done |
 | 11 | Graphics chip (Mali-400, `lima`) | done |
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
-| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: Wi-Fi first. 3.5 V is approved. See [radio.md](radio.md) |
+| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: Wi-Fi is written and waits for its turn on the phone. See [radio.md](radio.md) |
 | 14 | USB host, for plugging in devices | hold: needs an adapter, a USB device and hands |
 | 15 | Suspend | done: suspend to idle, by itself after a minute with the screen off and no cable |
 | 16 | Cameras | |

@@ -38,7 +38,8 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Slowing down when hot | Works: processor and graphics chip get slower in steps from 62 °C |
 | Graphics chip | Works: `lima` with both pixel processors, 107 to 501 MHz by load, off while unused. A turning cube at 60 pictures a second. Programs need Mesa, which isn't in the image: see [gpu.md](gpu.md) to try it and [device.md](device.md#graphics-chip) |
 | Sound | Works: loudspeaker, earpiece and microphone, each checked by measuring tones. Headset: plug, microphone and button only tested with made-up signals. Volume can't go above Android's. 10 minutes under load without a gap. Run `sound`, see [sound.md](sound.md) and [device.md](device.md#sound) |
-| Wi-Fi, Bluetooth, GPS, FM | Not yet. The radio block starts and takes its patches, but the radio waits for a decision about its voltage. Not in the normal image. See [radio.md](radio.md) |
+| Wi-Fi | Written, **not tried on the phone**: 2.4 GHz with WPA2 and WPA3, by the command `wifi`. Off until used. Needs the firmware from the backup, see [radio.md](radio.md) |
+| Bluetooth, GPS, FM | Not yet. They share Wi-Fi's radio block, which starts and takes its patches |
 | Modem, cameras | Not planned so far |
 
 To build and start it, see [build.md](build.md).
