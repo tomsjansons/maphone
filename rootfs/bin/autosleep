@@ -1,0 +1,21 @@
+#!/bin/sh
+# Sleep some time after the screen went off, unless a cable is plugged in or sound is
+# running. /etc/autosleep has the seconds, 0 for never. Started by init.
+waited=0
+pause=5
+while sleep $pause; do
+	read -r limit </etc/autosleep
+	read -r dark </sys/class/backlight/backlight/bl_power
+	read -r battery </sys/class/power_supply/battery/status
+	if [ "${limit:-0}" = 0 ] || [ "$dark" = 0 ] || [ "$battery" != Discharging ] ||
+	   grep -qs active /sys/bus/platform/devices/*.audio-controller/power/runtime_status; then
+		waited=0
+		pause=5
+		continue
+	fi
+	waited=$((waited + pause))
+	[ $waited -ge "$limit" ] || continue
+	waited=0
+	# Don't wear out the battery with attempts that fail
+	if suspend 2>/dev/kmsg; then pause=5; elif [ $pause -lt 300 ]; then pause=$((pause * 2)); fi
+done

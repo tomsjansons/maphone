@@ -1,0 +1,184 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 21:37:43 +0200
+Subject: [PATCH] power: supply: mt6350-charger: stop for suspend, wake for the
+ cable
+
+Charging needs this driver: it feeds the PMIC's charging watchdog, and
+watches temperature and voltage. So stop it for system suspend instead of
+leaving it to the PMIC, and start with a measurement after resume.
+
+Use the PMIC's cable interrupt to wake the system. Plugging in the charger
+then starts charging.
+
+Ask the PMIC when user space reads the status. The value of the last round
+can be 10 seconds old, too old to decide whether to go to sleep.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mfd/mt6397-core.c             |  6 +++
+ drivers/power/supply/mt6350-charger.c | 70 +++++++++++++++++++++++++++
+ 2 files changed, 76 insertions(+)
+
+diff --git a/drivers/mfd/mt6397-core.c b/drivers/mfd/mt6397-core.c
+index 99a4b13..95526b2 100644
+--- a/drivers/mfd/mt6397-core.c
++++ b/drivers/mfd/mt6397-core.c
+@@ -168,6 +168,10 @@ static const struct mfd_cell mt6328_devs[] = {
+ 	},
+ };
+ 
++static const struct resource mt6350_charger_resources[] = {
++	DEFINE_RES_IRQ_NAMED(MT6323_IRQ_STATUS_CHRDET, "chrdet"),
++};
++
+ static const struct resource mt6350_sound_resources[] = {
+ 	DEFINE_RES_IRQ_NAMED(MT6323_IRQ_STATUS_ACCDET, "accdet"),
+ };
+@@ -186,6 +190,8 @@ static const struct mfd_cell mt6350_devs[] = {
+ 		.name = "mt6350-regulator",
+ 	}, {
+ 		.name = "mt6350-charger",
++		.num_resources = ARRAY_SIZE(mt6350_charger_resources),
++		.resources = mt6350_charger_resources,
+ 		.of_compatible = "mediatek,mt6350-charger"
+ 	}, {
+ 		.name = "mt6350-keys",
+diff --git a/drivers/power/supply/mt6350-charger.c b/drivers/power/supply/mt6350-charger.c
+index 4de57b9..43f2547 100644
+--- a/drivers/power/supply/mt6350-charger.c
++++ b/drivers/power/supply/mt6350-charger.c
+@@ -11,14 +11,20 @@
+  * Register use, the battery's tables and the resistor values come from the
+  * vendor's kernel. The limits are stricter than the vendor's: it charges to
+  * 4.35 V and between -11 and 58 degrees.
++ *
++ * While the system is suspended nobody would feed the watchdog or look at the
++ * battery's temperature. So there is no charging then. Plugging in a cable wakes the
++ * system, to start charging.
+  */
+ 
+ #include <linux/bitfield.h>
+ #include <linux/devm-helpers.h>
+ #include <linux/iio/consumer.h>
++#include <linux/interrupt.h>
+ #include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
+ #include <linux/power_supply.h>
+ #include <linux/property.h>
+ #include <linux/regmap.h>
+@@ -131,6 +137,7 @@ struct mt6350_charger {
+ 	struct iio_channel *adc[4];
+ 	struct power_supply *psy;
+ 	struct delayed_work work;
++	int irq;
+ 
+ 	int second;		/* within the round */
+ 	int low_current_rounds, near_full_rounds, total_rounds;
+@@ -381,6 +388,19 @@ static void mt6350_charger_work(struct work_struct *work)
+ 	schedule_delayed_work(&chr->work, HZ);
+ }
+ 
++/*
++ * A cable came or went. Nothing to do: the work finds out, at the latest when the next
++ * round starts. This is only here to wake the system.
++ */
++static irqreturn_t mt6350_charger_irq(int irq, void *data)
++{
++	struct mt6350_charger *chr = data;
++
++	pm_wakeup_event(chr->dev, 0);
++
++	return IRQ_HANDLED;
++}
++
+ static const enum power_supply_property mt6350_battery_properties[] = {
+ 	POWER_SUPPLY_PROP_STATUS,
+ 	POWER_SUPPLY_PROP_CAPACITY,
+@@ -394,6 +414,7 @@ static int mt6350_battery_get_property(struct power_supply *psy,
+ 				       union power_supply_propval *value)
+ {
+ 	struct mt6350_charger *chr = power_supply_get_drvdata(psy);
++	unsigned int con0;
+ 
+ 	if (!chr->battery_mv)
+ 		return -ENODATA;	/* not measured yet */
+@@ -401,6 +422,13 @@ static int mt6350_battery_get_property(struct power_supply *psy,
+ 	switch (property) {
+ 	case POWER_SUPPLY_PROP_STATUS:
+ 		value->intval = chr->status;
++		/* The rounds may not have noticed yet. Whoever wants to sleep must know. */
++		if (regmap_read(chr->regmap, CHR_CON0, &con0))
++			return 0;
++		if (!(con0 & CHRDET))
++			value->intval = POWER_SUPPLY_STATUS_DISCHARGING;
++		else if (chr->status == POWER_SUPPLY_STATUS_DISCHARGING)
++			value->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_CAPACITY:
+ 		value->intval = lookup(capacity_table, ARRAY_SIZE(capacity_table),
+@@ -439,6 +467,35 @@ static void mt6350_charger_shutdown(struct platform_device *pdev)
+ 	stop_charging(chr);
+ }
+ 
++static int mt6350_charger_suspend(struct device *dev)
++{
++	struct mt6350_charger *chr = dev_get_drvdata(dev);
++
++	cancel_delayed_work_sync(&chr->work);
++	stop_charging(chr);
++	if (device_may_wakeup(dev))
++		enable_irq_wake(chr->irq);
++
++	return 0;
++}
++
++static int mt6350_charger_resume(struct device *dev)
++{
++	struct mt6350_charger *chr = dev_get_drvdata(dev);
++
++	if (device_may_wakeup(dev))
++		disable_irq_wake(chr->irq);
++
++	/* Begin with a measurement. Everything may be different now. */
++	chr->second = 0;
++	schedule_delayed_work(&chr->work, HZ);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(mt6350_charger_pm_ops, mt6350_charger_suspend,
++				mt6350_charger_resume);
++
+ static int mt6350_charger_probe(struct platform_device *pdev)
+ {
+ 	struct power_supply_config config = {};
+@@ -472,6 +529,18 @@ static int mt6350_charger_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
++	chr->irq = platform_get_irq_optional(pdev, 0);
++	if (chr->irq > 0) {
++		ret = devm_request_threaded_irq(dev, chr->irq, NULL, mt6350_charger_irq,
++						IRQF_ONESHOT, "mt6350-charger", chr);
++		if (ret)
++			return ret;
++
++		ret = devm_device_init_wakeup(dev);
++		if (ret)
++			return ret;
++	}
++
+ 	platform_set_drvdata(pdev, chr);
+ 	stop_charging(chr);	/* so the first measurement is a fair one */
+ 	schedule_delayed_work(&chr->work, HZ);
+@@ -489,6 +558,7 @@ static struct platform_driver mt6350_charger_driver = {
+ 	.driver = {
+ 		.name = "mt6350-charger",
+ 		.of_match_table = mt6350_charger_of_match,
++		.pm = pm_sleep_ptr(&mt6350_charger_pm_ops),
+ 		.suppress_bind_attrs = true,
+ 	},
+ 	.probe = mt6350_charger_probe,

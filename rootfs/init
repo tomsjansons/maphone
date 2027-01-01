@@ -126,6 +126,8 @@ if [ -x /bin/tap ] && [ -e /dev/fb0 ] && ! grep -qw maphone.test /proc/cmdline; 
 	# The graphics chip is a "card" too, so the screen isn't always number 0.
 	if ls -d /sys/class/drm/card*-DSI-1 >/dev/null 2>&1; then
 		echo "::respawn:/bin/acpid -f -c /bin -l /dev/null" >>/etc/inittab
+		# Without acpid nothing would switch the screen on again after a sleep.
+		[ ! -e /sys/power/state ] || echo "::respawn:/bin/autosleep" >>/etc/inittab
 	fi
 fi
 

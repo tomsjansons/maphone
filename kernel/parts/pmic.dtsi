@@ -23,6 +23,7 @@
 
 				power {
 					linux,keycodes = <KEY_POWER>;
+					wakeup-source;
 				};
 
 				/* The "home" input is wired to Volume Down */

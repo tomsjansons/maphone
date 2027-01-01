@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 21:37:46 +0200
+Subject: [PATCH] fbcon: don't switch a blanked display on in resume
+
+Redrawing the console sets the mode, which switches the display on, also if
+it was blanked before suspend. Skip it then: unblanking redraws anyway.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/video/fbdev/core/fbcon.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/video/fbdev/core/fbcon.c b/drivers/video/fbdev/core/fbcon.c
+index d7890e1..7da0bde 100644
+--- a/drivers/video/fbdev/core/fbcon.c
++++ b/drivers/video/fbdev/core/fbcon.c
+@@ -2700,8 +2700,11 @@ void fbcon_resumed(struct fb_info *info)
+ 		return;
+ 	vc = vc_cons[par->currcon].d;
+ 
+-	/* Update screen when in text mode only */
+-	if ((vc->vc_mode == KD_TEXT) && con_is_visible(vc))
++	/*
++	 * Update screen when in text mode only. Not when blanked: that would set the mode
++	 * and so switch the display on. Unblanking updates it.
++	 */
++	if (vc->vc_mode == KD_TEXT && con_is_visible(vc) && !console_blanked)
+ 		update_screen(vc);
+ }
+ 

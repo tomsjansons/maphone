@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 21:37:45 +0200
+Subject: [PATCH] usb: musb: suspend as a gadget, and for MediaTek at all
+
+Suspend stopped the controller, but the gadget driver didn't learn about
+it. A network card went on sending and touched registers later. Report a
+disconnect first; the host connects again after resume.
+
+The MediaTek glue didn't suspend: PHY and clocks stayed on.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/usb/musb/mediatek.c  | 65 ++++++++++++++++++++++++++++++++++++
+ drivers/usb/musb/musb_core.c | 14 ++++++++
+ 2 files changed, 79 insertions(+)
+
+diff --git a/drivers/usb/musb/mediatek.c b/drivers/usb/musb/mediatek.c
+index d7093b8..4edbc44 100644
+--- a/drivers/usb/musb/mediatek.c
++++ b/drivers/usb/musb/mediatek.c
+@@ -50,6 +50,7 @@ struct mtk_glue {
+ 	struct clk_bulk_data clks[MTK_MUSB_CLKS_NUM];
+ 	enum usb_role role;
+ 	struct usb_role_switch *role_sw;
++	bool phy_failed;	/* in resume */
+ };
+ 
+ static int mtk_musb_clks_get(struct mtk_glue *glue)
+@@ -544,6 +545,69 @@ static void mtk_musb_remove(struct platform_device *pdev)
+ 	usb_phy_generic_unregister(usb_phy);
+ }
+ 
++/*
++ * Comes after musb_suspend(), which has disconnected from the host. An interrupt that
++ * is still pending must not read registers without a clock: that hangs the processor.
++ */
++static int mtk_musb_suspend(struct device *dev)
++{
++	struct mtk_glue *glue = dev_get_drvdata(dev);
++	struct musb *musb = glue->musb;
++
++	if (!musb)
++		return 0;
++
++	musb_writel(musb->mregs, USB_L1INTM, 0);
++	synchronize_irq(musb->nIrq);
++
++	if (!glue->phy_failed) {
++		phy_power_off(glue->phy);
++		phy_exit(glue->phy);
++	}
++	clk_bulk_disable_unprepare(MTK_MUSB_CLKS_NUM, glue->clks);
++
++	return 0;
++}
++
++static int mtk_musb_resume(struct device *dev)
++{
++	struct mtk_glue *glue = dev_get_drvdata(dev);
++	struct musb *musb = glue->musb;
++	int ret;
++
++	if (!musb)
++		return 0;
++
++	ret = clk_bulk_prepare_enable(MTK_MUSB_CLKS_NUM, glue->clks);
++	if (ret)
++		return ret;
++
++	ret = phy_init(glue->phy);
++	if (!ret) {
++		ret = phy_power_on(glue->phy);
++		if (ret)
++			phy_exit(glue->phy);
++	}
++
++	/*
++	 * Without the PHY there is no USB until the next suspend and resume. But leave the
++	 * clocks on: musb_resume() comes next and reads registers in any case.
++	 */
++	glue->phy_failed = ret;
++	if (ret) {
++		dev_err(dev, "no USB, the PHY didn't start: %d\n", ret);
++		return ret;
++	}
++
++	phy_set_mode(glue->phy, glue->phy_mode);
++	musb_writel(musb->mregs, USB_L1INTM, TX_INT_STATUS | RX_INT_STATUS |
++		    USBCOM_INT_STATUS | DMA_INT_STATUS);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(mtk_musb_pm_ops, mtk_musb_suspend, mtk_musb_resume);
++
+ #ifdef CONFIG_OF
+ static const struct of_device_id mtk_musb_match[] = {
+ 	{.compatible = "mediatek,mt6580-musb", .data = &mt6580_musb_hdrc_config},
+@@ -559,6 +623,7 @@ static struct platform_driver mtk_musb_driver = {
+ 	.driver = {
+ 		   .name = "musb-mtk",
+ 		   .of_match_table = of_match_ptr(mtk_musb_match),
++		   .pm = pm_sleep_ptr(&mtk_musb_pm_ops),
+ 	},
+ };
+ 
+diff --git a/drivers/usb/musb/musb_core.c b/drivers/usb/musb/musb_core.c
+index eb29ae4..f1eaac4 100644
+--- a/drivers/usb/musb/musb_core.c
++++ b/drivers/usb/musb/musb_core.c
+@@ -2812,6 +2812,7 @@ static int musb_suspend(struct device *dev)
+ 	struct musb	*musb = dev_to_musb(dev);
+ 	unsigned long	flags;
+ 	int ret;
++	u8 softconn = 0;
+ 
+ 	ret = pm_runtime_get_sync(dev);
+ 	if (ret < 0) {
+@@ -2834,7 +2835,20 @@ static int musb_suspend(struct device *dev)
+ 
+ 	spin_lock_irqsave(&musb->lock, flags);
+ 
++	/*
++	 * The host sees us go, below. Tell the gadget driver too, or a network card, for
++	 * one, goes on sending and touches registers after their clock has stopped.
++	 */
++	if (!is_host_active(musb) && musb->g.speed != USB_SPEED_UNKNOWN) {
++		u8 power = musb_readb(musb->mregs, MUSB_POWER);
++
++		softconn = power & MUSB_POWER_SOFTCONN;
++		musb_writeb(musb->mregs, MUSB_POWER, power & ~MUSB_POWER_SOFTCONN);
++		musb_g_disconnect(musb);
++	}
++
+ 	musb_save_context(musb);
++	musb->context.power |= softconn;	/* connect again in resume */
+ 
+ 	if (is_peripheral_active(musb)) {
+ 		/*

@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 21:37:47 +0200
+Subject: [PATCH] pmdomain: mediatek: add the modem of MT6580
+
+The bootloader leaves it on, which costs about 2 mA. Without a user the
+power domain core switches it off during start.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/pmdomain/mediatek/mt6580-pm-domains.h   | 17 +++++++++++++++--
+ .../dt-bindings/power/mediatek,mt6580-power.h   |  1 +
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/pmdomain/mediatek/mt6580-pm-domains.h b/drivers/pmdomain/mediatek/mt6580-pm-domains.h
+index ac92de6..787e63e 100644
+--- a/drivers/pmdomain/mediatek/mt6580-pm-domains.h
++++ b/drivers/pmdomain/mediatek/mt6580-pm-domains.h
+@@ -8,11 +8,12 @@
+ 
+ #define MT6580_TOP_AXI_PROT_EN_MFG_ASYNC	BIT(5)
+ 
++#define MT6580_TOP_AXI_PROT_EN_MD		(BIT(2) | BIT(3) | BIT(6) | BIT(7))
+ #define MT6580_TOP_AXI_PROT_EN_CONN		(BIT(4) | BIT(8) | BIT(9))
+ 
+ /*
+- * MT6580 power domain support, so far for the graphics chip and the radios. The others
+- * are left as the bootloader has set them.
++ * MT6580 power domain support, so far for the graphics chip, the radios and the modem.
++ * The others are left as the bootloader has set them.
+  */
+ static enum scpsys_bus_prot_block scpsys_bus_prot_blocks_mt6580[] = {
+ 	BUS_PROT_BLOCK_INFRA
+@@ -43,6 +44,18 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6580[] = {
+ 		},
+ 		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
+ 	},
++	/* The bootloader leaves it on. Without a user it is switched off during start. */
++	[MT6580_POWER_DOMAIN_MD] = {
++		.name = "md",
++		.sta_mask = PWR_STATUS_MD1,
++		.ctl_offs = SPM_MD1_PWR_CON,
++		.pwr_sta_offs = SPM_PWR_STATUS,
++		.pwr_sta2nd_offs = SPM_PWR_STATUS_2ND,
++		.sram_pdn_bits = BIT(8),
++		.bp_cfg = {
++			BUS_PROT_INFRA_UPDATE_TOPAXI(MT6580_TOP_AXI_PROT_EN_MD),
++		},
++	},
+ };
+ 
+ static const struct scpsys_soc_data mt6580_scpsys_data = {
+diff --git a/include/dt-bindings/power/mediatek,mt6580-power.h b/include/dt-bindings/power/mediatek,mt6580-power.h
+index 4668a3d..8dbfd37 100644
+--- a/include/dt-bindings/power/mediatek,mt6580-power.h
++++ b/include/dt-bindings/power/mediatek,mt6580-power.h
+@@ -5,5 +5,6 @@
+ 
+ #define MT6580_POWER_DOMAIN_MFG		0
+ #define MT6580_POWER_DOMAIN_CONN	1
++#define MT6580_POWER_DOMAIN_MD		2
+ 
+ #endif

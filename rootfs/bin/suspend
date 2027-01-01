@@ -1,0 +1,37 @@
+#!/bin/sh
+# Sleep until the Power button, the cable (in or out) or an alarm wakes the phone.
+# Usage: suspend [SECONDS]
+#
+# SECONDS sets the alarm. With a cable in it is needed: USB goes off, so nobody could
+# wake the phone through it, and the battery isn't charged meanwhile.
+# The screen goes off first, because the Power button that wakes the phone also changes
+# the screen over, see /etc/acpid.conf.
+[ -e /sys/power/state ] || { echo "this kernel can't sleep" >&2; exit 1; }
+case $1 in *[!0-9]* | 0*) echo "usage: suspend [SECONDS]" >&2; exit 1 ;; esac
+alarm=/sys/class/rtc/rtc0/wakealarm
+[ ! -e /sys/class/graphics/fb0/blank ] || screen off
+
+give_up() { echo 0 >$alarm; echo "$1" >&2; exit 1; }
+# Anything that wakes the system adds to one of these counts
+events() { cat /sys/class/wakeup/*/event_count 2>/dev/null; }
+
+# The kernel refuses if a button was pressed or a cable plugged in after the count was
+# read. Everything is checked and set after that, also when trying again.
+# Reading waits while the kernel is still busy with such an event, without a limit.
+before=$(events)
+for try in 1 2 3; do
+	count=$(timeout 5 cat /sys/power/wakeup_count)
+	[ -n "$count" ] || give_up "something keeps the phone awake, see /sys/class/wakeup"
+	read -r battery </sys/class/power_supply/battery/status
+	if [ -z "$1" ] && [ "$battery" != Discharging ]; then
+		give_up "a cable is plugged in: say for how many seconds to sleep"
+	fi
+	echo 0 >$alarm
+	[ -z "$1" ] || echo "+$1" >$alarm || give_up "could not set the alarm"
+	{ echo "$count" >/sys/power/wakeup_count && echo freeze >/sys/power/state; } 2>/dev/null && slept=1 && break
+	# Somebody wants the phone awake. Only a driver that refused is worth another try.
+	sleep 1
+	[ "$(events)" = "$before" ] || give_up "woken while falling asleep"
+done
+[ -n "$slept" ] || give_up "the phone did not fall asleep, see dmesg"
+echo 0 >$alarm

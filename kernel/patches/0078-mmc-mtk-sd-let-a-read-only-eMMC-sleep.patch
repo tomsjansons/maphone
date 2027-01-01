@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 21:37:44 +0200
+Subject: [PATCH] mmc: mtk-sd: let a read-only eMMC sleep
+
+CMD5 puts the eMMC to sleep and wakes it. It doesn't write anything.
+Refusing it made every system suspend fail.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mmc/host/mtk-sd.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
+index c567d69..b8097c4 100644
+--- a/drivers/mmc/host/mtk-sd.c
++++ b/drivers/mmc/host/mtk-sd.c
+@@ -1559,6 +1559,7 @@ static bool msdc_command_only_reads(const struct mmc_command *cmd)
+ 	case MMC_READ_SINGLE_BLOCK:
+ 	case MMC_READ_MULTIPLE_BLOCK:
+ 	case MMC_SET_BLOCK_COUNT:
++	case MMC_SLEEP_AWAKE:	/* for system suspend; it only saves power */
+ 		return true;
+ 	case MMC_SWITCH:
+ 		if (((cmd->arg >> 24) & 0x3) != MMC_SWITCH_MODE_WRITE_BYTE)
