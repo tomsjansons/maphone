@@ -12,7 +12,7 @@ Android above it with BusyBox and our own `init`, then replace the kernel too.
 | Memory / storage | 2 GB RAM, 16 GB eMMC |
 | Screen | 540x1132 |
 
-**Status:** it runs Linux 7.4 with a 1.8 MB kernel, our own `init`, and a program that
+**Status:** it runs Linux 7.4 with a 2.0 MB kernel, our own `init`, and a program that
 draws a circle where you tap. The phone starts it by itself. See
 [docs/new-kernel.md](docs/new-kernel.md).
 
@@ -21,6 +21,7 @@ draws a circle where you tap. The phone starts it by itself. See
 - [docs/backup.md](docs/backup.md): how the phone was backed up
 - [docs/build.md](docs/build.md): how to build it all from a fresh clone
 - [docs/new-kernel.md](docs/new-kernel.md): the current kernel and what works
+- [docs/gpu.md](docs/gpu.md): trying the graphics chip, with a turning cube
 - [docs/drivers.md](docs/drivers.md): the queue of missing drivers and how they get done
 - [docs/log.md](docs/log.md): what was done, in order
 - [device-info/](device-info/): raw output from the phone, serial and IMEIs redacted
