@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 14:19:33 +0200
+Subject: [PATCH] power: supply: mt6350: stop charging when the ADC stands
+ still
+
+The ADC keeps its ready bit and its last values when its clock stops, so the
+driver went on charging without knowing voltage or temperature. That happened
+while the sound driver was written. The PMIC's own limit of 4.2 V still works
+then, but nothing watches the temperature.
+
+Compare the battery's voltage with charging paused and with charging on. If it
+is exactly the same three rounds in a row, stop, until the ADC moves again.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/power/supply/mt6350-charger.c | 35 +++++++++++++++++++++++++--
+ 1 file changed, 33 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/power/supply/mt6350-charger.c b/drivers/power/supply/mt6350-charger.c
+index 87e0468..2890265 100644
+--- a/drivers/power/supply/mt6350-charger.c
++++ b/drivers/power/supply/mt6350-charger.c
+@@ -86,6 +86,7 @@
+ #define TOO_HIGH_MV		4250	/* in case the PMIC's own limit fails */
+ #define RECHARGE_MV		4050
+ #define USB_MAX_MV		6500
++#define FROZEN_ROUNDS		3
+ #define TEMP_MIN		0	/* tenths of a degree */
+ #define TEMP_MAX		500
+ #define TEMP_HYSTERESIS		30
+@@ -138,6 +139,10 @@ struct mt6350_charger {
+ 	bool timed_out;		/* until USB is unplugged */
+ 	bool temp_bad;
+ 
++	int rest_uv;		/* battery with charging paused */
++	int same_rounds;
++	bool adc_frozen;
++
+ 	/* For the power supply class */
+ 	int status;
+ 	int battery_mv, current_ma, temp, usb_mv;
+@@ -236,6 +241,21 @@ static void start_charging(struct mt6350_charger *chr)
+ 	chr->charging = true;
+ }
+ 
++/*
++ * Without its clock the ADC gives its last values for ever, and no error. But a battery
++ * never has exactly the same voltage with charging paused and with charging on: 100 mA
++ * move it by more than 100 steps of the ADC.
++ */
++static void check_adc(struct mt6350_charger *chr, int charging_uv)
++{
++	if (charging_uv != chr->rest_uv) {
++		chr->same_rounds = 0;
++	} else if (++chr->same_rounds >= FROZEN_ROUNDS) {
++		chr->adc_frozen = true;
++		dev_err(chr->dev, "the ADC stands still, stopping\n");
++	}
++}
++
+ /* While charging: is the battery nearly done? */
+ static bool check_full(struct mt6350_charger *chr)
+ {
+@@ -250,6 +270,8 @@ static bool check_full(struct mt6350_charger *chr)
+ 		return false;	/* the next check of the battery stops charging */
+ 	}
+ 
++	check_adc(chr, battery_uv);
++
+ 	battery_mv = battery_uv / 1000;
+ 	chr->current_ma = (sense_uv - battery_uv) / SENSE_MILLIOHM;
+ 
+@@ -272,17 +294,26 @@ static bool check_full(struct mt6350_charger *chr)
+ static int check_battery(struct mt6350_charger *chr)
+ {
+ 	int slack = chr->temp_bad ? TEMP_HYSTERESIS : 0;
+-	int temp_mv, usb_mv;
++	int battery_uv, temp_mv, usb_mv;
+ 	unsigned int con0;
+ 
+ 	if (regmap_read(chr->regmap, CHR_CON0, &con0) ||
+-	    iio_read_channel_processed(chr->adc[ADC_BATTERY], &chr->battery_mv) < 0 ||
++	    iio_read_channel_processed_scale(chr->adc[ADC_BATTERY], &battery_uv, 1000) < 0 ||
+ 	    iio_read_channel_processed(chr->adc[ADC_TEMP], &temp_mv) < 0 ||
+ 	    iio_read_channel_processed(chr->adc[ADC_USB], &usb_mv) < 0) {
+ 		dev_err_ratelimited(chr->dev, "can't measure, not charging\n");
+ 		return POWER_SUPPLY_STATUS_UNKNOWN;
+ 	}
+ 
++	if (chr->adc_frozen) {
++		if (battery_uv == chr->rest_uv)
++			return POWER_SUPPLY_STATUS_UNKNOWN;
++		chr->adc_frozen = false;
++		chr->same_rounds = 0;
++	}
++	chr->rest_uv = battery_uv;
++	chr->battery_mv = battery_uv / 1000;
++
+ 	chr->temp = mv_to_temp(temp_mv);
+ 	chr->usb_mv = usb_mv * (330 + 39) / 39;		/* voltage divider */
+ 	chr->temp_bad = chr->temp < TEMP_MIN + slack ||

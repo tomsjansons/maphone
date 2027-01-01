@@ -21,7 +21,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 10 | Real screen driver: off, on, sleep | done |
 | 11 | Graphics chip (Mali-400, `lima`) | done |
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
-| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | |
+| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: Wi-Fi |
 | 14 | USB host, for plugging in devices | |
 | 15 | Suspend | |
 | 16 | Cameras | |

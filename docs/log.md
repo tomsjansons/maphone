@@ -590,3 +590,11 @@
 - For these tests only: a switch to stop charging, one to crash, direct access to registers.
 - Not tried: a real headset, music, anything louder than 26 dB below the most, other
   programs than ours.
+
+### Charging stops when the readings stand still
+- The frozen ADC showed that the charger couldn't notice such a fault. Now it compares the
+  battery's voltage with charging paused and with charging on. They are never exactly equal
+  on a working ADC, so three equal rounds in a row stop the charging.
+- Tried with a test image that switched the ADC's clock off for 70 seconds while charging:
+  stopped after 22 seconds, with the status "Unknown", and went on charging within 1 second
+  after the clock came back. No false alarm in the rounds before and after.

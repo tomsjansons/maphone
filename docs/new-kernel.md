@@ -16,7 +16,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Storage | Works, read only. `boot` and `vendor` match the backup |
 | SD card slot | Ready, but no card was in it: nothing has been read or written yet. Empty slot, clock, pins, supplies and the card detect interrupt tested. Writing is allowed here and nowhere else. Up to 47 MHz at 3.3 V; the faster 1.8 V modes are left out. See [device.md](device.md#sd-card-slot) |
 | FAT32 and exFAT | Work, tried on images in memory. 68 KB of the kernel |
-| Battery measuring and charging | Works, about 470 mA, up to 4.20 V |
+| Battery measuring and charging | Works, about 470 mA, up to 4.20 V. Stops if the readings stand still |
 | Touch | Works: ten taps, ten circles, up to the left edge. Uses its interrupt, so nothing runs while nobody touches, and restarts the controller when it stops during a touch or crashes. The interrupt was tested without a hand; a real finger still to do. See [device.md](device.md#touch-controller) |
 | Volume and Power buttons | Work: 13 of 13 presses counted, codes 115, 114 and 116 |
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
