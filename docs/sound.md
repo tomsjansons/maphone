@@ -32,7 +32,10 @@ Both built-in speakers get left and right mixed.
 | Earpiece Playback Volume | -15 dB | +1 dB |
 | Mic Capture Volume | +12 dB | +24 dB |
 
-They add up. The most is what Android uses on this phone, and the driver refuses more.
+They add up. The most is what Android uses on this phone, as the driver's author read it from
+Android's files and kernel; the exact place wasn't written down. The driver refuses more.
+
+"Digital Loopback Switch" is for tests: it mixes what is played into what is recorded.
 
 **Be careful near the top.**
 - The start is 23 dB below the most on the loudspeaker, and already easy to hear.
