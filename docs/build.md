@@ -61,11 +61,12 @@ on the stock kernel.
 Again after changing `kernel/` or the RAM disk.
 
 ```sh
-NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc sdcard backlight display torch touch thermal sensors smp cpufreq gpu sound
+NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc userdata sdcard backlight display torch touch thermal sensors smp cpufreq gpu sound
 ```
 
-The result is `build/k/final.img`, about 3.2 MB. The words after `phone` are files in
-`kernel/parts`, so a driver can be left out while looking for a fault. Leave out
+The result is `build/k/final.img`, about 3.9 MB. The words after `phone` are files in
+`kernel/parts`, so a driver can be left out while looking for a fault. Without `userdata` the
+phone's storage is read only. Leave out
 `FINAL=1` for a test build, which restarts by itself after a minute unless the laptop
 reaches it. The other settings are at the top of `scripts/build_kernel.sh`.
 
@@ -76,7 +77,8 @@ scripts/build_kernel.sh emulator
 scripts/test_kernel_emulator.sh
 ```
 
-That checks the kernel, `init` and the shell, but none of the phone's drivers.
+That checks the kernel, `init` and the shell, but none of the phone's drivers. Storage has its own
+tests, see [below](#changing-things).
 
 ## 5. Put it on the phone
 **This writes to the phone's `recovery` partition.** It needs the unlocked bootloader
@@ -103,6 +105,29 @@ git -C build/linux format-patch --zero-commit -N --no-signature --abbrev=7 -o "$
 `scripts/setup_kernel.sh` compares `build/linux` with `kernel/patches` and says so if
 they differ. It never throws away your work. Never commit our patches inside
 `kernel/linux`: other clones could not download that commit.
+
+**Storage.** Run both tests after any change to `drivers/mmc`, `block`, or `rootfs/bin/storage`.
+Neither touches the phone. What they protect is in
+[device.md](device.md#what-keeps-the-rest-of-the-chip-safe).
+
+```sh
+scripts/test_guard.sh
+
+scripts/build_qemu.sh
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/mmcraw src/mmcraw.c
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/blkpg src/blkpg.c
+scripts/build_kernel.sh emulator
+scripts/test_storage_emulator.py
+```
+
+The first tries the rules for what may be written, and takes 20 seconds. The second runs the real
+driver against a storage chip made up in QEMU (`emulator/`), with restarts, power cuts
+and lost commands, and looks at everything that reached the chip. It needs
+`backup/a30/full/gpt.bin` from the backup.
+
+For the phone there are two parts to use in place of `userdata`: `userdata-log` writes nothing and
+shows in `dmesg` what would have been written, and `userdata-test` also takes raw commands from
+`src/mmcraw.c`. Neither belongs in a finished image.
 
 **The memory test.** Fills all memory a program can get, on four cores, in about a minute,
 and stops at 80 °C. It lists the addresses it used; the gaps are in use by others. The log

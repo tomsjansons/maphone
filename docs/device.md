@@ -141,7 +141,7 @@ without a cable.
   finger, ending with `SYN_MT_REPORT`, then `SYN_REPORT`
 - Buttons all arrive on `mtk-kpd`. Volume Up (115) comes through the chip's keypad
   circuit; Volume Down (114) and Power (116) come through the power chip
-- All 30 `mmcblk0*` nodes are marked read-only. The battery charges
+- All 30 `mmcblk0*` nodes are marked read-only on the stock kernel. The battery charges
 - The Wi-Fi nodes (`stpwmt`, `wmtdetect`) are missing without Android's setup
 
 ### Display
@@ -771,11 +771,67 @@ eMMC `mmcblk0`, 15,267,840 KiB. By-name links are in
 | oemkeystore, secro, keystore | p19-p21 | 2, 6, 8 MB | |
 | system | p22 | 1.8 GB | Android |
 | cache | p23 | 256 MB | |
-| userdata | p24 | 11.8 GB | Nothing worth keeping |
+| userdata | p24 | 11.8 GB | Our files. See [below](#files-that-stay) |
 | sdrpmb, flashinfo | p25, p26 | 24, 16 MB | |
 
 Blank in the backup: `preloader_b`, `seccfg` (both blank in two reads), `expdb`,
 `metadata`, `oemkeystore` and `keystore`.
+
+In sectors of 512 bytes: the card has 30535680, `userdata` is 5718016 to 30452735. Right before
+it ends `cache`, right after it starts `sdrpmb`. The partition table is at the start of the chip,
+with a second copy in its last sectors. **That second copy is not in our backup:**
+`gpt_backup.bin` is byte for byte the first one.
+
+## Files that stay
+**Not tried on the phone yet**, only in an emulator with a made-up storage chip. An image needs
+`userdata` in its list of parts ([build.md](build.md#4-the-kernel)).
+
+`userdata` holds an ext4 file system at `/data`. `/root`, where the shell starts, is
+`/data/home`. The system itself still runs from RAM, and nothing else there stays.
+
+| | |
+|---|---|
+| `storage` | Says whether files stay, and if not, why |
+| `storage format userdata` | **Wipes `userdata`** and sets it up. Needed once. Never happens by itself |
+| `storage save` | Keep brightness, volume and the sleep settings. Also done at every clean restart |
+| `storage stop`, `storage start` | Stop using it, and go on |
+| `storage repair` | If the check at start gave up. Can lose files |
+| `reboot`, `poweroff` | Write everything, unmount, then restart or switch off. `reboot -f` does the same here |
+
+- **If it is missing, damaged or doesn't answer**, the phone starts as before, with everything in
+  RAM. The shell waits for the storage for at most 10 seconds.
+- **After a crash** the file system's journal brings it back into order at the next start. What a
+  program wrote in the last seconds is lost, unless it called `sync`.
+- ext4 notices damage to its own lists, but **not to the contents of files**. This flash has
+  damaged data before ([below](#known-fault-damaged-data-on-flash)), so keep a second copy of
+  what matters.
+
+### What keeps the rest of the chip safe
+The chip also holds data that can't be replaced. So our kernel has a list of what may be sent to
+it, and refuses anything else:
+
+1. **In the storage driver**, for every command, whoever sends it
+   (`drivers/mmc/host/mtk-sd-guard.h` in our patches). A write must lie inside `userdata` from
+   its first to its last sector, with its length known before. It is looked at twice: as a request,
+   and again as what goes into the controller's registers.
+2. **In the block layer**, for programs: every other partition and the whole disk are read only, and
+   root can't change that. New or resized partitions don't help either.
+
+Nothing is written at all unless the image asks for it, the partition table on the phone
+has the same checksums as in the backup, and the chip has said since its last reset that its main
+area is selected and that it counts in sectors.
+
+- Never sent: erase and discard (they work in units that reach past the end of `userdata`), choosing
+  another area such as the preloaders or RPMB, write protection, passwords, firmware updates,
+  packed or queued writes, and any setting that outlives a reset.
+- So the preloaders can't be read through our kernel either. Use mtkclient.
+- If resetting the chip after a fault fails, Linux wants to choose its area again, which is
+  refused. The storage then stays away until the next restart.
+- The controller itself can't be reached by programs: the kernel has no `/dev/mem`.
+- `cat /sys/bus/platform/devices/11120000.mmc/write_guard` shows its state, how many writes passed,
+  the lowest and highest sector written, and how many commands were refused.
+- The bootloader isn't ours and isn't held back: after a crash it may write a dump to `expdb`, see
+  [Getting into each mode](#getting-into-each-mode).
 
 ## Download modes
 Two programs on the phone can talk to mtkclient over USB before Android starts.

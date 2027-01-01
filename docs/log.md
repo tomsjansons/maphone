@@ -750,3 +750,44 @@ With the user, on the images with suspend:
 - Tried on the laptop for it: Alpine in a container, and the small model Needle with Latvian commands. Results are in
   [the master plan](../roadmap/masterplan.md#what-we-measured).
 - Licence changed by the user's decision: GPL-3.0-only for our own code. `kernel/` stays GPL-2.0-only.
+
+
+### Writing to `userdata` on Linux 7.4, laptop only so far
+**Nothing of this has run on the phone yet.** No partition was read or written there.
+
+- New: four patches (0074 to 0077), `kernel/parts/userdata.dtsi` and two test variants of it,
+  `storage` and a `reboot` that stops it first, and ext4 in the kernel. What is refused and why is in
+  [device.md](device.md#what-keeps-the-rest-of-the-chip-safe).
+- **Found while preparing:** our backup of the second partition table is a copy of the first one.
+  The real second copy, in the chip's last sectors, was never saved.
+- **The rules by themselves** (`scripts/test_guard.sh`): every limit, then 197 million random checks
+  against a second set of rules written in another way, and against a made-up card that obeys
+  whatever gets through. No difference. Then the rules were broken on purpose in 52 ways, one at a
+  time, and the test noticed every one. At first it missed four, so it got direct tests for those.
+- **The real driver in an emulator:** QEMU got a model of this storage controller, in
+  `emulator/`. It was written after what the driver expects, so it shows what the
+  driver sends, not how the real chip behaves. After each test, everything outside
+  `userdata` was unchanged, and the emulator's own list had no forbidden command:
+
+  | Test | Result |
+  |---|---|
+  | Writing off, or only logged | Nothing written |
+  | 54 raw commands as root, past the block layer | 8 passed, 46 refused, as intended |
+  | Writing to other partitions as root, and with moved or resized ones | Refused |
+  | 5 wrong partition tables and a card of another size | Stays read only |
+  | Formatting, then five ways of restarting | Files there, check clean |
+  | Resets and power cuts in mid-write | Comes back, what was synced is there |
+  | System suspend, three times during writes | Goes on afterwards |
+  | Commands that get lost at random, about 900 writes | Errors are reported, no wrong data without an error |
+  | Damaged file system, or a check that hangs | Phone starts, shell works, `storage` says what to do |
+
+- **The second look by itself:** with a first look that lets everything through, in a throwaway kernel,
+  the one at the registers still stopped 42 of the 46. The other four had a wrong block count, but
+  stayed inside `userdata`.
+- Two faults found this way and fixed: `reboot` killed itself when the shell had a file open, and
+  `storage stop` said it was done while a shell was still in `/root`.
+- ext4 with its journal, not btrfs or f2fs: it is the best tested, has a repair program, and comes back
+  after a power cut. It doesn't notice damaged file contents, which btrfs would. That matters on this
+  flash, so look at it again if reading everything back on the phone shows errors.
+- **Size:** the image grew from 3.2 to 3.9 MB, by ext4 and its check and format programs.
+- Not tried: the real chip, its write cache, speed, wear and everything else on the phone.
