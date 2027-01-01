@@ -1,6 +1,6 @@
 # Linux 7.4 on the A30
 
-Runs on the phone since 2026-12-31. The kernel is 1.8 MB, against 6 MB for the stock
+Runs on the phone since 2026-12-31. The kernel is 2.0 MB, against 6 MB for the stock
 one. It starts by itself at power on and runs `src/tap.c`.
 
 | Part | State |
@@ -32,8 +32,9 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Restart by hardware when too hot | Not yet. If the kernel hangs or the sensor fails, nothing watches the temperature; a hang still ends with the 30 second watchdog |
 | Processor speed | Works: 334 to 1001 MHz by load, all four cores together. More needs a higher voltage, which we don't touch. See [device.md](device.md#processor-speed-and-idle) |
 | Idle | The processor's clock stops while all cores wait, which saves about 15 mA. The vendor's deeper states are left out |
-| Slowing down when hot | Works: slower in steps from 62 °C. Tried with a made-up temperature |
-| Wi-Fi, Bluetooth, modem, GPU, sound, cameras | Not planned so far |
+| Slowing down when hot | Works: processor and graphics chip get slower in steps from 62 °C |
+| Graphics chip | Works: `lima` with both pixel processors, 107 to 501 MHz by load, off while unused. A turning cube at 60 pictures a second. Programs need Mesa, which isn't in the image: see [gpu.md](gpu.md) to try it and [device.md](device.md#graphics-chip) |
+| Wi-Fi, Bluetooth, modem, sound, cameras | Not planned so far |
 
 To build and start it, see [build.md](build.md).
 

@@ -518,3 +518,35 @@
   `tap` puts the console in graphics mode, and `consoleblank` is 0.
 - Known, and only a matter for other MediaTek chips: patch 48 touches the display before
   switching on its power domain. Fix that before offering it to Linux.
+
+### Graphics chip on Linux 7.4
+- New: `kernel/parts/gpu.dtsi`, and five patches: the chip's clocks, its power domain in
+  `mtk-pm-domains`, and the names for the device tree. `lima` itself is unchanged. Facts and
+  measurements are in [device.md](device.md#graphics-chip), how to try it in [gpu.md](gpu.md).
+- **No voltage was changed, and no regulator is in the device tree for it.** The five speeds are
+  the ones in the stock kernel's own table, all at 1.15 V.
+- **Real drawing:** Mesa 25.2.7 from Alpine, in the phone's memory only, reports "Mali400".
+  `src/gputest.c` draws three pictures and compares 262144 pixels each with what the processor
+  works out. Hidden surfaces and textures are exact, blending is at most 1 of 255 off. The same
+  test on Mesa's software renderer gives the same pictures, so what we compare with is right.
+- At first some pixels were 1 or 2 off. That was OpenGL's dithering, which is on by default; the
+  test now switches it off.
+- **All memory:** 1548 MB filled with pictures by the chip and read back through it, all exact. The
+  memory controller's protection registers were the same before and after.
+- A turning cube on the screen, seen by webcam, at 60 pictures a second.
+- **15 minutes of everything at once:** 5988 checked pictures, all right; the cube for about
+  half of the time; the memory test 13 times without an error; `boot` read 409 times, always with
+  the backup's checksum; 30 MB over the network 167 times from the phone and 166 times to it, all
+  identical; the screen off and on 20 times, and the light alone 5 times. Nothing new in `dmesg`.
+  Hottest 60.5 °C. The chip was mostly at 107 MHz, because checking keeps the processor busier.
+- **3 minutes more with the chip at full speed too:** no errors. It reached 62 °C, and both
+  the processor and the graphics chip slowed down by a step, to 834 and 416 MHz, and came back.
+- **Screen off while a program draws on it:** the `screen` command did nothing then, because
+  Linux ignores the framebuffer while a program has the screen. Now it switches the light at
+  least. The Power button, `tap` and `screen` were tried with made-up presses and touches, before,
+  during and after the cube.
+- `CONFIG_PM` is new for the whole kernel. It lets the eMMC's controller sleep, too.
+- For these tests only: a switch to stop charging and direct access to registers.
+- Four cores, sensors, torch, charging, network, eMMC, backlight and memory size work, and the
+  drivers for touch and buttons load. In `dmesg` only the harmless regulator message is new. Both
+  emulator tests pass. The kernel grew by 48 KB to 1976 KB.

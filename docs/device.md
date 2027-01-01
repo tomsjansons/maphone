@@ -159,6 +159,8 @@ them.
 - `smi_mm` and the display's power domain stay on. Without that clock, reading a display
   register hangs the processor (tried). Both off would save another 1 mA or so.
 - Programs: `/sys/class/graphics/fb0/blank` (4 off, 0 on) or DRM on `/dev/dri/card0`.
+  While a program has the screen through DRM, `blank` is ignored without an error; `screen off`
+  then switches only the light.
   `/dev/fb0` has 2160 bytes per line, without the driver 2176.
 - On a text console any key wakes the screen; Linux does that itself.
 - Not done: the vendor asks the panel now and then if it is still well (register `0x09`
@@ -414,6 +416,61 @@ resistor is only known from the vendor's code. The total is not known, only diff
 
 `src/cpuspeed.c` measures the speed a core really has, see [build.md](build.md).
 
+## Graphics chip
+Mali-400 MP2, driven by Linux's `lima`. How to try it: [gpu.md](gpu.md).
+
+| | |
+|---|---|
+| Parts | One geometry processor, two pixel processors, 64 KB cache, all "mali400 1.1" |
+| Address | `0x13010000`, interrupts SPI 144 to 149: geometry, its MMU, pixel 0, its MMU, pixel 1, its MMU |
+| Speeds | 107, 215, 300, 416 and 501 MHz. Follows the load |
+| Supply | `vproc`, 1.15 V, shared with the whole chip. Never changed by us. The stock kernel's table has 1.15 V for all five, and no higher speed |
+| Memory | All of it, through its own MMUs |
+| State | `/sys/class/devfreq/13010000.gpu/` for the speed, `/sys/devices/platform/13010000.gpu/power/runtime_status` for on or off |
+| When hot | Slower in steps from 62 °C, together with the processor |
+
+- **Power domain "MFG"**, in the SPM at `0x10006000`: switch `+0x214`, state in bit 4 of `+0x60c`
+  and `+0x610`. Its memories are bits 11:8 of the switch and report back in bits 15:12. Bit 5 of
+  `0x10001220` blocks the bus while it is off. The bootloader leaves it off.
+- **Off while unused.** `lima` lets go of the chip 0.2 seconds after the last job. Then the
+  clock stops and the domain goes off.
+- **Clock:** the mux is bits 13:8 of `0x10000004`.
+
+  | Value | Source | MHz |
+  |---|---|---|
+  | `0x24` | MAINPLL / 14 | 107.25 |
+  | `0x22` | MAINPLL / 7 | 214.5 |
+  | `0x21` | MAINPLL / 5 | 300.3 |
+  | `0x08` | UNIVPLL / 3, if bits 10:8 of `0x10000000` are 2. The bootloader leaves 4 there, which is 26 MHz | 416 |
+  | `0x10` | MAINPLL / 3 | 500.5 |
+
+  Two gates follow: bit 2 of `0x10000020` (set with `+0x30`, clear with `+0x60`), and bit 0 of
+  `0x13000000` (`+4`, `+8`).
+- **Reading a register at `0x13000000` or above hangs the processor while the domain is off**,
+  says the vendor's source. We check the state first and have not tried it.
+- **Number of pixel processors:** bits 17 and 18 of the fuse `0x10009040` are clear on this
+  phone, which means two.
+- The boot message `_opp_set_regulators: no regulator (mali) found` is harmless. We leave the
+  supply out of the device tree, so that Linux can't change it.
+- The screen and this chip are both "cards" in `/dev/dri`. So far the screen was always `card0`.
+
+**Measured**
+
+| | |
+|---|---|
+| Cube (`kmscube`) | 60 pictures a second, the screen's rate. Mostly at 107 MHz |
+| Ten half transparent layers over the whole screen, at 107, 215, 300, 416 and 501 MHz | 10.5, 20.8, 28.8, 39.1 and 46.9 pictures a second. The last is 287 million pixels a second |
+| Drawing at full speed, against idle | 97 mA more |
+| Switched on but idle, against off | 1.5 mA more, so it is worth switching off |
+| Phone idle with the screen off, against the system without this driver | 0.8 ± 0.2 mA less |
+
+- The clock speeds were checked with the chip's own frequency meter.
+- Current: same method as in [Power](#power). The 0.8 mA are mostly the eMMC's controller, which
+  sleeps now when unused. Linux's `CONFIG_PM`, needed for the power domain, does that too. In the
+  comparison the old state was set by hand on the new system.
+- Temperature: 60.5 °C at most in 15 minutes with a light load on this chip and four cores testing
+  memory. With both at full speed it reaches 62 °C and both slow down by a step or two.
+
 ## Movement, light and proximity
 On I2C bus 2 (pins 60 and 63). Run `sensors` on the phone to watch them live.
 
@@ -510,7 +567,7 @@ writes 1 to `/sys/module/musb_hdrc/parameters/kernel_init_done` early on.
 | Part | Interface |
 |---|---|
 | Screen | `/dev/graphics/fb0` (29:0), `/dev/fb0` in our system; virtual size 544x3396, 32-bit, stride 2176, so probably three buffers; panel driver `hct_st7703_dsi_vdo_qhd_ivo_55_dzx` |
-| GPU | Mali-400 MP2, `/dev/mali` |
+| GPU | Mali-400 MP2, `/dev/mali`. In our system `/dev/dri/renderD128`, see [Graphics chip](#graphics-chip) |
 | Headset detect | `event0` (`ACCDET`) |
 | Buttons | `event1` (`mtk-kpd`) |
 | Touch | `event3` (`mtk-tpd`); config selects GSL968 |
