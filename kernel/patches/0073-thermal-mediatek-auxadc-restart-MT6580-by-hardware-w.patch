@@ -10,13 +10,13 @@ a critical trip point doesn't. Use it if the thermal zone has a "hot" trip
 point.
 
 The vendor's kernel only compares the first sensor. Bits 17:16 of PROTCTL
-can also choose the hottest of the three, as in LVTS, which a Blackview A30
-confirmed: with any one of the sensors replaced by an input that reads low,
-the chip restarted, and with none it didn't.
+can also choose the hottest of the three, as in LVTS. Confirmed on a
+Blackview A30: with any one of the sensors replaced by an input that reads
+low, the chip restarted, and with none it didn't.
 
-A sensor that reads nonsense would restart the chip again and again. So wait
-until all of them give believable readings well below the limit. That also
-covers the time after power on, when there are no readings yet.
+A sensor that reads nonsense would restart the chip again and again. So
+wait until all of them give believable readings well below the limit. That
+also covers the time after power on, when there are no readings yet.
 ---
  drivers/thermal/mediatek/auxadc_thermal.c | 79 +++++++++++++++++++++++
  1 file changed, 79 insertions(+)

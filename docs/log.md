@@ -619,3 +619,52 @@
   touch and buttons load. Nothing new in `dmesg`. The emulator test passes, no warnings with `W=1`.
 - For these tests only: a switch to start the block, and one to show registers.
 - Not done: measuring the current, and anything that needs Wi-Fi.
+
+### Restart by hardware when too hot, and when one core is stuck
+- New: two patches, for the watchdog and the temperature driver, a "hot" trip point at 117 °C in
+  `kernel/parts/thermal.dtsi`, and the kernel's own checks for stuck cores in
+  `kernel/phone.config`. Registers are in [device.md](device.md#restart-by-hardware).
+- **Found out first, by changing registers:** it fires when a reading falls below the limit, and "the
+  hottest of three" really is that. Each sensor in turn got an input that reads low: each time
+  the phone restarted. With none it didn't.
+- **The limit:** the register holds 2771. The vendor's formula gives 2771 for 117 °C, and turns 2771
+  back into 117.0 °C for the middle sensor and 116.8 for the other two. Ours: 117.05 and 116.8.
+- **Limit at 49 °C in a test build**, then load: restarted after 11 seconds, at the limit, with the
+  kernel's own temperature control switched off.
+- **All four cores hung, interrupts off**, limit 4 to 5 °C above idle: restarted after 0.4 and 1.2
+  seconds. With the limit at 117 °C the watchdog did it after about 30. The preloader's note
+  tells the two apart. Our system came back by itself each time, in about 15 seconds.
+- **One core stuck**, seconds until the restart:
+
+  | Core | Interrupts on | Interrupts off |
+  |---|---|---|
+  | 0 | 33 | 21 |
+  | 1 | 29 | 28 |
+  | 2 | 32 | |
+  | 3 | | 28 |
+
+- Tried first: a panic when RCU, a part of the kernel that waits for all cores, sees a stall. That
+  needs no new code. It took 26 seconds with interrupts on, but an idle phone didn't notice a core with
+  interrupts off for minutes. Its warning also made the check we use now start over, 54 seconds
+  instead of 29, so it comes after 60 seconds now.
+- Feeding the watchdog only after each core has run something was not tried: the kernel's checks
+  also leave a message in the log about what was stuck.
+- **No false alarm in 64 minutes** with the limit at 117 °C, 30 of them under the same changing load as in
+  "Processor speed and idle": 1.9 million speed changes, the memory test 18 times, `vendor` read 41
+  times and 310 rounds of 40 MB over the network, all correct, hottest 58.1 °C. Then idle with
+  five minutes of full load in between. A program looked at the readings every 5 ms: the lowest
+  was 3244, and the limit is 2771. No core was reported as stuck.
+- **Blank fuses**, made up in a test build: the phone starts, and the limit is 2822 from the vendor's
+  standard values. On this phone that would really be 111 °C.
+- **A sensor that reads nonsense from the start**, in a test build without the shutdown at 100 °C:
+  the restart by hardware stays off, and the phone stays up. With that shutdown the kernel would switch
+  the phone off, as before.
+- **Idle current:** less than 1 mA difference with either part switched off, the same as between
+  two equal states. Eight rounds, charging stopped.
+- **Size:** the compressed kernel grew by 4 KB to 2051 KB.
+- The finished image started four times in a row and set the limit after 0.7 seconds each time. Four
+  cores, screen, graphics, sound, sensors, charging, network and eMMC came up, and the drivers for touch and
+  buttons load. The emulator test passes, no warnings with `W=1`.
+- For these tests only: a switch to hang cores, direct access to registers, one to stop charging and
+  choosing speeds by hand. None of it is in the finished image.
+- Not tried: really reaching 117 °C, and a stuck core while the phone is under load.

@@ -29,7 +29,8 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Alarm | Works while running. Switching the phone on with it not tried |
 | Coming back after a crash | Works: a watchdog restart returns to our system instead of Android, see [device.md](device.md#getting-into-each-mode) |
 | Stopping when too hot | Works: powers off at 100 °C, like Android. With USB plugged in it restarts instead. Real power off without USB not tried |
-| Restart by hardware when too hot | Not yet. If the kernel hangs or the sensor fails, nothing watches the temperature; a hang still ends with the 30 second watchdog |
+| Restart by hardware when too hot | Works: at 117 °C, like Android, also while all four cores hang. On from 0.7 seconds after the kernel starts. Doesn't help if the sensors stand still at a low value. See [device.md](device.md#restart-by-hardware) |
+| Restart when a core is stuck | Works: one core that hangs, with or without interrupts, restarts the phone after 21 to 33 seconds. All four: after 30 |
 | Processor speed | Works: 334 to 1001 MHz by load, all four cores together. More needs a higher voltage, which we don't touch. See [device.md](device.md#processor-speed-and-idle) |
 | Idle | The processor's clock stops while all cores wait, which saves about 15 mA. The vendor's deeper states are left out |
 | Slowing down when hot | Works: processor and graphics chip get slower in steps from 62 °C |

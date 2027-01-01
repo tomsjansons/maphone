@@ -288,7 +288,7 @@ first (MSDC0, `0x11120000`).
 | ADC it uses | `0x11003000`, channel 11, gate bit 30. Gates 5 and 15 have "AUXADC" in their name but made no difference |
 | Sensors | Three on the chip, chosen through `0x10018604`. Bits 7:6 of `0x10018600` must be 0 |
 | Calibration | Fuses at `0x10009194` to `0x1000919c`. This chip is calibrated |
-| Android's processor limits | 62 °C slow down, 100 °C shut down, 117 °C restart by the watchdog circuit |
+| Android's processor limits | 62 °C slow down, 100 °C shut down, 117 °C restart by the watchdog circuit, see [below](#restart-by-hardware) |
 | Android's battery limit | 60 °C restart |
 
 - The controller starts and reads channel 11 by itself. Other users of the ADC must leave
@@ -296,6 +296,28 @@ first (MSDC0, `0x11120000`).
 - The limits are in `/vendor/etc/.tp/thermal.conf`. It is scrambled: each character is
   moved up by its position in the line modulo 10, within the 91 characters from space on.
   The 117 and 100 are also the first two built into the stock kernel.
+
+### Restart by hardware
+The thermal controller compares every sample with a limit by itself, and asks the watchdog
+circuit for a restart. No processor core is needed for that.
+
+| | |
+|---|---|
+| Limit | `0x1100d0cc`, a raw reading. Hotter means a **lower** reading, 0.122 °C per step |
+| Limit for 117 °C on this phone | 2771. Our formula and the vendor's agree |
+| What is compared | Bits 17:16 of `0x1100d0c0`: 1 is the hottest of the three sensors, 2 is the one chosen in bits 19:18. The vendor uses 2 with the first sensor, we use 1 |
+| On | Bit 31 of `0x1100d00c`. It fires from one sample below the limit; there is one every 20 ms |
+| Watchdog's side | Bit 18 of `0x10007030` allows it (off after a start), key `0x33000000`. Bit 18 of `0x10007034` must stay 0, or it is only an interrupt, key `0x44000000` |
+
+- The controller's status register, `0x1100d010`, stays 0 here. So the request can't be seen
+  without letting it restart the phone.
+- For suspend, later: take bit 31 away before the sensors are switched off (bits 7:6 of
+  `0x10018600`). The vendor's code says that they read very low then, which would restart the
+  phone. Not tried.
+- Under load on the processor the first sensor is the hottest, by 4 to 5 °C.
+- **Why the phone restarted:** the preloader clears the watchdog's own status, but leaves a
+  note in RAM at `0x83f00040`. Seen: `0x1` watchdog ran out, `0x2` restart by software (also
+  after a panic), `0x20` too hot. Read it at the very start; Linux reuses that memory.
 
 ## Processor speed and idle
 Four Cortex-A7 cores that share one clock and one supply, so they always run at the same speed.
