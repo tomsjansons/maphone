@@ -21,8 +21,13 @@ fetch() { # URL FILE SHA256
 }
 fetch https://w1.fi/releases/$wpa.tar.gz $wpa.tar.gz \
 	912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a
-fetch https://github.com/wolfSSL/wolfssl/archive/refs/tags/v5.9.6-stable.tar.gz $wolf.tar.gz \
-	e22c032dd03c637f27907b56284d5f17cd3d811ec149fe25cefc6909179a56a2
+# GitHub packs this one on demand, and may compress it differently one day. There is no
+# other download, the release only has signatures. So check the archive inside.
+[ -e "$work/$wolf.tar.gz" ] || curl -sSfL -o "$work/$wolf.tar.gz" \
+	https://github.com/wolfSSL/wolfssl/archive/refs/tags/v5.9.6-stable.tar.gz
+[ "$(gzip -dc "$work/$wolf.tar.gz" | sha256sum)" = \
+	"98f250d6fdf379f1a831019a593f4a5951b714201f30c2e657f488cefbb8a918  -" ] ||
+	{ echo "$wolf.tar.gz has the wrong content"; exit 1; }
 fetch $alpine/libnl3-dev-3.11.0-r0.apk libnl3-dev.apk \
 	56d4d7fe75786139f4e1196dc16f795a974d403f196727f5268e589056f523f9
 fetch $alpine/libnl3-static-3.11.0-r0.apk libnl3-static.apk \
