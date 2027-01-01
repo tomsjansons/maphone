@@ -352,3 +352,31 @@
   reads the same, so memory isn't the cause. Noted under the known fault in `device.md`.
 - Both emulator tests pass. The kernel grew by less than 1 KB, to 1683 KB.
 - The finished image is on the phone.
+
+### Touch through its interrupt on Linux 7.4
+- Read the stock driver and the controller's firmware to see how a lift is reported. The facts
+  are in [device.md](device.md#touch-controller).
+- Before: 33 interrupts per second on the I2C bus with nobody touching. Now: none, and no touch
+  interrupts either, in 44 seconds with the finished image and `tap` running.
+- The driver polls until the first interrupt, so a wrong interrupt can't lose touch: with the
+  interrupt masked from the start it went on polling and followed a finger, and stopped
+  polling at the first interrupt. Without the line in the device tree it polls for ever.
+- With a finger down and 100 ms without a new report it asks the controller. With the
+  interrupt masked just before the lift, the finger was released after about 95 ms.
+- No hand was there. A test image with `/dev/mem` and `/dev/i2c-0` changed the controller's
+  own picture of the untouched panel, which makes its firmware report a real finger. One
+  and two fingers, a drag, one off the bottom edge, one along the left edge, and lifts at
+  all corners and edges: every finger came up again.
+- A finger held for 4 seconds was lost for 0.2 seconds after 2 seconds, the same with polling.
+  Probably an effect of the simulation.
+- Broke the controller with a finger down: stopped it, put an endless loop into its
+  firmware, made it crash. Each time the finger was released within about 0.15 seconds, and
+  touch worked again when tried 2 seconds later. The same after a reset and a crash with
+  no finger down. Two mistakes found that way: a
+  reset alone didn't end the loop, and the pulses after a crash kept putting off the check.
+  While a restart can't work it tries again every 2 seconds.
+- Not noticed: a controller that stops while nobody touches, without a pulse. Seeing that
+  would need regular reading, as in the stock driver. Polling didn't recover from it either.
+- Suspend and resume were changed to match but can't be tried yet.
+- Both emulator tests pass. The kernel grew by 1 KB to 1683 KB.
+- The finished image is on the phone.

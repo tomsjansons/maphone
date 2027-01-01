@@ -14,7 +14,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 3 | USB networking to the laptop | done |
 | 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | done |
 | 5 | All 2 GB of memory | done |
-| 6 | Touch through its interrupt instead of polling | working |
+| 6 | Touch through its interrupt instead of polling | working: needs review |
 | 7 | Flashlight | |
 | 8 | SD card slot | |
 | 9 | Processor speed control and idle | |
@@ -131,3 +131,15 @@ Steps that need hands on the phone. Nothing else waits for these.
   - Shine a lamp on the top of the screen: the light value must rise a lot.
   - Put a finger on the glass next to the earpiece: "far" must become "NEAR". Note the
     highest number, and the distance at which it changes.
+- **Touch through its interrupt:** open a shell on the phone as above, with the drawing
+  program on the screen as usual.
+  - Run `grep gsl968 /proc/interrupts` twice without touching: the number must not change.
+  - Tap once and run it again: about 5 to 15 more. Hold a finger still for 10 seconds: about
+    600 more.
+  - Tap all over the screen, drag slowly and fast, draw with two fingers and lift them one
+    after the other, and drag off each edge of the screen. No line may go on after
+    the finger is gone, and the next tap must start a new one.
+  - Hold a finger still for 10 seconds: note if the mark is interrupted. A simulated finger
+    was lost for 0.2 seconds after 2 seconds, with polling too.
+  - If touch is worse than before, delete the `interrupts-extended` line in
+    `kernel/parts/touch.dtsi` and build again: then it polls as before.

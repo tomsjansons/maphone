@@ -13,7 +13,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Backlight | Works, 40 to 1023 confirmed by camera |
 | Storage | Works, read only. `boot` and `vendor` match the backup |
 | Battery measuring and charging | Works, about 470 mA, up to 4.20 V |
-| Touch | Works: ten taps, ten circles, up to the left edge |
+| Touch | Works: ten taps, ten circles, up to the left edge. Uses its interrupt, so nothing runs while nobody touches, and restarts the controller when it stops during a touch or crashes. The interrupt was tested without a hand; a real finger still to do. See [device.md](device.md#touch-controller) |
 | Volume and Power buttons | Work: 13 of 13 presses counted, codes 115, 114 and 116 |
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
 | Memory | All of it: `free` shows 2016 MB, against 1969 under Android. Tested with eight patterns on four cores. One program can use about 1 GB. See [device.md](device.md#memory) |

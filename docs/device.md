@@ -134,6 +134,32 @@ the laptop is probably blocking forwarded traffic.
 - All 30 `mmcblk0*` nodes are marked read-only. The battery charges
 - The Wi-Fi nodes (`stpwmt`, `wmtdetect`) are missing without Android's setup
 
+### Touch controller
+GSL968 at I2C address `0x40`. From the stock driver, the controller's own firmware (SPARC
+code) and measurements on the phone.
+
+- Interrupt: GPIO 5, external interrupt 5, rising edge. The device tree says falling, but the
+  stock driver overrides it. The line rests low; each report is a 0.9 ms pulse, one every
+  16.8 ms while a finger is down.
+- After the last finger is lifted come exactly 5 more reports with zero fingers, then nothing.
+  The stock driver has no other way to notice a lift, and needs 2 of the 5.
+- After a start the controller sends 6 pulses by itself, the first after 0.3 seconds.
+- GPIO 34 low holds it in reset. It doesn't answer then, but keeps its firmware for at least
+  20 ms.
+
+| Register | Meaning |
+|---|---|
+| `0x80` | Number of fingers in byte 0, number of the scan in bytes 2 and 3, then 4 bytes per finger. All zero some time after a lift |
+| `0xb0` | `0x5a5a5a5a` while the firmware is loaded |
+| `0xb4` | Counter, about 238 per second while the firmware runs |
+| `0xbc` | `0x5a5a` and a number in the low bits after a crash. The line then pulses 900 times a second |
+| `0xf0` | Page of the memory shown at `0x00` to `0x7f`. Read each address twice; the first try fails |
+
+The stock driver looks at `0xb0`, `0xb4` and `0xbc` every 2 seconds, and if one is wrong
+switches the supply off and on and loads the firmware again. It also smooths the
+coordinates, merges fingers that are close together, ignores a new finger for the first 2
+reports, and has gestures. Ours has none of these.
+
 ## Memory
 2 GB from `0x80000000` to the last address, in two halves that meet at `0xc0000000`. Our
 system: 2016 MB in `free`; Android: 1969 MB.
