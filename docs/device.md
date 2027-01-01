@@ -134,6 +134,36 @@ the laptop is probably blocking forwarded traffic.
 - All 30 `mmcblk0*` nodes are marked read-only. The battery charges
 - The Wi-Fi nodes (`stpwmt`, `wmtdetect`) are missing without Android's setup
 
+### Display
+Linux 7.4, `kernel/parts/display.dtsi`. The facts are from the stock kernel and `lk` (both
+have the same panel table), the vendor's source, and the registers as the bootloader leaves
+them.
+
+- **Path:** RDMA reads the picture from memory and hands it to DSI, which sends it to the
+  panel. The bootloader uses a longer one: OVL, COLOR, CCORR, AAL, GAMMA, DITHER, RDMA, DSI.
+  We need none of those extras for one picture that fills the screen.
+- **Relatives:** the display is nearly the one in MT8167, so Linux's tables for that one fit,
+  with these differences: the PWM is bit 17 in the mutex (MT8167: 1), DSI's command
+  queue is at `0x200` and the MIPI transmitter is set up as in MT8173, RDMA is as in MT2701.
+- **Panel:** ST7703 controller, 540x1132, 65x116 mm, three lanes at 524 Mbit/s, 60.07 pictures
+  a second (the bootloader: 59.94). Reset is GPIO 70, low resets. GPIO 15 switches its 1.8 V
+  on and GPIO 10 its 2.8 V. Neither can be adjusted. Android never turns them off, so we don't
+  either. No bias chip is involved.
+- **Taking over:** nothing is touched until all parts of the driver are there. Then the light
+  goes off, DSI stops at the end of a frame, and the panel starts afresh. The screen is dark
+  for about 0.4 seconds.
+- **Off:** light off, panel in sleep mode and reset, then all display clocks and the PLL stop.
+  Takes 0.2 seconds, and on again 0.4, mostly the panel's own waiting times.
+- **Mutex:** tells the blocks when a frame starts. They only take new settings then. Without
+  the PWM's bit in it, the brightness register changes but the light doesn't.
+- `smi_mm` and the display's power domain stay on. Without that clock, reading a display
+  register hangs the processor (tried). Both off would save another 1 mA or so.
+- Programs: `/sys/class/graphics/fb0/blank` (4 off, 0 on) or DRM on `/dev/dri/card0`.
+  `/dev/fb0` has 2160 bytes per line, without the driver 2176.
+- On a text console any key wakes the screen; Linux does that itself.
+- Not done: the vendor asks the panel now and then if it is still well (register `0x09`
+  should say `0x80`) and restarts it if not.
+
 ### Touch controller
 GSL968 at I2C address `0x40`. From the stock driver, the controller's own firmware (SPARC
 code) and measurements on the phone.
@@ -171,7 +201,7 @@ system: 2016 MB in `free`; Android: 1969 MB.
 | `0x83ff0000` | 64 KB | Stock kernel's crash dump, which `lk` looks for | First 4 KB kept for our crash mark |
 | `0x84000000` | 1 MB | RAM disk, put there by `lk` | Free once unpacked |
 | `0x8e000000` | 84 KB | Device tree from `lk` | Free, we have our own |
-| `0xbf500000` | 11 MB | Three pictures from `lk`. The display reads them all the time | First 3 MB reserved, for the one we use. `kernel/launcher.S` switches the others off; the display's registers show they are |
+| `0xbf500000` | 11 MB | Three pictures from `lk`. The display reads them until our driver takes over | First 3 MB reserved, for the one we use until then, or for good if the driver fails. `kernel/launcher.S` switches the others off; the display's registers show they are |
 | `0xefa00000` | 4 MB | Secure monitor (TrustKernel's TEE) | **Reserved.** The memory controller refuses Linux |
 | `0xefe00000` | 2 MB | Probably for passing data to the secure monitor | Reserved, to be safe. Not protected |
 | `0xfffff000` | 4 KB | | Left out, see below |
@@ -200,7 +230,7 @@ system: 2016 MB in `free`; Android: 1969 MB.
 80000000-bf4fffff : System RAM
   80008000-804fffff : Kernel code
   80600000-806b585b : Kernel data
-bf500000-bf7595ff : simplefb
+bf500000-bf7595ff : simplefb            (gone once the screen driver runs)
 bf800000-ef9fffff : System RAM
 f0000000-ffffefff : System RAM
 ```
@@ -341,7 +371,7 @@ What it would take, from the vendor's source and the stock kernel, none of it tr
      These are from the stock kernel's code. We have only ever used the start of a core.
   2. The vendor's small program for the SPM, which switches power and clocks while no core
      runs. It isn't ours to publish, and we have not looked at what it would need here.
-  3. A display driver that works with it. The screen reads memory all the time.
+  3. The screen off. It reads memory all the time while it is on.
   4. Another clock to wake up from, as the core's own timer stops.
 
   A mistake here looks like a random hang. What it would save is unknown.
@@ -361,7 +391,17 @@ resistor is only known from the vendor's code. The total is not known, only diff
 | A little work, 10% busy | 8 mA less | 9 mA less |
 | Four cores busy | 2 mA more | 2 mA more |
 
-- "Dark" is the backlight at 0. The panel itself can't be switched off yet.
+- "Dark" is the backlight at 0, with the panel still on.
+- **Screen off**, idle, against the screen on with a dark picture:
+
+  | Brightness before | Saved |
+  |---|---|
+  | 1023 | 340 mA |
+  | 400 | 170 mA |
+  | 0 | 77 mA |
+
+  Those 77 mA are the panel, the display blocks and the PWM. The display's power
+  domain would give 1.3 ± 0.2 mA more.
 - For comparison: the backlight at 400 takes 95 mA, four busy cores at 1001 MHz about 105 mA
   more than idle.
 - The 2 mA more with four busy cores: nothing differs there on purpose. The second of the two

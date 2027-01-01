@@ -12,7 +12,7 @@ Android above it with BusyBox and our own `init`, then replace the kernel too.
 | Memory / storage | 2 GB RAM, 16 GB eMMC |
 | Screen | 540x1132 |
 
-**Status:** it runs Linux 7.4 with a 1.7 MB kernel, our own `init`, and a program that
+**Status:** it runs Linux 7.4 with a 1.8 MB kernel, our own `init`, and a program that
 draws a circle where you tap. The phone starts it by itself. See
 [docs/new-kernel.md](docs/new-kernel.md).
 

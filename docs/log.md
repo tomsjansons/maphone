@@ -480,3 +480,36 @@
 - Four cores, sensors, charging, network, eMMC and backlight work, and the touch and button
   drivers load. No new errors in `dmesg`. Both emulator tests pass. The kernel grew by 23 KB to
   1778 KB.
+
+### Screen driver on Linux 7.4
+- New: `kernel/parts/display.dtsi`, and eleven patches: display clocks, MT6580 in
+  `mediatek-drm`, mmsys and mutex, the panel in `panel-sitronix-st7703.c`. Facts are in
+  [device.md](device.md#display). Chosen over a small driver of our own because the graphics
+  chip (`lima`) needs DRM anyway, and little had to be added: most of this hardware is in Linux.
+- **No regulator was touched.** The panel's two supplies are plain switches that the
+  bootloader leaves on and we leave on. Panel commands, their order and the waiting times are
+  the stock kernel's; `lk` has the same table.
+- Two faults in Linux's DSI driver came up, both fixed: it registered its host, which can start
+  the whole display, before it had asked for its interrupt; and its interrupt handler waited
+  without a limit, which stopped the core and with it USB.
+- At first the brightness didn't change any more. The measured currents gave it away: the same
+  saving at every brightness. The PWM was missing in the mutex.
+- **Off and on** 120 times in a row, twice, on two builds. A camera filmed it, and every frame was
+  compared with the picture before. With the screen on, the average difference was at most 4.7
+  of 255; a dark screen gives 39, red and blue swapped 13, the picture moved by 4% of the
+  camera's width 11, by 1% 6. Smaller shifts than that would go unnoticed.
+- Colours by camera: red, green, blue, white, black, gradients and edges are right.
+- Four cores testing memory don't starve the display: still 60 pictures a second, no underflow.
+- Came back after 16 restarts of the finished image, half of them with the screen off. Six of
+  those were checked by camera: three by comparison, three by eye, as it had lost its focus. Also after a panic, a watchdog restart and a hang, all with
+  the screen off.
+- One stuck core still doesn't restart the phone, because another core feeds the watchdog.
+- A driver that can't find its panel, and a build without `display`: the bootloader's picture
+  stays, and USB comes up.
+- `tap`, the text console and brightness work, also when drawing while the screen is off.
+- Power button: BusyBox's `acpid` runs the new `screen` command. Tried with made-up key
+  presses, not with a finger.
+- For these tests only: a switch to stop charging, one to crash, direct access to registers.
+- Four cores, sensors, charging, network, eMMC (`boot` matches the backup), memory size, and the
+  drivers for touch and buttons work. No new errors in `dmesg`. Both emulator tests pass.
+  The kernel grew by 150 KB to 1928 KB.

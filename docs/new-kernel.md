@@ -1,6 +1,6 @@
 # Linux 7.4 on the A30
 
-Runs on the phone since 2026-12-31. The kernel is 1.7 MB, against 6 MB for the stock
+Runs on the phone since 2026-12-31. The kernel is 1.8 MB, against 6 MB for the stock
 one. It starts by itself at power on and runs `src/tap.c`.
 
 | Part | State |
@@ -9,8 +9,9 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | USB serial shell | Works, after fixing a lost packet in the USB driver |
 | Network over USB | Works: 22 MB/s to the phone, 15 MB/s from it, no lost packets, serial shell usable meanwhile. IPv4 only. See [device.md](device.md#network-over-usb) |
 | Internet through the laptop | Commands written down, not tried |
-| Screen, through `simple-framebuffer` | Works, colours confirmed by camera |
-| Backlight | Works, 40 to 1023 confirmed by camera |
+| Screen | Works, with off and on: `screen off`, `screen on`, or the Power button while `tap` runs. 240 times in a row, each checked by camera. Off saves 170 mA at normal brightness. `mediatek-drm` with our additions; `/dev/fb0` and the text console sit on top of it. See [device.md](device.md#display) |
+| Screen without that driver | Works through `simple-framebuffer`: until the driver takes over, when it fails to start, and when `display` is left out of the build. No off and on then |
+| Backlight | Works, 20 to 1023 and off confirmed by camera |
 | Torch | Works, three levels, confirmed by camera. Run `torch 2`, Ctrl+C stops it. Off at start, and after a restart or a crash. At most 1.5 seconds at a time tried. The brighter camera flash is left out. See [device.md](device.md#torch) |
 | Storage | Works, read only. `boot` and `vendor` match the backup |
 | SD card slot | Ready, but no card was in it: nothing has been read or written yet. Empty slot, clock, pins, supplies and the card detect interrupt tested. Writing is allowed here and nowhere else. Up to 47 MHz at 3.3 V; the faster 1.8 V modes are left out. See [device.md](device.md#sd-card-slot) |
@@ -33,7 +34,6 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Idle | The processor's clock stops while all cores wait, which saves about 15 mA. The vendor's deeper states are left out |
 | Slowing down when hot | Works: slower in steps from 62 °C. Tried with a made-up temperature |
 | Wi-Fi, Bluetooth, modem, GPU, sound, cameras | Not planned so far |
-| Real screen driver (off and on, sleep) | Not started |
 
 To build and start it, see [build.md](build.md).
 
@@ -96,7 +96,7 @@ Each step ends with something we can see. Stop and rethink if one fails.
 picture works as long as nothing turns off the display's clocks or power. We can't
 switch the panel off and on, or change anything about it. This may be enough.
 
-**Step B, a real driver.** Three parts:
+**Step B, a real driver.** Done on 2027-01-01, see [device.md](device.md#display). The plan was:
 1. *Panel:* find the table of start-up commands and timings for
    `hct_st7703_dsi_vdo_qhd_ivo_55_dzx` in the stock kernel or `lk`, and add it to
    `panel-sitronix-st7703.c`. Commands from other ST7703 panels are a guide to what
