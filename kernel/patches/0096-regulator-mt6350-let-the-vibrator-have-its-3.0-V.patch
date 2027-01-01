@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:43:33 +0200
+Subject: [PATCH] regulator: mt6350: let the vibrator have its 3.0 V
+
+It was at 1.2 V, which the power chip starts with. The stock kernel of the Blackview A30
+sets 3.0 V.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/regulator/mt6350-regulator.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/regulator/mt6350-regulator.c b/drivers/regulator/mt6350-regulator.c
+index 392d3d0..1c3f0e7 100644
+--- a/drivers/regulator/mt6350-regulator.c
++++ b/drivers/regulator/mt6350-regulator.c
+@@ -136,7 +136,6 @@ static const struct regulator_desc mt6350_regulators[] = {
+ 	TABLE("vcamaf", 0x536, 15, vgp1_volts, 0x538, GENMASK(7, 5)),
+ 	TABLE("vmc", 0x504, 12, vmc_volts, 0x52a, BIT(4)),
+ 	TABLE("vmch", 0x506, 14, vemc_volts, 0x52c, BIT(7)),
+-	TABLE("vibr", 0x542, 15, vgp1_volts, 0x544, GENMASK(7, 5)),
+ 	FIXED("vrtc", 0x51a, 8, 2800000),
+ 	TABLE("vm", 0x552, 14, vm_volts, 0x554, GENMASK(5, 4)),
+ 	FIXED("vrf18", 0x54e, 15, 1800000),
+@@ -160,6 +159,12 @@ static const struct mt6350_settable mt6350_settable[] = {
+ 		TABLE_OPS("vcn33-wifi", 0x418, 12, vcn33_volts, 0x416, GENMASK(3, 2),
+ 			  mt6350_settable_ops),
+ 		.sel = 2,
++	}, {
++		/* What the stock kernel of the Blackview A30 sets at start: its device
++		 * tree has vib_vol = <6>, which goes into this field. */
++		TABLE_OPS("vibr", 0x542, 15, vgp1_volts, 0x544, GENMASK(7, 5),
++			  mt6350_settable_ops),
++		.sel = 6,	/* 3.0 V */
+ 	},
+ };
+ 

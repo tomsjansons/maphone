@@ -661,6 +661,19 @@ On I2C bus 2 (pins 60 and 63). Run `sensors` on the phone to watch them live.
   `events/in_proximity_thresh_rising_value` and `..._falling_value` set first. The names are
   under `/sys/bus/iio/devices`; find the device by its `name`, the numbers can change.
 
+## Vibrator
+A motor on the power chip's `VIBR` supply, switched through `/sys/class/leds/vibrator`. The
+bootloader leaves the supply at 1.2 V. Android runs it at **3.0 V**, and so do we now, approved by the
+user on 2027-01-01. Found in the phone's own files, not measured:
+
+1. The vibrator's entry in `odmdtbo.bin` says `vib_vol = <6>`.
+2. The stock driver (`vibr_power_set` at `0xc048a1a0`) writes that number into the power chip's
+   field `0x418`. The stock table at `0xc0b5c0b8` has that field as bits 7:5 of register `0x544`.
+3. The stock kernel's `vibr` supply uses the voltages at `0xc0b5bfb8`: 1.2, 1.3, 1.5, 1.8, 2.0, 2.8,
+   3.0 and 3.3 V. Counting from 0, number 6 is 3.0 V.
+
+Our regulator driver can't set any other value on it.
+
 ## Torch
 The LED on the back, driven by an SGM3785
 ([data sheet](https://www.sg-micro.com/product/SGM3785)). Our driver is `sgm3785`.

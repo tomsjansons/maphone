@@ -53,7 +53,10 @@
 			/* Anything listed here is switched off 30 seconds after boot
 			 * unless a driver uses it. Unlisted rails are never touched. */
 			pmic_regulators: regulators {
+				/* As in the stock kernel. Linux sets it at start. */
 				vibrator_supply: vibr {
+					regulator-min-microvolt = <3000000>;
+					regulator-max-microvolt = <3000000>;
 				};
 			};
 		};

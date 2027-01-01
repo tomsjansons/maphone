@@ -31,7 +31,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 16 | Cameras | |
 | 17 | Mobile modem | |
 | 18 | Writing to internal storage, `userdata` only | done. Files in `/root` stay |
-| 19 | Vibrator strength | working, together with 13. Android's voltage is approved |
+| 19 | Vibrator strength | written: 3.0 V, as in Android. To try on the phone |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
 | 21 | A terminal and keyboard on the screen | hold: maphOS would replace it, see [its task 10](../roadmap/10-on-the-a30.md) |
 | 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | after 13 |

@@ -20,7 +20,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Battery measuring and charging | Works, about 470 mA, up to 4.20 V. Stops if the readings stand still |
 | Touch | Works: ten taps, ten circles, up to the left edge. Uses its interrupt, so nothing runs while nobody touches, and restarts the controller when it stops during a touch or crashes. Tried with one and two fingers: 60 reports a second while a finger rests, none afterwards. See [device.md](device.md#touch-controller) |
 | Volume and Power buttons | Work: 13 of 13 presses counted, codes 115, 114 and 116 |
-| Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
+| Vibrator | Accepts commands. The supply now gets 3.0 V, as in Android, instead of 1.2. Not tried yet. See [device.md](device.md#vibrator) |
 | Memory | All of it: `free` shows 2016 MB, against 1969 under Android. Tested with eight patterns on four cores. One program can use about 1 GB. See [device.md](device.md#memory) |
 | Processor temperature | Works, calibrated: 37 °C idle, 50 °C after 90 seconds of full load. `/sys/class/thermal/thermal_zone0/temp`, in thousandths |
 | Accelerometer | Works: 10.0 m/s² at rest, notices the vibrator. Gravity points the right way for the one position tried |
