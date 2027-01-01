@@ -21,10 +21,18 @@ BACKUP = ROOT / "backup/a30/critical"
 BUILD = ROOT / "build"
 PARTITION_SIZE = 16 << 20
 
-# Static BusyBox for ARMv7, checked against Alpine's signed index with apk.
-BUSYBOX_APK = "busybox-static-1.37.0-r34.apk"
-BUSYBOX_URL = f"https://dl-cdn.alpinelinux.org/alpine/v3.23/main/armv7/{BUSYBOX_APK}"
-BUSYBOX_SHA256 = "672d562d453600870dd4ca14b6f212287cca2432110eea881688b70e5ddcf121"
+# Programs for ARMv7 from Alpine: package, its hash (checked against Alpine's signed index
+# with apk), file in it, name on the phone. The first is static. The DHCP server and
+# telnetd come only in the second, which needs the C library.
+ALPINE_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/armv7/"
+ALPINE = (
+    ("busybox-static-1.37.0-r34.apk", "672d562d453600870dd4ca14b6f212287cca2432110eea881688b70e5ddcf121",
+     "bin/busybox.static", "bin/busybox"),
+    ("busybox-extras-1.37.0-r34.apk", "0f134bdb5b27c62ccb85043ef3f4b893758f54adba6dc6454adf3bab5d4dedc0",
+     "bin/busybox-extras", "bin/busybox-extras"),
+    ("musl-1.2.5-r25.apk", "375fd36c05dc16e3c90f0446a405659a8a5e0156c999abd670a2b328c175eef6",
+     "lib/ld-musl-armhf.so.1", "lib/ld-musl-armhf.so.1"),
+)
 
 # Android boot image header, version 0. The two gaps are the kernel address
 # fields and the command line, which we keep from the stock image.
@@ -62,17 +70,18 @@ def pack(header, kernel, ramdisk):
     return bytes(header) + pad(kernel, page) + pad(ramdisk, page)
 
 
-def fetch_busybox():
-    apk = BUILD / BUSYBOX_APK
+def fetch(package, sha256, member):
+    """Return one file from an Alpine package, downloading it once."""
+    apk = BUILD / package
     if not apk.exists():
-        print(f"downloading {BUSYBOX_URL}")
-        with urllib.request.urlopen(BUSYBOX_URL, timeout=60) as r:
+        print(f"downloading {ALPINE_URL}{package}")
+        with urllib.request.urlopen(ALPINE_URL + package, timeout=60) as r:
             apk.write_bytes(r.read())
     data = apk.read_bytes()
-    if hashlib.sha256(data).hexdigest() != BUSYBOX_SHA256:
+    if hashlib.sha256(data).hexdigest() != sha256:
         sys.exit(f"{apk} has the wrong hash, delete it and try again")
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data)), ignore_zeros=True) as tar:
-        return tar.extractfile("bin/busybox.static").read()
+        return tar.extractfile(member).read()
 
 
 def cpio(entries):
@@ -89,19 +98,20 @@ def cpio(entries):
 
 def build_ramdisk():
     directory, program, plain = stat.S_IFDIR | 0o755, stat.S_IFREG | 0o755, stat.S_IFREG | 0o644
-    entries = [(d, directory, (0, 0), b"") for d in ("bin", "dev", "etc", "proc", "sys")]
+    entries = [(d, directory, (0, 0), b"") for d in ("bin", "dev", "etc", "lib", "proc", "sys")]
     # The kernel opens /dev/console for /init before anything can create it.
     entries += [("dev/console", stat.S_IFCHR | 0o600, (5, 1), b""),
                 ("dev/null", stat.S_IFCHR | 0o666, (1, 3), b""),
-                ("dev/kmsg", stat.S_IFCHR | 0o600, (1, 11), b""),
-                ("bin/busybox", program, (0, 0), fetch_busybox())]
+                ("dev/kmsg", stat.S_IFCHR | 0o600, (1, 11), b"")]
+    entries += [(name, program, (0, 0), fetch(package, sha256, member))
+                for package, sha256, member, name in ALPINE]
     source = ROOT / "rootfs"
     for path in sorted(p for p in source.rglob("*") if p.is_file()):
         name = str(path.relative_to(source))
         entries.append((name, program if name == "init" else plain, (0, 0), path.read_bytes()))
-    tap = BUILD / "tap"  # from src/tap.c; init starts it if it is there
-    if tap.exists():
-        entries.append(("bin/tap", program, (0, 0), tap.read_bytes()))
+    for name in ("tap", "usb_login"):  # from src/; init starts them if they are there
+        if (BUILD / name).exists():
+            entries.append((f"bin/{name}", program, (0, 0), (BUILD / name).read_bytes()))
     return gzip.compress(cpio(entries), 9, mtime=0)
 
 

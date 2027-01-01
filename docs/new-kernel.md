@@ -1,12 +1,14 @@
 # Linux 7.4 on the A30
 
-Runs on the phone since 2026-12-31. The kernel is 1.3 MB, against 6 MB for the stock
+Runs on the phone since 2026-12-31. The kernel is 1.7 MB, against 6 MB for the stock
 one. It starts by itself at power on and runs `src/tap.c`.
 
 | Part | State |
 |---|---|
 | Four cores, timer, watchdog, restart | Works |
 | USB serial shell | Works, after fixing a lost packet in the USB driver |
+| Network over USB | Works: 22 MB/s to the phone, 15 MB/s from it, no lost packets, serial shell usable meanwhile. IPv4 only. See [device.md](device.md#network-over-usb) |
+| Internet through the laptop | Commands written down, not tried |
 | Screen, through `simple-framebuffer` | Works, colours confirmed by camera |
 | Backlight | Works, 40 to 1023 confirmed by camera |
 | Storage | Works, read only. `boot` and `vendor` match the backup |

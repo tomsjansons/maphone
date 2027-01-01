@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 03:57:25 +0200
+Subject: [PATCH] usb: musb: gadget: don't wait for DMA on an empty packet
+
+With Inventra DMA, a zero-length packet from the host started a transfer of
+0 bytes. It never completes, so the endpoint stayed busy and the host could
+not send anything more to it.
+
+Seen with the ACM function on MT6580. Acknowledge such packets directly.
+---
+ drivers/usb/musb/musb_gadget.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/musb/musb_gadget.c b/drivers/usb/musb/musb_gadget.c
+index 4b833a5..bc30cdf 100644
+--- a/drivers/usb/musb/musb_gadget.c
++++ b/drivers/usb/musb/musb_gadget.c
+@@ -599,7 +599,8 @@ static void rxstate(struct musb *musb, struct musb_request *req)
+ 			if (!is_buffer_mapped(req))
+ 				goto buffer_aint_mapped;
+ 
+-			if (musb_dma_inventra(musb)) {
++			/* DMA never finishes an empty packet */
++			if (musb_dma_inventra(musb) && fifo_count) {
+ 				struct dma_controller	*c;
+ 				struct dma_channel	*channel;
+ 				int			use_dma = 0;

@@ -79,6 +79,49 @@ kernel does, as root, and uses about 24 MB of the 1969 MB RAM.
   scripts/push_to_phone.py build/tap /tmp/tap`
 - Only one program at a time can use the serial port, so quit miniterm first
 
+### Network over USB
+The phone is also a network card (CDC NCM) for the laptop, next to the serial port.
+
+| | |
+|---|---|
+| Phone | `usb0`, `10.213.77.1/30`, MAC `02:a3:0a:58:00:01` |
+| Laptop | `10.213.77.2`, by DHCP, MAC `02:a3:0a:58:00:02`. NetworkManager brings it up by itself |
+
+- The MAC addresses are made up and fixed. The laptop names the interface after the USB
+  port, like `enp0s20f0u4i2`, so it keeps its name in the same port.
+- DHCP gives no router and no DNS server, so the laptop's internet stays where it was.
+- **Login:** `nc -t 10.213.77.1 23`, or any telnet program. Root, no password. Only the
+  laptop at the other end of the cable can connect: not other networks the phone joins, and
+  not hosts behind the laptop. `src/usb_login.c` sees to that. Other servers started on
+  the phone are **not** protected this way, also if they listen on `10.213.77.1` only.
+- **Files:** `scripts/push_to_phone.py` uses the network if it is there. By hand, from the
+  phone: run `nc -l -s 10.213.77.1 -p 7000 </tmp/file` there and
+  `nc -d 10.213.77.1 7000 >file` on the laptop.
+- If the USB controller refuses the network card, `init` carries on with serial alone.
+- Endpoints: the controller has seven in each direction. We use four IN and two OUT. The
+  two OUT ones that have room for two packets are both taken, so a third function that
+  receives much would be slow.
+
+**Internet for the phone.** Not tried. On the laptop, until it restarts:
+
+```sh
+sudo sysctl net.ipv4.ip_forward=1
+sudo nft add table ip maphone
+sudo nft add chain ip maphone nat '{ type nat hook postrouting priority srcnat; }'
+sudo nft add rule ip maphone nat ip saddr 10.213.77.1 ip daddr != 10.213.77.2 masquerade
+```
+
+On the phone, with any DNS server:
+
+```sh
+ip route add default via 10.213.77.2
+echo nameserver 9.9.9.9 >/etc/resolv.conf
+```
+
+To undo: `sudo nft delete table ip maphone`, `sudo sysctl net.ipv4.ip_forward=0` (if it was
+0 before), and `ip route del default` on the phone. If nothing gets through, a firewall on
+the laptop is probably blocking forwarded traffic.
+
 ### Screen and touch
 - `fb0` shows 540x1132 pixels, 32 bits each, 2176 bytes per line. It reports red at
   bit 0, green at 8, blue at 16 and alpha at 24

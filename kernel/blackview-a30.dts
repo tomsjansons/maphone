@@ -81,7 +81,7 @@
 
 	/* Same layout as MT2701, at other addresses. */
 	usb@11100000 {
-		compatible = "mediatek,mtk-musb";
+		compatible = "mediatek,mt6580-musb", "mediatek,mtk-musb";
 		reg = <0x11100000 0x1000>;
 		interrupts = <GIC_SPI 32 IRQ_TYPE_LEVEL_LOW>;
 		interrupt-names = "mc";

@@ -8,6 +8,7 @@
 /bin/busybox mount -t proc proc /proc
 /bin/busybox mount -t sysfs sysfs /sys
 /bin/busybox --install -s /bin
+[ -x /bin/busybox-extras ] && /bin/busybox-extras --install -s /bin
 /bin/busybox ln -s bin /sbin  # the kernel runs /sbin/poweroff when it is too hot
 export PATH=/bin
 
@@ -52,12 +53,42 @@ elif mount -t configfs configfs /sys/kernel/config 2>/dev/null; then
 	mkdir -p $g/strings/0x409 $g/configs/c.1 $g/functions/acm.0
 	put $g/idVendor 0x0e8d
 	put $g/idProduct 0x2007
-	put $g/bDeviceClass 2
+	put $g/bDeviceClass 0xef  # "see the interfaces", for a device with several functions
+	put $g/bDeviceSubClass 2
+	put $g/bDeviceProtocol 1
 	for name in manufacturer product serialnumber; do put $g/strings/0x409/$name maphone; done
 	ln -s $g/functions/acm.0 $g/configs/c.1/
+	# A network card next to it. The made-up addresses are fixed, so the laptop
+	# recognises it. The first serves the laptop's end, the second ours.
+	net=$g/functions/ncm.0
+	if mkdir $net 2>/dev/null; then
+		put $net/host_addr 02:a3:0a:58:00:02
+		put $net/dev_addr 02:a3:0a:58:00:01
+		ln -s $net $g/configs/c.1/
+	fi
 	udc=$(ls /sys/class/udc | head -1)
-	if [ -n "$udc" ]; then put $g/UDC "$udc"; log "USB serial on, controller $udc"; else log "no USB controller"; fi
+	if [ -z "$udc" ]; then
+		log "no USB controller"
+	elif echo "$udc" >$g/UDC; then
+		log "USB serial on, controller $udc"
+	else
+		# The shell is our only way in, so never lose it to the network.
+		log "USB refused the network card, trying serial alone"
+		rm -f $g/configs/c.1/ncm.0
+		rmdir $net
+		put $g/UDC "$udc"
+	fi
 	mdev -s  # the serial port exists only now
+	if [ -e /sys/class/net/usb0 ]; then
+		ip link set lo up
+		ip addr add 10.213.77.1/30 dev usb0
+		ip link set usb0 up
+		# Gives the laptop its address, see /etc/udhcpd.conf
+		echo "::respawn:/bin/udhcpd -f /etc/udhcpd.conf" >>/etc/inittab
+		# A root shell without password, only for the laptop at the end of this cable
+		[ -x /bin/usb_login ] && echo "::respawn:/bin/env ENV=/etc/profile /bin/usb_login usb0 10.213.77.1 23 10.213.77.2 telnetd -w 86400 -l /bin/sh" >>/etc/inittab
+		log "network on, 10.213.77.1"
+	fi
 
 	# The launcher started a 30 second watchdog: keep feeding it. Test builds have
 	# maphone.test on the kernel command line. They stop after a minute unless

@@ -247,3 +247,47 @@
   first crash. Then left it crashing: eight restarts in two and a half minutes, 20 seconds
   apart, never into Android. `try_kernel.py` caught it at the next one and put the finished
   image back.
+
+### Network over USB on Linux 7.4
+- Added a network card next to the serial port in the same USB device, a DHCP server and a
+  login over telnet. Addresses and use are in [device.md](device.md#network-over-usb).
+- Measured with 48 or 64 MB, TCP, in MB/s. "Two packets" is room for two packets on the
+  OUT endpoints:
+
+  | | To phone | From phone | Ping |
+  |---|---|---|---|
+  | NCM, processor copies | 3.5 | 7.6 | 1.9 ms |
+  | ECM, processor copies | 3.8 | 6.0 | 0.2 ms |
+  | NCM, DMA | 3.5 | 14.7 | 1.9 ms |
+  | NCM, DMA, two packets | 22.1 | 15.3 | 1.8 ms |
+  | ECM, DMA, two packets | 21.4 | 6.1 | 0.2 ms |
+
+  Chose NCM. It also leaves the serial port faster while the network is busy. Its slower
+  ping comes from waiting to collect small packets.
+- With room for one packet the laptop sent about one per 125 microseconds, whoever did the
+  copying. The vendor's driver has room for two as well. The controller reports 8 KB for
+  packets, which is now almost full.
+- DMA had a fault: one empty packet from the laptop stopped the serial port's input for
+  good. Tested by sending some; the login over the network was the way back in. Fixed in
+  patch 25. Nothing on the laptop is known to send them.
+- Final image: 64 MB each way and then 100 MB both ways at once (19 and 12 MB/s), with
+  200 KB each way over serial at the same time. All checksums equal. The serial shell
+  answered within 4 milliseconds during transfers. 2500 pings during a two-way transfer,
+  none lost (that one on the test build).
+- Reset the USB device five times in the middle of a transfer: serial and network came back
+  each time. The laptop has its address about half a second after the phone appears.
+- Login, tested with a second USB network card in place of Wi-Fi: refused there, while an
+  ordinary server on the same address answered. Also refused for connections with the
+  laptop's Wi-Fi address as sender. The first version let those through: `SO_DONTROUTE`
+  does nothing once a socket is bound to an interface.
+- Asked for more network cards than there are endpoints: USB refused, and serial alone came
+  up as intended.
+- `scripts/push_to_phone.py`: 50 MB in 6 seconds over the network. Its serial way got stuck
+  above about 480 KB, because the shell answers each line with a prompt that nobody read.
+  Fixed, 5 MB works. It also no longer stops waiting while the phone is still unpacking.
+- The kernel grew by 366 KB to 1678 KB, and the RAM disk by 439 KB to 1067 KB, mostly the C
+  library that BusyBox's DHCP and telnet servers need.
+- The laptop's internet kept working, on the same route and DNS server. Its Wi-Fi dropped
+  once, for 38 seconds, 17 seconds before the phone's first network card appeared. Later
+  restarts didn't repeat it.
+- The finished image is on the phone.

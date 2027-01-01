@@ -38,15 +38,17 @@ takes the touch controller's firmware out of that kernel, and refuses any other 
 version.
 
 ## 3. The RAM disk
-Again after changing `rootfs/` or `src/tap.c`.
+Again after changing `rootfs/` or `src/`.
 
 ```sh
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/tap src/tap.c
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/usb_login src/usb_login.c
 python3 scripts/build_image.py
 ```
 
 Without `build/tap` the system still works, but nothing draws on the screen.
-`build_image.py` downloads BusyBox, checks its hash, and writes
+Without `build/usb_login` there is no login over the network. `build_image.py` downloads
+BusyBox and a C library for its network servers, checks their hashes, and writes
 `build/maphone-ramdisk.cpio.gz`. It also makes `build/maphone-recovery.img`, our system
 on the stock kernel.
 
@@ -57,7 +59,7 @@ Again after changing `kernel/` or the RAM disk.
 NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc backlight touch thermal smp
 ```
 
-The result is `build/k/final.img`, about 2 MB. The words after `phone` are files in
+The result is `build/k/final.img`, about 2.8 MB. The words after `phone` are files in
 `kernel/parts`, so a driver can be left out while looking for a fault. Leave out
 `FINAL=1` for a test build, which restarts by itself after a minute unless the laptop
 reaches it. The other settings are at the top of `scripts/build_kernel.sh`.

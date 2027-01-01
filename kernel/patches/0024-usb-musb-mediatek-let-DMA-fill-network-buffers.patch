@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 03:57:24 +0200
+Subject: [PATCH] usb: musb: mediatek: let DMA fill network buffers
+
+The DMA engine needs buffers aligned to 4 bytes. The network functions move
+theirs by 2 to align the IP header, so all receiving was done by the
+processor. Ask them not to.
+---
+ drivers/usb/musb/mediatek.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/usb/musb/mediatek.c b/drivers/usb/musb/mediatek.c
+index a465880..d7093b8 100644
+--- a/drivers/usb/musb/mediatek.c
++++ b/drivers/usb/musb/mediatek.c
+@@ -347,7 +347,7 @@ static int mtk_musb_exit(struct musb *musb)
+ }
+ 
+ static const struct musb_platform_ops mtk_musb_ops = {
+-	.quirks = MUSB_DMA_INVENTRA,
++	.quirks = MUSB_DMA_INVENTRA | MUSB_G_NO_SKB_RESERVE,
+ 	.init = mtk_musb_init,
+ 	.get_toggle = mtk_musb_get_toggle,
+ 	.set_toggle = mtk_musb_set_toggle,
