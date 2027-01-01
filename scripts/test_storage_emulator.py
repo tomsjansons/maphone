@@ -53,21 +53,21 @@ def table():
 
 
 def second_table():
-    """The copy in the last 33 sectors, made from the first: the backup doesn't have it."""
+    """The last 1024 sectors, made from the first copy, laid out as on the phone: the list first."""
     gpt = table()
     header = bytearray(gpt[512:512 + 92])
     struct.pack_into("<QQ", header, 24, CARD - 1, 1)
-    struct.pack_into("<Q", header, 72, CARD - 33)
+    struct.pack_into("<Q", header, 72, CARD - 1024)
     struct.pack_into("<I", header, 16, 0)
     struct.pack_into("<I", header, 16, zlib.crc32(header))
-    return gpt[1024:1024 + 26 * 128].ljust(32 * 512, b"\0") + bytes(header).ljust(512, b"\0")
+    return gpt[1024:1024 + 26 * 128].ljust(1023 * 512, b"\0") + bytes(header).ljust(512, b"\0")
 
 
 def marks():
     """{place in the image: bytes} of everything that isn't userdata"""
     gpt = table()
     out = {0: b"boot0 preloader".ljust(MARK, b"\x11"), BOOT // 2: b"boot1".ljust(MARK, b"\x22"),
-           BOOT: gpt, BOOT + (CARD - 33) * SECTOR: second_table()}
+           BOOT: gpt, BOOT + (CARD - 1024) * SECTOR: second_table()}
     place = 1024
     for name, size in SIZES.items():
         if name != "userdata":
@@ -521,7 +521,7 @@ def test_hash():
     assert run("before") is False
     phone.ok("dd if=/dev/urandom of=/dev/mmcblk0p24 bs=1M count=4 conv=fsync")
     assert run("after", "before") is False
-    changes = {7168 + 77: "nvram", 58880 + 767: "lk", 33: "first 34 sectors", CARD - 1024: "last 1024 sectors"}
+    changes = {7168 + 77: "nvram", 58880 + 767: "lk", 33: "first 34 sectors", CARD - 500: "last 1024 sectors"}
 
     def flip():
         with phone.card.open("r+b") as f:
@@ -537,7 +537,7 @@ def test_hash():
     assert {name for name in now if now[name] != before[name]} == set(changes.values()), now
     flip()
     with phone.card.open("r+b") as f:  # the second table's entries
-        f.seek(BOOT + (CARD - 33) * SECTOR + 40)
+        f.seek(BOOT + (CARD - 1024) * SECTOR + 40)
         f.write(b"\x77")
     try:
         h.check_tables()
@@ -546,7 +546,7 @@ def test_hash():
     else:
         raise AssertionError("a damaged second table was not noticed")
     with phone.card.open("r+b") as f:
-        f.seek(BOOT + (CARD - 33) * SECTOR)
+        f.seek(BOOT + (CARD - 1024) * SECTOR)
         f.write(second_table())
     phone.kill()
     commands, writes, _ = phone.check()

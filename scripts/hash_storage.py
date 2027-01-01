@@ -25,6 +25,7 @@ DISK, CARD = "/dev/mmcblk0", 30535680
 SKIP = {"userdata"}
 NAMES = ("proinfo nvram protect1 protect2 seccfg lk boot recovery para logo odmdtbo expdb vendor frp tee1 tee2 "
          "nvdata metadata oemkeystore secro keystore system cache userdata sdrpmb flashinfo").split()
+SYSTEM = str(NAMES.index("system") + 1)
 # Irreplaceable, or the phone doesn't start without it
 PRECIOUS = {"proinfo", "nvram", "protect1", "protect2", "seccfg", "lk", "nvdata", "first 34 sectors",
             "last 1024 sectors"}
@@ -53,11 +54,12 @@ def sectors(first, count):
 
 
 def check_tables():
-    """The two copies of the partition table must say the same. Returns the second one."""
-    first, second = sectors(0, 34), sectors(CARD - 33, 33)
+    """The two copies of the partition table must say the same. Returns the last 1024 sectors."""
+    # On the phone the second list is at the start of the last 1024 sectors, not next to its header
+    first, second = sectors(0, 34), b"".join(sectors(at, 128) for at in range(CARD - 1024, CARD, 128))
     entries = first[1024:1024 + 26 * 128]
     a, b = first[512:604], second[-512:][:92]
-    for header, own, other, data, start in ((a, 1, CARD - 1, first, 0), (b, CARD - 1, 1, second, CARD - 33)):
+    for header, own, other, data, start in ((a, 1, CARD - 1, first, 0), (b, CARD - 1, 1, second, CARD - 1024)):
         assert header[:8] == b"EFI PART", "no partition table"
         crc, = struct.unpack_from("<I", header, 16)
         assert zlib.crc32(header[:16] + bytes(4) + header[20:]) == crc, "wrong checksum of a header"
@@ -81,8 +83,11 @@ def read_all():
     # In the background, as run_on_phone.py waits for 20 seconds only. In short lines: the
     # phone's shell takes no more than 1000 letters at once.
     phone("h() { echo $(dd if=$1 iflag=direct $3 2>/dev/null | sha256sum) $2; }; rm -f /tmp/hashes; "
-          f"(for n in {' '.join(n for n in numbers if n.isdigit())}; do h {DISK}p$n $n bs=1M; done; "
-          f"h {DISK} first 'bs={34 * 512} count=1'; h {DISK} last 'bs=512k skip={(CARD - 1024) // 1024}'; echo done) >/tmp/hashes 2>&1 &")
+          # "system" is as large as all others together, and a core hashes only 10 MB a second
+          f"({f'h {DISK}p{SYSTEM} {SYSTEM} bs=1M & ' if SYSTEM in numbers else ''}"
+          f"for n in {' '.join(n for n in numbers if n.isdigit() and n != SYSTEM)}; do h {DISK}p$n $n bs=1M; done; "
+          f"h {DISK} first 'bs={34 * 512} count=1'; h {DISK} last 'bs=512k skip={(CARD - 1024) // 1024}'; "
+          "wait; echo done) >/tmp/hashes 2>&1 &")
     while True:
         time.sleep(5)
         out = phone("cat /tmp/hashes")
