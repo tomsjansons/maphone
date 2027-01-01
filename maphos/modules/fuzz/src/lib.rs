@@ -1,0 +1,33 @@
+//! The list of everything that is fuzzed. See README.md.
+
+mod examples;
+pub mod shrink;
+
+/// Something to fuzz. It gets random bytes, and panics when a rule is broken.
+pub struct Target {
+    /// The name of the module.
+    pub name: &'static str,
+    /// The function of the core.
+    pub run: fn(&[u8]),
+    /// How many inputs the short round tries. A number and not a time, so that every round is the
+    /// same. Choose it so that the target takes about a second.
+    pub short_runs: u32,
+}
+
+/// The cores. A new one gets one line here, and one in Cargo.toml:
+///
+/// ```text
+/// Target { name: "world", run: world::fuzz, short_runs: 50_000 },
+/// ```
+pub const TARGETS: &[Target] = &[];
+
+/// Small targets that the tests of this module use. Never part of a round.
+pub const EXAMPLES: &[Target] = examples::EXAMPLES;
+
+/// Finds a core or an example by its name.
+pub fn find(name: &str) -> Option<&'static Target> {
+    TARGETS
+        .iter()
+        .chain(EXAMPLES)
+        .find(|target| target.name == name)
+}

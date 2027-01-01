@@ -1,0 +1,44 @@
+#!/bin/sh
+# Checks everything in maphos/, inside Alpine. See "Building and checking" in README.md.
+#
+# maphos/check                            format, clippy, tests, a short round of fuzzing
+# maphos/check fuzz [TARGET] [SECONDS]    fuzz for long: one module or each, 60 seconds if not said
+# maphos/check fuzz repeat TARGET FILE    try one input again
+# maphos/check cargo WORDS...             any command of cargo, with the internet, e.g. `cargo add`
+set -eu
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+# shellcheck source=scripts/on-laptop.sh
+. "$root/maphos/scripts/on-laptop.sh"
+
+usage() {
+	sed -n '4,7s/^# //p' "$0" >&2
+	exit 2
+}
+
+case ${1:-} in
+'') ;;
+fuzz)
+	if [ "${2:-}" = repeat ]; then
+		[ $# = 4 ] || usage
+		# As printed, the file is named from the repository. But from here is fine too.
+		file=$(readlink -f "$4") && [ -f "$file" ] || file=$(readlink -f "$root/$4") && [ -f "$file" ] ||
+			fail "there is no file $4"
+		case $file in
+		"$root"/maphos/* | "$root"/build/maphos/*) ;;
+		*) fail "$file can't be seen from the container. Copy it into build/maphos/ first." ;;
+		esac
+		set -- fuzz repeat "$3" "/maphone${file#"$root"}"
+	fi
+	[ $# -le 4 ] || usage
+	;;
+cargo) ;;
+*) usage ;;
+esac
+
+prepare
+if [ "${1:-}" = cargo ]; then
+	box "$image" "$@"
+else
+	fetch
+	box --network=none "$image" sh /maphone/maphos/scripts/in-container.sh "$@"
+fi
