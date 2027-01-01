@@ -1,10 +1,11 @@
-/* Storage, read only: enforced in drivers/mmc/host/mtk-sd.c. */
+/* Storage, read only: enforced in drivers/mmc/host/mtk-sd.c. userdata.dtsi makes one partition
+ * writable. */
 / {
 	aliases {
 		mmc0 = &emmc;	/* so that this is always mmcblk0 */
 	};
 
-	/* Pins and power stay as the bootloader left them. The driver only reads. */
+	/* Pins and power stay as the bootloader left them. */
 	emmc: mmc@11120000 {
 		compatible = "mediatek,mt6580-mmc";
 		reg = <0x11120000 0x1000>;

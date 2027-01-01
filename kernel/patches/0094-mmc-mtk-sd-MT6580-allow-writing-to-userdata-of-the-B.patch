@@ -1,0 +1,709 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 19:27:26 +0200
+Subject: [PATCH] mmc: mtk-sd: MT6580: allow writing to userdata of the
+ Blackview A30
+
+The list of what may be sent is now in its own file, so that it can be tested on its
+own. New in it: writes inside userdata, and the switches for the card's write cache.
+Writing takes all of this: the device tree asks for it, the partition table on the
+phone is the one the limits come from, and since its last reset the card has said that
+its main area is selected and that it counts in sectors. Each command is looked at
+twice: the whole request, and what goes into the controller's registers.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mmc/host/Kconfig        |   1 +
+ drivers/mmc/host/mtk-sd-guard.h | 226 +++++++++++++++++++++++
+ drivers/mmc/host/mtk-sd.c       | 308 +++++++++++++++++++++++++-------
+ 3 files changed, 467 insertions(+), 68 deletions(-)
+ create mode 100644 drivers/mmc/host/mtk-sd-guard.h
+
+diff --git a/drivers/mmc/host/Kconfig b/drivers/mmc/host/Kconfig
+index 79bfc42..20351c2 100644
+--- a/drivers/mmc/host/Kconfig
++++ b/drivers/mmc/host/Kconfig
+@@ -1019,6 +1019,7 @@ config MMC_MTK
+ 	select REGULATOR
+ 	select MMC_CQHCI
+ 	select MMC_HSQ
++	select CRC32
+ 	help
+ 	  This selects the MediaTek(R) Secure digital and Multimedia card Interface.
+ 	  If you have a machine with a integrated SD/MMC card reader, say Y or M here.
+diff --git a/drivers/mmc/host/mtk-sd-guard.h b/drivers/mmc/host/mtk-sd-guard.h
+new file mode 100644
+index 0000000..949004f
+--- /dev/null
++++ b/drivers/mmc/host/mtk-sd-guard.h
+@@ -0,0 +1,226 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * What may be sent to the eMMC of the Blackview A30.
++ *
++ * The same chip holds data that can't be replaced, such as radio calibration, and the
++ * first bootloader. So this lists what may pass, and anything else is refused. Nothing
++ * is written but the partition "userdata", and no setting changes that outlives a
++ * reset of the card.
++ *
++ * No kernel functions in here: src/test_guard.c compiles this file on the laptop.
++ */
++#ifndef MTK_SD_GUARD_H
++#define MTK_SD_GUARD_H
++
++/*
++ * From the partition table in the backup of this phone. All in sectors of 512 bytes;
++ * END is the first sector after userdata. The checksums are the table's own, over its
++ * header and over its entries, so any difference shows.
++ */
++#define GUARD_CARD_SECTORS	30535680u
++#define GUARD_FIRST		5718016u
++#define GUARD_END		30452736u
++#define GUARD_TABLE_ENTRIES	26u
++#define GUARD_TABLE_USERDATA	23u		/* counted from 0 */
++#define GUARD_HEADER_CRC	0xabc587c0u
++#define GUARD_TABLE_CRC		0x9817bf08u
++
++struct msdc_guard {
++	/* Set once at start */
++	bool enabled;		/* the device tree asks for writing */
++	bool table_ok;		/* the phone's partition table is the one above */
++	/* Learnt from the card after each reset, and forgotten at the next */
++	bool sector_addresses;	/* it counts in sectors, not bytes */
++	bool user_area;		/* its main area is selected: not boot, RPMB or another */
++};
++
++struct msdc_guard_cmd {
++	u32 opcode;
++	u32 arg;
++	bool read;		/* comes with data from the card... */
++	bool write;		/* ...or to it */
++	u32 blksz;
++	u32 blocks;
++};
++
++static inline void msdc_guard_forget_area(struct msdc_guard *g)
++{
++	g->user_area = false;
++}
++
++/* The card may have been reset, so nothing is known about it any more. */
++static inline void msdc_guard_forget(struct msdc_guard *g)
++{
++	g->sector_addresses = false;
++	msdc_guard_forget_area(g);
++}
++
++/* Call before a command leaves. A reset selects the main area, but wait until it says so. */
++static inline void msdc_guard_sending(struct msdc_guard *g, u32 opcode)
++{
++	if (opcode == 0 || opcode == 1 || opcode == 5)
++		msdc_guard_forget(g);
++}
++
++/* The answer to CMD1. Bit 31: the card is ready. Bit 30: it counts in sectors. */
++static inline void msdc_guard_saw_ocr(struct msdc_guard *g, u32 ocr)
++{
++	g->sector_addresses = (ocr >> 30) == 3;
++}
++
++/* From the answer to CMD8: the selected area, and the size of the main one */
++static inline void msdc_guard_saw_ext_csd(struct msdc_guard *g, u8 partition_config,
++					  const u8 sec_count[4])
++{
++	u32 sectors = sec_count[0] | sec_count[1] << 8 | sec_count[2] << 16 |
++		      (u32)sec_count[3] << 24;
++
++	g->user_area = (partition_config & 7) == 0 && sectors == GUARD_CARD_SECTORS;
++}
++
++static inline bool msdc_guard_may_write(const struct msdc_guard *g)
++{
++	return g->enabled && g->table_ok && g->sector_addresses && g->user_area;
++}
++
++/* Written so that nothing can overflow. */
++static inline bool msdc_guard_in_userdata(u32 first, u32 blocks)
++{
++	return first >= GUARD_FIRST && first < GUARD_END &&
++	       blocks >= 1 && blocks <= GUARD_END - first;
++}
++
++/*
++ * SWITCH changes one byte of the card's settings. All of these are forgotten at a
++ * reset. The argument is compared as a whole, so no other kind of access gets through.
++ */
++static inline bool msdc_guard_switch_ok(const struct msdc_guard *g, u32 arg)
++{
++	u32 value = (arg >> 8) & 0xff;
++
++	if (arg != (3u << 24 | (arg & 0xff0000) | value << 8 | 1))
++		return false;
++
++	switch ((arg >> 16) & 0xff) {
++	case 32:	/* FLUSH_CACHE */
++		return msdc_guard_may_write(g) && value == 1;
++	case 33:	/* CACHE_CTRL */
++		return msdc_guard_may_write(g) && value <= 1;
++	case 175:	/* ERASE_GROUP_DEF: how erase groups are counted. We never erase */
++		return value == 1;
++	case 183:	/* BUS_WIDTH */
++		return value <= 2;
++	case 185:	/* HS_TIMING */
++		return value <= 1;
++	case 187:	/* POWER_CLASS */
++		return true;
++	}
++	return false;
++}
++
++/* One command by itself. Used again on what goes into the controller's registers. */
++static inline bool msdc_guard_command_ok(const struct msdc_guard *g,
++					 const struct msdc_guard_cmd *c)
++{
++	bool data = c->read || c->write;
++
++	if (c->read && c->write)
++		return false;
++	if (data && (c->blksz != 512 || !c->blocks))
++		return false;
++
++	switch (c->opcode) {
++	case 0:		/* GO_IDLE_STATE. Other arguments start the boot mode */
++		return !data && c->arg == 0;
++	case 1:		/* SEND_OP_COND */
++	case 2:		/* ALL_SEND_CID */
++	case 3:		/* SET_RELATIVE_ADDR */
++	case 5:		/* SLEEP_AWAKE, for system suspend */
++	case 7:		/* SELECT_CARD */
++	case 9:		/* SEND_CSD */
++	case 10:	/* SEND_CID */
++		return !data;
++	case 6:		/* SWITCH */
++		return !data && msdc_guard_switch_ok(g, c->arg);
++	case 8:		/* SEND_EXT_CSD */
++		return c->read && c->blocks == 1;
++	case 12:	/* STOP_TRANSMISSION. The low bits would interrupt a write... */
++	case 13:	/* SEND_STATUS ...here too, or ask about queued commands */
++		return !data && !(c->arg & 0xffff);
++	case 17:	/* READ_SINGLE_BLOCK */
++		return c->read && c->blocks == 1;
++	case 18:	/* READ_MULTIPLE_BLOCK */
++		return c->read;
++	case 23:	/* SET_BLOCK_COUNT. Not packed (30), no context (28:25), not forced (24) */
++		return !data && (c->arg & 0xffff) && !(c->arg & 0x5fff0000);
++	case 24:	/* WRITE_BLOCK */
++		return c->write && c->blocks == 1 && msdc_guard_may_write(g) &&
++		       msdc_guard_in_userdata(c->arg, c->blocks);
++	case 25:	/* WRITE_MULTIPLE_BLOCK */
++		return c->write && c->blocks <= 0xffff && msdc_guard_may_write(g) &&
++		       msdc_guard_in_userdata(c->arg, c->blocks);
++	}
++	return false;
++}
++
++/*
++ * A whole request: maybe a block count, a command, maybe a stop. CMD25 needs one of the
++ * two, and the count must be that of the data: it could not be left open.
++ */
++static inline bool msdc_guard_request_ok(const struct msdc_guard *g,
++					 const struct msdc_guard_cmd *sbc,
++					 const struct msdc_guard_cmd *cmd,
++					 const struct msdc_guard_cmd *stop)
++{
++	bool multi = cmd->opcode == 18 || cmd->opcode == 25;
++
++	if (!msdc_guard_command_ok(g, cmd))
++		return false;
++	if (cmd->opcode == 23)		/* only together with what it counts */
++		return false;
++	if (multi && !sbc && !stop)
++		return false;
++	if (!multi && (sbc || stop))
++		return false;
++	if (sbc && (sbc->opcode != 23 || !msdc_guard_command_ok(g, sbc) ||
++		    (sbc->arg & 0xffff) != cmd->blocks))
++		return false;
++	if (stop && (stop->opcode != 12 || !msdc_guard_command_ok(g, stop)))
++		return false;
++	return true;
++}
++
++/*
++ * The last look, at what is about to go into SDC_CMD and SDC_ARG, and at what is in
++ * SDC_BLK_NUM. Nothing between the request and the registers can change the answer.
++ */
++static inline bool msdc_guard_registers_ok(const struct msdc_guard *g, u32 rawcmd, u32 arg,
++					   u32 blk_num)
++{
++	u32 kind = (rawcmd >> 11) & 3;		/* 0 no data, 1 one block, 2 several */
++	struct msdc_guard_cmd c = {
++		.opcode = rawcmd & 0x3f,
++		.arg = arg,
++	};
++
++	if (rawcmd & 0xd0008440)		/* automatic CMD12 and things for SD cards */
++		return false;
++	if (((rawcmd >> 14) & 1) != (c.opcode == 12))
++		return false;
++	if (((rawcmd >> 29) & 1) &&		/* automatic CMD23, with SDC_BLK_NUM */
++	    ((c.opcode != 18 && c.opcode != 25) || blk_num > 0xffff))
++		return false;
++	if (kind == 3 || (!kind && ((rawcmd >> 13) & 1 || (rawcmd >> 16) & 0xfff)))
++		return false;
++	if (kind) {
++		c.write = (rawcmd >> 13) & 1;
++		c.read = !c.write;
++		c.blksz = (rawcmd >> 16) & 0xfff;
++		c.blocks = blk_num;
++		if (kind == 1 && blk_num != 1)
++			return false;
++	}
++	return msdc_guard_command_ok(g, &c);
++}
++
++#endif
+diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
+index c567d69..3b9bba1 100644
+--- a/drivers/mmc/host/mtk-sd.c
++++ b/drivers/mmc/host/mtk-sd.c
+@@ -7,7 +7,9 @@
+ #include <linux/module.h>
+ #include <linux/bitfield.h>
+ #include <linux/bitops.h>
++#include <linux/cleanup.h>
+ #include <linux/clk.h>
++#include <linux/crc32.h>
+ #include <linux/delay.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/iopoll.h>
+@@ -33,9 +35,12 @@
+ #include <linux/mmc/sdio.h>
+ #include <linux/mmc/slot-gpio.h>
+ 
++#include "../../../block/partitions/efi.h"
+ #include "../core/card.h"
++#include "../core/mmc_ops.h"
+ #include "cqhci.h"
+ #include "mmc_hsq.h"
++#include "mtk-sd-guard.h"
+ 
+ #define MAX_BD_NUM          1024
+ #define MSDC_NR_CLOCKS      3
+@@ -451,7 +456,7 @@ struct mtk_mmc_compatible {
+ 	bool support_new_tx;
+ 	bool support_new_rx;
+ 	bool support_spm_res_release;
+-	bool read_only; /* refuse any command that could change the card... */
++	bool read_only; /* guard the card, see mtk-sd-guard.h... */
+ 	resource_size_t card_slot; /* ...except for SD cards on this controller */
+ };
+ 
+@@ -522,7 +527,16 @@ struct msdc_host {
+ 	bool internal_cd;	/* Use internal card-detect logic */
+ 	bool cqhci;		/* support eMMC hw cmdq */
+ 	bool hsq_en;		/* Host Software Queue is enabled */
+-	bool read_only;		/* Refuse any command that could change the card */
++	bool read_only;		/* Everything must pass the guard, see mtk-sd-guard.h */
++	enum {
++		MSDC_WRITING_OFF,
++		MSDC_WRITING_LOG,	/* say what would be written, but don't */
++		MSDC_WRITING_TEST,	/* write, and take raw commands from programs */
++		MSDC_WRITING_ON,
++	} writing;		/* to userdata. Elsewhere never */
++	struct msdc_guard guard;
++	u64 writes, written, refused;	/* requests, sectors, requests */
++	u32 lowest, highest;		/* sectors written so far */
+ 	struct msdc_save_para save_para; /* used when gate HCLK */
+ 	struct msdc_tune_para def_tune_para; /* default tune setting */
+ 	struct msdc_tune_para saved_tune_para; /* tune result of CMD21/CMD19 */
+@@ -560,7 +574,8 @@ static const struct mtk_mmc_compatible mt2712_compat = {
+ /*
+  * Used in phones, where the eMMC holds data that can't be replaced, such as
+  * radio calibration. So this one only reads, but for the second controller: the chip
+- * always starts from an eMMC on the first. See msdc_may_write().
++ * always starts from an eMMC on the first. See msdc_may_write(). The one exception is
++ * the partition "userdata" of one phone, see mtk-sd-guard.h.
+  */
+ static const struct mtk_mmc_compatible mt6580_compat = {
+ 	.clk_div_bits = 12,
+@@ -1313,6 +1328,181 @@ static void msdc_recheck_sdio_irq(struct msdc_host *host)
+ 	}
+ }
+ 
++/* ---- Keeps the eMMC safe. The rules are in mtk-sd-guard.h. ---- */
++
++static struct msdc_guard_cmd msdc_guard_describe(const struct mmc_command *cmd)
++{
++	struct msdc_guard_cmd c = {
++		.opcode = cmd->opcode,
++		.arg = cmd->arg,
++	};
++
++	if (cmd->data) {
++		c.read = cmd->data->flags & MMC_DATA_READ;
++		c.write = cmd->data->flags & MMC_DATA_WRITE;
++		c.blksz = cmd->data->blksz;
++		c.blocks = cmd->data->blocks;
++	}
++	return c;
++}
++
++static bool msdc_guard_allows(const struct msdc_guard *g, const struct mmc_request *mrq)
++{
++	struct msdc_guard_cmd cmd, sbc, stop;
++
++	/* One set of data, which belongs to the command; no address beyond 32 bits */
++	if (!mrq->cmd || mrq->data != mrq->cmd->data || mrq->cmd->has_ext_addr ||
++	    (mrq->sbc && mrq->sbc->data) || (mrq->stop && mrq->stop->data))
++		return false;
++
++	cmd = msdc_guard_describe(mrq->cmd);
++	if (mrq->sbc)
++		sbc = msdc_guard_describe(mrq->sbc);
++	if (mrq->stop)
++		stop = msdc_guard_describe(mrq->stop);
++	return msdc_guard_request_ok(g, mrq->sbc ? &sbc : NULL, &cmd, mrq->stop ? &stop : NULL);
++}
++
++/* The first look, at the whole request before anything is sent */
++static bool msdc_guard_check(struct msdc_host *host, const struct mmc_request *mrq)
++{
++	struct msdc_guard trial = host->guard;
++	const struct mmc_data *data = mrq->data;
++	bool write = data && data->flags & MMC_DATA_WRITE;
++
++	if (msdc_guard_allows(&host->guard, mrq)) {
++		if (write) {
++			if (!host->writes || mrq->cmd->arg < host->lowest)
++				host->lowest = mrq->cmd->arg;
++			host->highest = max(host->highest, mrq->cmd->arg + data->blocks - 1);
++			host->writes++;
++			host->written += data->blocks;
++		}
++		return true;
++	}
++
++	host->refused++;
++	trial.enabled = true;
++	if (host->writing == MSDC_WRITING_LOG && msdc_guard_allows(&trial, mrq))
++		dev_info(host->dev, "guard: would pass CMD%u 0x%08x, %u blocks\n",
++			 mrq->cmd->opcode, mrq->cmd->arg, data ? data->blocks : 0);
++	else if (host->writing == MSDC_WRITING_OFF)
++		dev_info_ratelimited(host->dev, "read only: refused CMD%u 0x%08x\n",
++				     mrq->cmd->opcode, mrq->cmd->arg);
++	else
++		dev_info(host->dev, "guard: refused CMD%u 0x%08x, %u blocks\n",
++			 mrq->cmd->opcode, mrq->cmd->arg, data ? data->blocks : 0);
++	return false;
++}
++
++/* What the card says about itself, from every request that succeeded */
++static void msdc_guard_learn(struct msdc_host *host, const struct mmc_request *mrq)
++{
++	const struct mmc_data *data = mrq->data;
++	u8 partition_config, sec_count[4];
++
++	if (mrq->cmd->error)
++		return;
++
++	if (mrq->cmd->opcode == MMC_SEND_OP_COND) {
++		msdc_guard_saw_ocr(&host->guard, mrq->cmd->resp[0]);
++	} else if (mrq->cmd->opcode == MMC_SEND_EXT_CSD && data) {
++		msdc_guard_forget_area(&host->guard);
++		if (data->error || data->bytes_xfered != 512 || data->host_cookie)
++			return;
++		if (sg_pcopy_to_buffer(data->sg, data->sg_len, &partition_config, 1,
++				       EXT_CSD_PART_CONFIG) == 1 &&
++		    sg_pcopy_to_buffer(data->sg, data->sg_len, sec_count, 4,
++				       EXT_CSD_SEC_CNT) == 4)
++			msdc_guard_saw_ext_csd(&host->guard, partition_config, sec_count);
++	}
++}
++
++/* Compares the partition table on the phone with the one the limits come from. */
++static bool msdc_guard_read_table(struct msdc_host *host, struct mmc_card *card)
++{
++	struct mmc_host *mmc = mmc_from_priv(host);
++	u32 blocks = DIV_ROUND_UP(GUARD_TABLE_ENTRIES * sizeof(gpt_entry), 512);
++	u8 *buf __free(kfree) = kmalloc((1 + blocks) * 512, GFP_KERNEL);
++	gpt_header *header = (gpt_header *)buf;
++	gpt_entry *entry;
++	u32 i;
++
++	if (!buf)
++		return false;
++	for (i = 0; i < 1 + blocks; i++)
++		if (mmc_send_adtc_data(card, mmc, MMC_READ_SINGLE_BLOCK,
++				       GPT_PRIMARY_PARTITION_TABLE_LBA + i, buf + i * 512, 512))
++			return false;
++
++	entry = (gpt_entry *)(buf + 512) + GUARD_TABLE_USERDATA;
++	if (le64_to_cpu(header->signature) != GPT_HEADER_SIGNATURE ||
++	    le32_to_cpu(header->header_size) != 92 ||
++	    le32_to_cpu(header->header_crc32) != GUARD_HEADER_CRC ||
++	    le64_to_cpu(header->partition_entry_lba) != 2 ||
++	    le64_to_cpu(header->alternate_lba) != GUARD_CARD_SECTORS - 1 ||
++	    le32_to_cpu(header->num_partition_entries) != GUARD_TABLE_ENTRIES ||
++	    le32_to_cpu(header->sizeof_partition_entry) != sizeof(gpt_entry) ||
++	    le32_to_cpu(header->partition_entry_array_crc32) != GUARD_TABLE_CRC ||
++	    le64_to_cpu(entry->starting_lba) != GUARD_FIRST ||
++	    le64_to_cpu(entry->ending_lba) != GUARD_END - 1 ||
++	    memcmp(entry->partition_name, L"userdata", sizeof(L"userdata")))
++		return false;
++
++	/* The checksums are right for what was read, too */
++	header->header_crc32 = 0;
++	return ~crc32_le(~0, buf, 92) == GUARD_HEADER_CRC &&
++	       ~crc32_le(~0, buf + 512, GUARD_TABLE_ENTRIES * sizeof(gpt_entry)) == GUARD_TABLE_CRC;
++}
++
++/*
++ * The block driver asks once, before it makes the block devices. It keeps writes out of
++ * everything else by itself, so they don't even get here.
++ */
++static bool msdc_write_window(struct mmc_host *mmc, struct mmc_card *card,
++			      struct mmc_write_window *window)
++{
++	struct msdc_host *host = mmc_priv(mmc);
++
++	if (!host->read_only)
++		return false;		/* an SD card: no limits */
++
++	if (host->writing != MSDC_WRITING_OFF && !host->guard.table_ok) {
++		host->guard.table_ok = msdc_guard_read_table(host, card);
++		if (!host->guard.table_ok)
++			dev_err(host->dev, "guard: unknown partition table, staying read only\n");
++	}
++	if (host->guard.table_ok) {
++		window->first = GUARD_FIRST;
++		window->end = GUARD_END;
++		dev_info(host->dev, "guard: writing to sectors %u to %u %s\n", GUARD_FIRST,
++			 GUARD_END - 1, host->guard.enabled ? "allowed" : "only logged, not done");
++	}
++	window->raw_commands = host->writing != MSDC_WRITING_ON;
++	return true;
++}
++
++static ssize_t write_guard_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct msdc_host *host = mmc_priv(dev_get_drvdata(dev));
++	static const char * const names[] = { "off", "log", "test", "on" };
++
++	if (!host->read_only)
++		return sysfs_emit(buf, "none\n");
++	return sysfs_emit(buf, "writing: %s\ntable: %s\nready: %d\n"
++			  "writes: %llu\nsectors: %llu\nlowest: %u\nhighest: %u\nrefused: %llu\n",
++			  names[host->writing], host->guard.table_ok ? "known" : "not checked or unknown",
++			  msdc_guard_may_write(&host->guard), host->writes, host->written,
++			  host->lowest, host->highest, host->refused);
++}
++static DEVICE_ATTR_RO(write_guard);
++
++static struct attribute *msdc_attrs[] = {
++	&dev_attr_write_guard.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(msdc);
++
+ static void msdc_track_cmd_data(struct msdc_host *host, struct mmc_command *cmd)
+ {
+ 	struct mmc_host *mmc = mmc_from_priv(host);
+@@ -1370,6 +1560,8 @@ static void msdc_request_done(struct msdc_host *host, struct mmc_request *mrq)
+ 		msdc_unprepare_data(host, mrq->data);
+ 	if (host->error)
+ 		msdc_reset_hw(host);
++	if (host->read_only)
++		msdc_guard_learn(host, mrq);
+ 	mmc_request_done(mmc, mrq);
+ 	if (host->dev_comp->recheck_sdio_irq)
+ 		msdc_recheck_sdio_irq(host);
+@@ -1483,7 +1675,7 @@ static inline bool msdc_cmd_is_ready(struct msdc_host *host,
+ static void msdc_start_command(struct msdc_host *host,
+ 		struct mmc_request *mrq, struct mmc_command *cmd)
+ {
+-	u32 rawcmd;
++	u32 rawcmd, arg;
+ 	unsigned long flags;
+ 
+ 	WARN_ON(host->cmd);
+@@ -1501,12 +1693,28 @@ static void msdc_start_command(struct msdc_host *host,
+ 
+ 	cmd->error = 0;
+ 	rawcmd = msdc_cmd_prepare_raw_cmd(host, mrq, cmd);
++	arg = cmd->arg;
++
++	if (host->read_only) {
++		u32 blocks = readl(host->base + SDC_BLK_NUM);
++
++		/* The last look. It never refuses, unless the first one has a fault */
++		if (!msdc_guard_registers_ok(&host->guard, rawcmd, arg, blocks)) {
++			host->refused++;
++			dev_err(host->dev, "guard: stopped 0x%08x 0x%08x, %u blocks at the last moment\n",
++				rawcmd, arg, blocks);
++			host->error |= REQ_CMD_BUSY;
++			msdc_cmd_done(host, MSDC_INT_CMDTMO, mrq, cmd);
++			return;
++		}
++		msdc_guard_sending(&host->guard, cmd->opcode);
++	}
+ 
+ 	spin_lock_irqsave(&host->lock, flags);
+ 	sdr_set_bits(host->base + MSDC_INTEN, cmd_ints_mask);
+ 	spin_unlock_irqrestore(&host->lock, flags);
+ 
+-	writel(cmd->arg, host->base + SDC_ARG);
++	writel(arg, host->base + SDC_ARG);
+ 	writel(rawcmd, host->base + SDC_CMD);
+ }
+ 
+@@ -1526,72 +1734,11 @@ static void msdc_cmd_next(struct msdc_host *host,
+ 		msdc_start_data(host, cmd, cmd->data);
+ }
+ 
+-static bool msdc_data_only_reads(const struct mmc_data *data)
+-{
+-	return (data->flags & (MMC_DATA_READ | MMC_DATA_WRITE)) == MMC_DATA_READ;
+-}
+-
+-/*
+- * Lists what may pass, so that anything unknown is refused. Commands that write,
+- * erase, lock or write-protect are absent. SWITCH may only change settings that
+- * the card forgets at power off.
+- */
+-static bool msdc_command_only_reads(const struct mmc_command *cmd)
+-{
+-	if (!cmd)
+-		return true;
+-
+-	if (cmd->data && !msdc_data_only_reads(cmd->data))
+-		return false;
+-
+-	switch (cmd->opcode) {
+-	case MMC_GO_IDLE_STATE:
+-	case MMC_SEND_OP_COND:
+-	case MMC_ALL_SEND_CID:
+-	case MMC_SET_RELATIVE_ADDR:
+-	case MMC_SELECT_CARD:
+-	case MMC_SEND_EXT_CSD:
+-	case MMC_SEND_CSD:
+-	case MMC_SEND_CID:
+-	case MMC_STOP_TRANSMISSION:
+-	case MMC_SEND_STATUS:
+-	case MMC_SET_BLOCKLEN:
+-	case MMC_READ_SINGLE_BLOCK:
+-	case MMC_READ_MULTIPLE_BLOCK:
+-	case MMC_SET_BLOCK_COUNT:
+-		return true;
+-	case MMC_SWITCH:
+-		if (((cmd->arg >> 24) & 0x3) != MMC_SWITCH_MODE_WRITE_BYTE)
+-			return false;
+-
+-		switch ((cmd->arg >> 16) & 0xff) {
+-		case EXT_CSD_ERASE_GROUP_DEF:
+-		case EXT_CSD_BUS_WIDTH:
+-		case EXT_CSD_HS_TIMING:
+-		case EXT_CSD_POWER_CLASS:
+-			return true;
+-		}
+-		return false;
+-	default:
+-		return false;
+-	}
+-}
+-
+-static bool msdc_request_only_reads(const struct mmc_request *mrq)
+-{
+-	return msdc_command_only_reads(mrq->sbc) &&
+-	       msdc_command_only_reads(mrq->cmd) &&
+-	       msdc_command_only_reads(mrq->stop) &&
+-	       (!mrq->data || msdc_data_only_reads(mrq->data));
+-}
+-
+ static void msdc_ops_request(struct mmc_host *mmc, struct mmc_request *mrq)
+ {
+ 	struct msdc_host *host = mmc_priv(mmc);
+ 
+-	if (host->read_only && !msdc_request_only_reads(mrq)) {
+-		dev_info_ratelimited(host->dev, "read only: refused CMD%u 0x%08x\n",
+-				     mrq->cmd->opcode, mrq->cmd->arg);
++	if (host->read_only && !msdc_guard_check(host, mrq)) {
+ 		/* The MMC core takes this as "the card can't do that" */
+ 		mrq->cmd->error = -EBADMSG;
+ 		mmc_request_done(mmc, mrq);
+@@ -2235,6 +2382,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
+ 	int ret;
+ 
+ 	msdc_set_buswidth(host, ios->bus_width);
++	if (ios->power_mode != MMC_POWER_ON)
++		msdc_guard_forget(&host->guard);
+ 
+ 	/* Suspend/Resume will do power off/on */
+ 	switch (ios->power_mode) {
+@@ -2790,6 +2939,7 @@ static void msdc_hw_reset(struct mmc_host *mmc)
+ {
+ 	struct msdc_host *host = mmc_priv(mmc);
+ 
++	msdc_guard_forget(&host->guard);
+ 	sdr_set_bits(host->base + EMMC_IOCON, 1);
+ 	udelay(10); /* 10us is enough */
+ 	sdr_clr_bits(host->base + EMMC_IOCON, 1);
+@@ -2951,7 +3101,9 @@ static void msdc_cqe_post_disable(struct mmc_host *mmc)
+ 	cqhci_writel(cq_host, reg, CQHCI_CFG);
+ }
+ 
+-/* Makes the block devices read only, which user space can't undo. */
++/* Makes the block devices read only, which user space can't undo. msdc_write_window()
++ * lifts it for one partition.
++ */
+ static void msdc_init_card(struct mmc_host *mmc, struct mmc_card *card)
+ {
+ 	struct msdc_host *host = mmc_priv(mmc);
+@@ -2968,6 +3120,7 @@ static const struct mmc_host_ops mt_msdc_ops = {
+ 	.get_ro = mmc_gpio_get_ro,
+ 	.get_cd = msdc_get_cd,
+ 	.init_card = msdc_init_card,
++	.write_window = msdc_write_window,
+ 	.hs400_enhanced_strobe = msdc_hs400_enhanced_strobe,
+ 	.enable_sdio_irq = msdc_enable_sdio_irq,
+ 	.ack_sdio_irq = msdc_ack_sdio_irq,
+@@ -3095,6 +3248,23 @@ static bool msdc_may_write(struct msdc_host *host, const struct resource *res)
+ 	       !(mmc->caps & MMC_CAP_NONREMOVABLE) && (mmc->caps2 & MMC_CAP2_NO_MMC);
+ }
+ 
++/* "mediatek,write-userdata": log, test or on. For this one phone and its first controller. */
++static void msdc_guard_init(struct msdc_host *host, const struct resource *res)
++{
++	const char *wish;
++
++	if (!host->read_only || res->start != 0x11120000 || !of_machine_is_compatible("blackview,a30") ||
++	    of_property_read_string(host->dev->of_node, "mediatek,write-userdata", &wish))
++		return;
++	if (!strcmp(wish, "log"))
++		host->writing = MSDC_WRITING_LOG;
++	else if (!strcmp(wish, "test"))
++		host->writing = MSDC_WRITING_TEST;
++	else if (!strcmp(wish, "on"))
++		host->writing = MSDC_WRITING_ON;
++	host->guard.enabled = host->writing >= MSDC_WRITING_TEST;
++}
++
+ static int msdc_drv_probe(struct platform_device *pdev)
+ {
+ 	struct mmc_host *mmc;
+@@ -3201,6 +3371,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	host->dev = &pdev->dev;
++	msdc_guard_init(host, res);
+ 	host->src_clk_freq = clk_get_rate(host->src_clk);
+ 	/* Set host parameters to mmc */
+ 	mmc->ops = &mt_msdc_ops;
+@@ -3523,6 +3694,7 @@ static struct platform_driver mt_msdc_driver = {
+ 	.remove = msdc_drv_remove,
+ 	.driver = {
+ 		.name = "mtk-msdc",
++		.dev_groups = msdc_groups,
+ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 		.of_match_table = msdc_of_ids,
+ 		.pm = pm_ptr(&msdc_dev_pm_ops),

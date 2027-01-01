@@ -1,0 +1,5 @@
+/* In place of userdata.dtsi: writes, and also takes raw commands from src/mmcraw.c, to test
+ * what gets refused. */
+&emmc {
+	mediatek,write-userdata = "test";
+};

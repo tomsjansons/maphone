@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 19:27:25 +0200
+Subject: [PATCH] block: let a driver keep single partitions read only
+
+A disk can hold partitions that may be written next to ones that must never be. A
+driver can now say which, and that the disk as a whole stays read only. BLKROSET
+doesn't change the latter. For single partitions the driver has to refuse it itself, in
+set_read_only. The driver is asked when a partition is added, not when it is resized,
+so it must still check every request.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ block/partitions/core.c | 3 ++-
+ include/linux/blkdev.h  | 7 ++++++-
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/block/partitions/core.c b/block/partitions/core.c
+index b5c59b7..80980ae 100644
+--- a/block/partitions/core.c
++++ b/block/partitions/core.c
+@@ -380,7 +380,8 @@ static struct block_device *add_partition(struct gendisk *disk, int partno,
+ 			goto out_del;
+ 	}
+ 
+-	if (flags & ADDPART_FLAG_READONLY)
++	if ((flags & ADDPART_FLAG_READONLY) ||
++	    (disk->fops->part_read_only && disk->fops->part_read_only(disk, start, len)))
+ 		bdev_set_flag(bdev, BD_READ_ONLY);
+ 
+ 	/* everything is up and running, commence */
+diff --git a/include/linux/blkdev.h b/include/linux/blkdev.h
+index 2157531..f92ace6 100644
+--- a/include/linux/blkdev.h
++++ b/include/linux/blkdev.h
+@@ -175,6 +175,7 @@ struct gendisk {
+ #define GD_OWNS_QUEUE			6
+ #define GD_ZONE_APPEND_USED		7
+ #define GD_ERROR_INJECT			8
++#define GD_WHOLE_READ_ONLY		9 /* but partitions may be writable */
+ 
+ 	struct mutex open_mutex;	/* open/close mutex */
+ 	unsigned open_partitions;	/* number of open partitions */
+@@ -831,7 +832,9 @@ static inline bool get_disk_ro(struct gendisk *disk)
+ 
+ static inline bool bdev_read_only(struct block_device *bdev)
+ {
+-	return bdev_test_flag(bdev, BD_READ_ONLY) || get_disk_ro(bdev->bd_disk);
++	return bdev_test_flag(bdev, BD_READ_ONLY) || get_disk_ro(bdev->bd_disk) ||
++		(bdev == bdev->bd_disk->part0 &&
++		 test_bit(GD_WHOLE_READ_ONLY, &bdev->bd_disk->state));
+ }
+ 
+ bool set_capacity_and_notify(struct gendisk *disk, sector_t size);
+@@ -1587,6 +1590,8 @@ struct block_device_operations {
+ 	void (*unlock_native_capacity) (struct gendisk *);
+ 	int (*getgeo)(struct gendisk *, struct hd_geometry *);
+ 	int (*set_read_only)(struct block_device *bdev, bool ro);
++	/* true if a partition with this place must be read only */
++	bool (*part_read_only)(struct gendisk *disk, sector_t start, sector_t len);
+ 	void (*free_disk)(struct gendisk *disk);
+ 	/* this callback is with swap_lock and sometimes page table lock held */
+ 	void (*swap_slot_free_notify) (struct block_device *, unsigned long);

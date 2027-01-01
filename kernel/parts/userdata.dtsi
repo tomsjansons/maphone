@@ -1,0 +1,5 @@
+/* Writing to the partition userdata, and nowhere else on the eMMC. Needs emmc.dtsi. Without
+ * this part all of it is read only. See drivers/mmc/host/mtk-sd-guard.h. */
+&emmc {
+	mediatek,write-userdata = "on";
+};

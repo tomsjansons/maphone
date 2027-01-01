@@ -1,0 +1,4 @@
+/* In place of userdata.dtsi: writes nothing, but dmesg shows what would have been. */
+&emmc {
+	mediatek,write-userdata = "log";
+};

@@ -1,0 +1,243 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 19:27:26 +0200
+Subject: [PATCH] mmc: let a host allow writing to one range of sectors only
+
+For cards that also hold data which can't be replaced. Everything outside the range
+is refused in the block driver, whatever the flags of the block devices say, and user
+space can't make it writable. Such a card has no erase or discard, because an erase
+can reach further than asked, and takes no raw commands from programs.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mmc/core/block.c | 88 ++++++++++++++++++++++++++++++++++++++++
+ drivers/mmc/core/queue.c |  3 +-
+ include/linux/mmc/card.h |  6 +++
+ include/linux/mmc/host.h | 14 +++++++
+ 4 files changed, 110 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mmc/core/block.c b/drivers/mmc/core/block.c
+index c03eb77..845110f 100644
+--- a/drivers/mmc/core/block.c
++++ b/drivers/mmc/core/block.c
+@@ -369,6 +369,46 @@ static const struct attribute_group *mmc_disk_attr_groups[] = {
+ 	NULL,
+ };
+ 
++/* The sectors that may be written, if the host asks for limits. Only in the main area. */
++static bool mmc_blk_may_write(struct mmc_blk_data *md, sector_t first, sector_t len)
++{
++	struct mmc_card *card = md->queue.card;
++
++	if (!card->guarded)
++		return true;
++
++	return md->area_type == MMC_BLK_DATA_AREA_MAIN && len &&
++	       first >= card->write_first && first < card->write_end &&
++	       len <= card->write_end - first;
++}
++
++/* Exactly the sectors that may be written: the one partition that isn't read only */
++static bool mmc_blk_is_window(struct mmc_blk_data *md, sector_t first, sector_t len)
++{
++	struct mmc_card *card = md->queue.card;
++
++	return mmc_blk_may_write(md, first, len) &&
++	       (!card->guarded ||
++		(first == card->write_first && len == card->write_end - first));
++}
++
++static bool mmc_blk_part_read_only(struct gendisk *disk, sector_t start, sector_t len)
++{
++	return !mmc_blk_is_window(disk->private_data, start, len);
++}
++
++static int mmc_blk_set_read_only(struct block_device *bdev, bool ro)
++{
++	struct mmc_blk_data *md = bdev->bd_disk->private_data;
++
++	if (ro || !md->queue.card->guarded)
++		return 0;
++	if (bdev_is_partition(bdev) &&
++	    mmc_blk_is_window(md, bdev->bd_start_sect, bdev_nr_sectors(bdev)))
++		return 0;
++	return -EPERM;
++}
++
+ static int mmc_blk_open(struct gendisk *disk, blk_mode_t mode)
+ {
+ 	struct mmc_blk_data *md = mmc_blk_get(disk);
+@@ -663,6 +703,11 @@ static int __mmc_blk_ioctl_cmd(struct mmc_card *card, struct mmc_blk_data *md,
+ 	return err;
+ }
+ 
++static bool mmc_blk_raw_commands(struct mmc_blk_data *md)
++{
++	return !md->queue.card->guarded || md->queue.card->raw_commands;
++}
++
+ static int mmc_blk_ioctl_cmd(struct mmc_blk_data *md,
+ 			     struct mmc_ioc_cmd __user *ic_ptr,
+ 			     struct mmc_rpmb_data *rpmb)
+@@ -674,6 +719,9 @@ static int mmc_blk_ioctl_cmd(struct mmc_blk_data *md,
+ 	int err = 0, ioc_err = 0;
+ 	struct request *req;
+ 
++	if (!mmc_blk_raw_commands(md))
++		return -EPERM;
++
+ 	idata = mmc_blk_ioctl_copy_from_user(ic_ptr);
+ 	if (IS_ERR(idata))
+ 		return PTR_ERR(idata);
+@@ -726,6 +774,9 @@ static int mmc_blk_ioctl_multi_cmd(struct mmc_blk_data *md,
+ 	unsigned int i, n;
+ 	struct request *req;
+ 
++	if (!mmc_blk_raw_commands(md))
++		return -EPERM;
++
+ 	if (copy_from_user(&num_of_cmds, &user->num_of_cmds,
+ 			   sizeof(num_of_cmds)))
+ 		return -EFAULT;
+@@ -874,6 +925,8 @@ static const struct block_device_operations mmc_bdops = {
+ 	.getgeo			= mmc_blk_getgeo,
+ 	.owner			= THIS_MODULE,
+ 	.ioctl			= mmc_blk_ioctl,
++	.set_read_only		= mmc_blk_set_read_only,
++	.part_read_only		= mmc_blk_part_read_only,
+ #ifdef CONFIG_COMPAT
+ 	.compat_ioctl		= mmc_blk_compat_ioctl,
+ #endif
+@@ -2356,6 +2409,20 @@ enum mmc_issued mmc_blk_mq_issue_rq(struct mmc_queue *mq, struct request *req)
+ 	struct mmc_host *host = card->host;
+ 	int ret;
+ 
++	/*
++	 * Whatever the flags of the block devices say. Commands from programs are checked
++	 * in the ioctl; the only others that count as writing lock the boot areas.
++	 */
++	if (card->guarded && op_is_write(req_op(req)) &&
++	    !(blk_rq_is_passthrough(req) ? card->raw_commands :
++	      req_op(req) == REQ_OP_WRITE &&
++	      mmc_blk_may_write(md, blk_rq_pos(req), blk_rq_sectors(req)))) {
++		pr_err_ratelimited("%s: refused operation %u at sector %llu, %u sectors\n",
++				   md->disk->disk_name, req_op(req),
++				   (unsigned long long)blk_rq_pos(req), blk_rq_sectors(req));
++		return MMC_REQ_FAILED_TO_START;
++	}
++
+ 	ret = mmc_blk_part_switch(card, md->part_type);
+ 	if (ret)
+ 		return MMC_REQ_FAILED_TO_START;
+@@ -2518,6 +2585,9 @@ static struct mmc_blk_data *mmc_blk_alloc_req(struct mmc_card *card,
+ 	 * and the write protect switch.
+ 	 */
+ 	md->read_only = mmc_blk_readonly(card);
++	if (card->guarded && card->write_end && area_type == MMC_BLK_DATA_AREA_MAIN &&
++	    (card->csd.cmdclass & CCC_BLOCK_WRITE))
++		md->read_only = 0;
+ 
+ 	if (mmc_host_can_cmd23(card->host) && mmc_card_can_cmd23(card))
+ 		md->flags |= MMC_BLK_CMD23;
+@@ -2551,6 +2621,8 @@ static struct mmc_blk_data *mmc_blk_alloc_req(struct mmc_card *card,
+ 	md->disk->private_data = md;
+ 	md->parent = parent;
+ 	set_disk_ro(md->disk, md->read_only || default_ro);
++	if (card->guarded)
++		set_bit(GD_WHOLE_READ_ONLY, &md->disk->state);
+ 	if (area_type & MMC_BLK_DATA_AREA_RPMB)
+ 		md->disk->flags |= GENHD_FL_NO_PART;
+ 
+@@ -3200,6 +3272,21 @@ static void mmc_blk_rpmb_add(struct mmc_card *card)
+ 	}
+ }
+ 
++static void mmc_blk_ask_window(struct mmc_card *card)
++{
++	struct mmc_host *host = card->host;
++	struct mmc_write_window window = {};
++
++	if (!host->ops->write_window)
++		return;
++	mmc_claim_host(host);
++	card->guarded = host->ops->write_window(host, card, &window);
++	mmc_release_host(host);
++	card->write_first = window.first;
++	card->write_end = window.end;
++	card->raw_commands = window.raw_commands;
++}
++
+ static int mmc_blk_probe(struct mmc_card *card)
+ {
+ 	struct mmc_blk_data *md;
+@@ -3221,6 +3308,7 @@ static int mmc_blk_probe(struct mmc_card *card)
+ 		return -ENOMEM;
+ 	}
+ 
++	mmc_blk_ask_window(card);
+ 	md = mmc_blk_alloc(card);
+ 	if (IS_ERR(md)) {
+ 		ret = PTR_ERR(md);
+diff --git a/drivers/mmc/core/queue.c b/drivers/mmc/core/queue.c
+index 98374a0..53de9bf 100644
+--- a/drivers/mmc/core/queue.c
++++ b/drivers/mmc/core/queue.c
+@@ -365,7 +365,8 @@ static struct gendisk *mmc_alloc_disk(struct mmc_queue *mq,
+ 	};
+ 	struct gendisk *disk;
+ 
+-	if (mmc_card_can_erase(card))
++	/* An erase can reach beyond what it was asked for, so guarded cards have none */
++	if (mmc_card_can_erase(card) && !card->guarded)
+ 		mmc_queue_setup_discard(card, &lim);
+ 
+ 	lim.max_hw_sectors = min(host->max_blk_count, host->max_req_size / 512);
+diff --git a/include/linux/mmc/card.h b/include/linux/mmc/card.h
+index 9dc4750..266dc29 100644
+--- a/include/linux/mmc/card.h
++++ b/include/linux/mmc/card.h
+@@ -379,6 +379,12 @@ struct mmc_card {
+ 	unsigned int    nr_parts;
+ 
+ 	struct workqueue_struct *complete_wq;	/* Private workqueue */
++
++	/* From the host's ->write_window() */
++	bool			guarded;	/* only the sectors below may be written */
++	bool			raw_commands;	/* programs may send commands all the same */
++	sector_t		write_first;
++	sector_t		write_end;	/* the sector after the last one */
+ };
+ 
+ static inline bool mmc_large_sector(struct mmc_card *card)
+diff --git a/include/linux/mmc/host.h b/include/linux/mmc/host.h
+index 032c018..0db5249 100644
+--- a/include/linux/mmc/host.h
++++ b/include/linux/mmc/host.h
+@@ -159,6 +159,13 @@ enum mmc_err_stat {
+ 	MMC_ERR_MAX,
+ };
+ 
++/* The only sectors of the card's main area that may be written: first to end - 1 */
++struct mmc_write_window {
++	sector_t first;
++	sector_t end;		/* 0: none */
++	bool raw_commands;	/* programs may send commands. The host must check them */
++};
++
+ struct mmc_host_ops {
+ 	/*
+ 	 * It is optional for the host to implement pre_req and post_req in
+@@ -217,6 +224,13 @@ struct mmc_host_ops {
+ 	/* optional callback for HC quirks */
+ 	void	(*init_card)(struct mmc_host *host, struct mmc_card *card);
+ 
++	/*
++	 * Optional, for cards with data that must never change. True if the block driver
++	 * has to keep everything but the window read only. Called with the host claimed.
++	 */
++	bool	(*write_window)(struct mmc_host *host, struct mmc_card *card,
++				struct mmc_write_window *window);
++
+ 	int	(*start_signal_voltage_switch)(struct mmc_host *host, struct mmc_ios *ios);
+ 
+ 	/* Check if the card is pulling dat[0] low */

@@ -1,7 +1,7 @@
 /* SD card slot. Needs clocks.dtsi, pinctrl.dtsi and pmic.dtsi.
  *
  * Pins, clock and supplies are what the stock overlay in odmdtbo and the stock driver use.
- * The kernel allows writing on this controller only, and only with the properties
+ * The kernel allows writing on this controller (and to userdata), and only with the properties
  * "no-mmc" and without "non-removable": see msdc_may_write() in drivers/mmc/host/mtk-sd.c. */
 &pio {
 	sdcard_pins: sdcard-pins {
