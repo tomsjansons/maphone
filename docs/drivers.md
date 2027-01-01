@@ -62,7 +62,7 @@ All under `/home/toms/dev/maphone/build`, on this laptop only:
 |---|---|
 | `k/ref-3.18.79` | Vendor kernel for the same chip. Best source for registers. Built for another board |
 | `stock/a30.dts` | This phone's own device tree, decompiled |
-| `stock/vmlinux.raw` | This phone's stock kernel, load address `0xc0008000`, Thumb-2 |
+| `stock/vmlinux.raw` | This phone's stock kernel, load address `0xc0008000`, ARM code (not Thumb) |
 | `stock/vendor-init` | Vendor start-up scripts |
 | `lk/` | Bootloader disassembly helpers, load address `0x81e00000` |
 | `k/out-*/HANDOFF.md` | Notes from the first drivers, with their guesses |
@@ -89,6 +89,11 @@ The phone is on USB and only one thread uses it at a time.
 3. Test the device with `scripts/run_on_phone.py`, and check that the rest still works:
    four cores, touch, buttons and charging drivers loaded, no new errors in `dmesg`.
 4. Finish by flashing the `FINAL=1` image, so the phone is left in a good state.
+
+A test build that restarts for any reason comes back without `/tmp/keep`. Create it again
+within a minute, or the watchdog restarts the phone and the bootloader goes to Android.
+That also puts the stock `recovery` back. See [device.md](device.md#getting-into-each-mode)
+for the way out.
 
 If `try_kernel.py` says LOST, wait a few minutes and look for the phone on USB again. If
 it stays away, stop and report: it may need the user to hold Power. Don't drain the

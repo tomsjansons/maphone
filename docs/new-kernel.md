@@ -15,7 +15,9 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Volume and Power buttons | Work: 13 of 13 presses counted, codes 115, 114 and 116 |
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
 | Memory | 512 of 2048 MB used, on purpose |
-| Processor temperature | No sensor driver. One minute of full load was fine |
+| Processor temperature | Works, calibrated: 37 °C idle, 50 °C after 90 seconds of full load. `/sys/class/thermal/thermal_zone0/temp`, in thousandths |
+| Stopping when too hot | Works: powers off at 100 °C, like Android. With USB plugged in it restarts instead. Real power off without USB not tried |
+| Slowing down when hot | Not yet, needs processor speed control. The limit for it, 62 °C, is in the device tree |
 | Wi-Fi, Bluetooth, modem, GPU, sound, cameras | Not planned so far |
 | Real screen driver (off and on, sleep) | Not started |
 

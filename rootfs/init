@@ -8,6 +8,7 @@
 /bin/busybox mount -t proc proc /proc
 /bin/busybox mount -t sysfs sysfs /sys
 /bin/busybox --install -s /bin
+/bin/busybox ln -s bin /sbin  # the kernel runs /sbin/poweroff when it is too hot
 export PATH=/bin
 
 log() { echo "maphone: $*" >/dev/kmsg; }

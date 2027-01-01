@@ -45,6 +45,12 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
   After a watchdog restart the first check wins and Android starts. A software
   restart is not treated as a crash.
 - After a crash `lk` may also write a dump to `expdb`.
+- **Out of Android without touching the phone:** the stock kernel accepts a USB keyboard
+  and touchscreen from the laptop (Android Open Accessory 2, requests 51 and 54 to 57),
+  also with USB debugging off. Hold the power key (consumer usage `0x30`) for 1.5 seconds,
+  tap Restart, choose OK with the arrow and Enter keys, and have `scripts/try_kernel.py`
+  waiting. Done once, on 2027-01-01, watching the screen with the webcam. The note in
+  `para` survived that visit to Android.
 - The preloader accepts memory reads and writes over USB (`scripts/preloader.py`).
 - `fastboot boot` is accepted but restarts the phone, even with the stock image.
 - Fastboot refuses to flash below 3.5 V, and `lk` charges only up to 3.45 V. If the
@@ -79,6 +85,22 @@ kernel does, as root, and uses about 24 MB of the 1969 MB RAM.
   circuit; Volume Down (114) and Power (116) come through the power chip
 - All 30 `mmcblk0*` nodes are marked read-only. The battery charges
 - The Wi-Fi nodes (`stpwmt`, `wmtdetect`) are missing without Android's setup
+
+## Temperature
+| | |
+|---|---|
+| Thermal controller | `0x1100d000`, interrupt SPI 37, clock gate bit 1 at `0x10000024` |
+| ADC it uses | `0x11003000`, channel 11, gate bit 30. Gates 5 and 15 have "AUXADC" in their name but made no difference |
+| Sensors | Three on the chip, chosen through `0x10018604`. Bits 7:6 of `0x10018600` must be 0 |
+| Calibration | Fuses at `0x10009194` to `0x1000919c`. This chip is calibrated |
+| Android's processor limits | 62 °C slow down, 100 °C shut down, 117 °C restart by the watchdog circuit |
+| Android's battery limit | 60 °C restart |
+
+- The controller starts and reads channel 11 by itself. Other users of the ADC must leave
+  that channel alone; the vendor's code shares it that way, without a lock.
+- The limits are in `/vendor/etc/.tp/thermal.conf`. It is scrambled: each character is
+  moved up by its position in the line modulo 10, within the 91 characters from space on.
+  The 117 and 100 are also the first two built into the stock kernel.
 
 ## Boot images
 Read from the backup. `boot` and `recovery` hold the same kernel, byte for byte.

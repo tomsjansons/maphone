@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 02:27:29 +0200
+Subject: [PATCH] dt-bindings: thermal, nvmem: mediatek: add MT6580
+
+---
+ Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml     | 1 +
+ Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml b/Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml
+index f9323b3..38345d0 100644
+--- a/Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml
++++ b/Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml
+@@ -44,6 +44,7 @@ properties:
+ 
+       - items:
+           - enum:
++              - mediatek,mt6580-efuse
+               - mediatek,mt7622-efuse
+               - mediatek,mt7623-efuse
+               - mediatek,mt7981-efuse
+diff --git a/Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml b/Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml
+index 7bd0955..e4b815c 100644
+--- a/Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml
++++ b/Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml
+@@ -24,6 +24,7 @@ properties:
+       - enum:
+           - mediatek,mt2701-thermal
+           - mediatek,mt2712-thermal
++          - mediatek,mt6580-thermal
+           - mediatek,mt7622-thermal
+           - mediatek,mt7986-thermal
+           - mediatek,mt8173-thermal

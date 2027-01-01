@@ -1,0 +1,63 @@
+/* The processor's temperature. Needs clocks.dtsi before it.
+ *
+ * The limits are this phone's own, from /vendor/etc/.tp/thermal.conf. Android also
+ * restarts at 117 degrees through the watchdog, in case the shutdown didn't work. */
+
+/ {
+	efuse@10009000 {
+		compatible = "mediatek,mt6580-efuse", "mediatek,efuse";
+		reg = <0x10009000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		thermal_calibration: calib@194 {
+			reg = <0x194 0xc>;
+		};
+	};
+
+	/* No driver uses this yet. Channel 11 belongs to the thermal controller, which
+	 * starts and reads it by itself. */
+	auxadc: adc@11003000 {
+		compatible = "mediatek,mt6580-auxadc";
+		reg = <0x11003000 0x1000>;
+		clocks = <&topckgen CLK_TOP_AUX_ADC>;
+		clock-names = "main";
+	};
+
+	thermal: thermal@1100d000 {
+		compatible = "mediatek,mt6580-thermal";
+		reg = <0x1100d000 0x1000>;
+		interrupts = <GIC_SPI 37 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&topckgen CLK_TOP_THERM>, <&topckgen CLK_TOP_AUX_ADC>;
+		clock-names = "therm", "auxadc";
+		mediatek,auxadc = <&auxadc>;
+		mediatek,apmixedsys = <&apmixedsys>;
+		nvmem-cells = <&thermal_calibration>;
+		nvmem-cell-names = "calibration-data";
+		#thermal-sensor-cells = <0>;
+	};
+
+	thermal-zones {
+		cpu-thermal {
+			polling-delay = <1000>;
+			polling-delay-passive = <500>;
+			thermal-sensors = <&thermal>;
+
+			trips {
+				/* Where Android starts to slow the processor down. Nothing
+				 * happens here until there is speed control. */
+				cpu_passive: passive {
+					temperature = <62000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				critical {
+					temperature = <100000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+	};
+};

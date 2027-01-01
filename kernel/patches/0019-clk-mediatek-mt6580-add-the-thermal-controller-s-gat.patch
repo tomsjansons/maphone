@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 02:27:29 +0200
+Subject: [PATCH] clk: mediatek: mt6580: add the thermal controller's gate,
+ unchain the ADC's
+
+The three ADC gates were chained on a guess. Closing them one at a time on
+a Blackview A30 shows that only "aux_adc" matters: without it every sample
+reads 0, while closing the other two, alone or together, changes nothing.
+---
+ drivers/clk/mediatek/clk-mt6580.c               | 9 +++++----
+ include/dt-bindings/clock/mediatek,mt6580-clk.h | 1 +
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index a1fdeed..f275e6f 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -199,6 +199,7 @@ static const struct mtk_gate top_gates[] = {
+ 	GATE_MTK_FLAGS(CLK_TOP_PWM_MM, "pwm_mm", "pwm_mm_sel", &top0_cg_regs, 0,
+ 		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL),
+ 
++	GATE_TOP1(CLK_TOP_THERM, "therm", "clk26m", 1),
+ 	GATE_TOP1(CLK_TOP_APDMA, "apdma", "axi_sel", 2),
+ 	GATE_TOP1(CLK_TOP_I2C0, "i2c0", "axi_sel", 3),
+ 	GATE_TOP1(CLK_TOP_I2C1, "i2c1", "axi_sel", 4),
+@@ -209,12 +210,12 @@ static const struct mtk_gate top_gates[] = {
+ 	GATE_TOP1(CLK_TOP_MSDC0, "msdc0", "msdc0_sel", 17),
+ 
+ 	/*
+-	 * The ADC has three gates. They are chained, so that a driver which
+-	 * only knows one clock ("aux_adc") opens all of them.
++	 * The ADC only needs "aux_adc": without it every sample reads 0. What
++	 * the other two feed is unknown; closing them changes nothing here.
+ 	 */
+ 	GATE_TOP1(CLK_TOP_AUXADC1, "auxadc1", "clk26m", 5),
+-	GATE_TOP1(CLK_TOP_AUXADC2, "auxadc2", "auxadc1", 15),
+-	GATE_TOP1(CLK_TOP_AUX_ADC, "aux_adc", "auxadc2", 30),
++	GATE_TOP1(CLK_TOP_AUXADC2, "auxadc2", "clk26m", 15),
++	GATE_TOP1(CLK_TOP_AUX_ADC, "aux_adc", "clk26m", 30),
+ 
+ 	/* The way to the power chip, which feeds everything else. */
+ 	GATE_TOP1_CRITICAL(CLK_TOP_PMIC_AP, "pmic_ap", "pmicspi_sel", 20),
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+index 2e917ad..572d598 100644
+--- a/include/dt-bindings/clock/mediatek,mt6580-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -48,5 +48,6 @@
+ #define CLK_TOP_APXGPT			32
+ #define CLK_TOP_PMIC_26M		33
+ #define CLK_TOP_AUX_ADC			34
++#define CLK_TOP_THERM			35
+ 
+ #endif

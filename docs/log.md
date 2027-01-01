@@ -181,3 +181,38 @@
   codes in the right order: Volume Up 115, Volume Down 114, Power 116 twice.
 - The user confirmed that the volume button clears the circles. Nothing reacts to Power
   yet.
+
+### Processor temperature on Linux 7.4
+- Extended mainline's `auxadc_thermal.c`; `mtk-efuse` reads the calibration. The ADC
+  driver (`mt6577_auxadc.c`) is not needed, as the thermal controller runs the ADC itself.
+- Ran the stock kernel's own conversion functions in an emulator and compared them with
+  ours over 0 to 130 °C: at most 0.18 °C apart with this phone's fuses, 0.26 °C with 25
+  random sets. Mainline's formula for the sister chips would be up to 3 °C off, so MT6580
+  got its own variant.
+- Closed the three ADC clock gates in turn. Only bit 30 matters, so they are no longer
+  chained.
+- Load test, `sha256sum` on four cores, USB charging:
+
+  | | Processor | Battery |
+  |---|---|---|
+  | Idle | 37.2 °C | 30.3 °C |
+  | 2 seconds into the load | 44.3 °C | 30.3 °C |
+  | After 90 seconds | 49.8 °C | 31.8 °C |
+  | 8 seconds after it stopped | 40.5 °C | 31.8 °C |
+  | After another 97 seconds | 38.0 °C | 30.7 °C |
+
+- Tested the stop with test builds, USB plugged in:
+  - Limit lowered to 45 °C, real load: at 45.1 °C the kernel ran BusyBox's `poweroff`.
+    Our system was back 19 seconds after USB went away.
+  - Imitated temperature: 99 °C does nothing. At 100 °C, with a `poweroff` command that
+    does nothing, the kernel switched off by itself after 10 seconds. With a missing
+    command it did so at once.
+  - The power chip stays on while USB is plugged in, so the kernel restarts the phone.
+- The kernel runs `/sbin/poweroff`, which our system lacked. `/sbin` now points to `/bin`.
+- One of these test builds restarted a second time, because nobody created `/tmp/keep`
+  after the first restart, and Android started. Got out of it from the laptop, see
+  [device.md](device.md#getting-into-each-mode).
+- Final code: 24,756 readings in 5 minutes, half of them under load and while reading
+  `vendor`, went from 36.7 to 48.6 °C. None was wrong and no step was over 1.9 °C. Four
+  cores, touch, buttons, charging and storage started as before.
+- The finished image is on the phone. An ordinary restart comes back to it.

@@ -1,0 +1,216 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 02:27:29 +0200
+Subject: [PATCH] thermal: mediatek: auxadc: add MT6580
+
+Like MT2701, but with three sensors on the processor and the sensor buffer
+switch in TS_CON0. Registers and fuses are from the vendor kernel, which
+only uses the first of the three banks.
+
+The V1 formula takes the ADC gain error from the fuses as if it were in
+units of 1/10000 and centred on 0. The vendor kernel reads it as 1/4096
+centred on 512, and ignores the slope of chips with ID 0. Add V4, which
+does that before using the V1 formula. Compared with the code in the stock
+kernel of a Blackview A30 it is within 0.2 degrees from 0 to 130 degrees;
+V1 would be up to 3 degrees off.
+---
+ drivers/thermal/mediatek/auxadc_thermal.c | 110 +++++++++++++++++++++-
+ 1 file changed, 105 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/thermal/mediatek/auxadc_thermal.c b/drivers/thermal/mediatek/auxadc_thermal.c
+index 434f856..be68cc8 100644
+--- a/drivers/thermal/mediatek/auxadc_thermal.c
++++ b/drivers/thermal/mediatek/auxadc_thermal.c
+@@ -90,6 +90,26 @@
+ #define TEMP_ADCVALIDMASK_VALID_HIGH		BIT(5)
+ #define TEMP_ADCVALIDMASK_VALID_POS(bit)	(bit)
+ 
++/* MT6580 thermal sensors */
++#define MT6580_TS1	0
++#define MT6580_TS2	1
++#define MT6580_TS3	2
++
++/* AUXADC channel 11 is used for the temperature sensors */
++#define MT6580_TEMP_AUXADC_CHANNEL	11
++
++/* The total number of temperature sensors in the MT6580 */
++#define MT6580_NUM_SENSORS		3
++
++/* The number of sensing points per bank */
++#define MT6580_NUM_SENSORS_PER_ZONE	3
++
++/* The number of controller in the MT6580 */
++#define MT6580_NUM_CONTROLLER		1
++
++/* The calibration coefficient of sensor  */
++#define MT6580_CALIBRATION	165
++
+ /* MT8173 thermal sensors */
+ #define MT8173_TS1	0
+ #define MT8173_TS2	1
+@@ -121,11 +141,12 @@
+ 
+ /*
+  * Layout of the fuses providing the calibration data
+- * These macros could be used for MT8183, MT8173, MT2701, and MT2712.
++ * These macros could be used for MT8183, MT8173, MT2701, MT2712 and MT6580.
+  * MT8183 has 6 sensors and needs 6 VTS calibration data.
+  * MT8173 has 5 sensors and needs 5 VTS calibration data.
+  * MT2701 has 3 sensors and needs 3 VTS calibration data.
+  * MT2712 has 4 sensors and needs 4 VTS calibration data.
++ * MT6580 has 3 sensors and needs 3 VTS calibration data.
+  */
+ #define CALIB_BUF0_VALID_V1		BIT(0)
+ #define CALIB_BUF1_ADC_GE_V1(x)		(((x) >> 22) & 0x3ff)
+@@ -182,6 +203,7 @@ enum mtk_thermal_version {
+ 	MTK_THERMAL_V1 = 1,
+ 	MTK_THERMAL_V2,
+ 	MTK_THERMAL_V3,
++	MTK_THERMAL_V4,	/* V1 with a correctly scaled ADC gain */
+ };
+ 
+ /* MT2701 thermal sensors */
+@@ -414,6 +436,26 @@ static const int mt2701_vts_index[MT2701_NUM_SENSORS] = {
+ 	VTS1, VTS2, VTS3
+ };
+ 
++/* MT6580 thermal sensor data */
++static const int mt6580_bank_data[MT6580_NUM_SENSORS] = {
++	MT6580_TS1, MT6580_TS2, MT6580_TS3
++};
++
++static const int mt6580_msr[MT6580_NUM_SENSORS_PER_ZONE] = {
++	TEMP_MSR0, TEMP_MSR1, TEMP_MSR2
++};
++
++static const int mt6580_adcpnp[MT6580_NUM_SENSORS_PER_ZONE] = {
++	TEMP_ADCPNP0, TEMP_ADCPNP1, TEMP_ADCPNP2
++};
++
++static const int mt6580_mux_values[MT6580_NUM_SENSORS] = { 0, 1, 2 };
++static const int mt6580_tc_offset[MT6580_NUM_CONTROLLER] = { 0x0, };
++
++static const int mt6580_vts_index[MT6580_NUM_SENSORS] = {
++	VTS1, VTS2, VTS3
++};
++
+ /* MT2712 thermal sensor data */
+ static const int mt2712_bank_data[MT2712_NUM_SENSORS] = {
+ 	MT2712_TS1, MT2712_TS2, MT2712_TS3, MT2712_TS4
+@@ -542,6 +584,34 @@ static const struct mtk_thermal_data mt2701_thermal_data = {
+ 	.version = MTK_THERMAL_V1,
+ };
+ 
++/*
++ * The MT6580 thermal controller has three banks, but the vendor's kernel only
++ * uses the first one, for all three sensors.
++ */
++static const struct mtk_thermal_data mt6580_thermal_data = {
++	.auxadc_channel = MT6580_TEMP_AUXADC_CHANNEL,
++	.num_banks = 1,
++	.num_sensors = MT6580_NUM_SENSORS,
++	.vts_index = mt6580_vts_index,
++	.cali_val = MT6580_CALIBRATION,
++	.num_controller = MT6580_NUM_CONTROLLER,
++	.controller_offset = mt6580_tc_offset,
++	.need_switch_bank = true,
++	.bank_data = {
++		{
++			.num_sensors = MT6580_NUM_SENSORS,
++			.sensors = mt6580_bank_data,
++		},
++	},
++	.msr = mt6580_msr,
++	.adcpnp = mt6580_adcpnp,
++	.sensor_mux_values = mt6580_mux_values,
++	.version = MTK_THERMAL_V4,
++	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON0,
++	.apmixed_buffer_ctl_mask = (u32) ~GENMASK(7, 6),
++	.apmixed_buffer_ctl_set = 0,
++};
++
+ /*
+  * The MT8365 thermal controller has one bank, which can read up to
+  * four temperature sensors simultaneously. The MT8365 has a total of 3
+@@ -930,7 +1000,8 @@ static void mtk_thermal_init_bank(struct mtk_thermal *mt, int num,
+ 	writel(auxadc_phys_base + AUXADC_CON1_CLR_V,
+ 	       controller_base + TEMP_ADCMUXADDR);
+ 
+-	if (mt->conf->version == MTK_THERMAL_V1) {
++	if (mt->conf->version == MTK_THERMAL_V1 ||
++	    mt->conf->version == MTK_THERMAL_V4) {
+ 		/* AHB address for pnp sensor mux selection */
+ 		writel(apmixed_phys_base + APMIXED_SYS_TS_CON1,
+ 		       controller_base + TEMP_PNPMUXADDR);
+@@ -1034,6 +1105,26 @@ static int mtk_thermal_extract_efuse_v1(struct mtk_thermal *mt, u32 *buf)
+ 	return 0;
+ }
+ 
++/*
++ * Same fuses as V1. The gain error is in units of 1/4096, with 512 meaning none,
++ * and raw_to_mcelsius_v1() wants it in units of 1/10000. ID is 0 for chips that
++ * have no usable slope.
++ */
++static int mtk_thermal_extract_efuse_v4(struct mtk_thermal *mt, u32 *buf)
++{
++	int ret;
++
++	ret = mtk_thermal_extract_efuse_v1(mt, buf);
++	if (ret)
++		return ret;
++
++	mt->adc_ge = (mt->adc_ge - 512) * 10000 / 4096;
++	if (!CALIB_BUF1_ID_V1(buf[1]))
++		mt->o_slope = 0;
++
++	return 0;
++}
++
+ static int mtk_thermal_extract_efuse_v2(struct mtk_thermal *mt, u32 *buf)
+ {
+ 	if (!CALIB_BUF1_VALID_V2(buf[1]))
+@@ -1079,7 +1170,7 @@ static int mtk_thermal_get_calibration_data(struct device *dev,
+ 	int i, ret = 0;
+ 
+ 	/* Start with default values */
+-	mt->adc_ge = 512;
++	mt->adc_ge = mt->conf->version == MTK_THERMAL_V4 ? 0 : 512;
+ 	mt->adc_oe = 512;
+ 	for (i = 0; i < mt->conf->num_sensors; i++)
+ 		mt->vts[i] = 260;
+@@ -1116,6 +1207,9 @@ static int mtk_thermal_get_calibration_data(struct device *dev,
+ 	case MTK_THERMAL_V3:
+ 		ret = mtk_thermal_extract_efuse_v3(mt, buf);
+ 		break;
++	case MTK_THERMAL_V4:
++		ret = mtk_thermal_extract_efuse_v4(mt, buf);
++		break;
+ 	default:
+ 		ret = -EINVAL;
+ 		break;
+@@ -1145,6 +1239,10 @@ static const struct of_device_id mtk_thermal_of_match[] = {
+ 		.compatible = "mediatek,mt2712-thermal",
+ 		.data = (void *)&mt2712_thermal_data,
+ 	},
++	{
++		.compatible = "mediatek,mt6580-thermal",
++		.data = (void *)&mt6580_thermal_data,
++	},
+ 	{
+ 		.compatible = "mediatek,mt7622-thermal",
+ 		.data = (void *)&mt7622_thermal_data,
+@@ -1270,10 +1368,12 @@ static int mtk_thermal_probe(struct platform_device *pdev)
+ 
+ 	mtk_thermal_turn_on_buffer(mt, apmixed_base);
+ 
+-	if (mt->conf->version != MTK_THERMAL_V1)
++	if (mt->conf->version != MTK_THERMAL_V1 &&
++	    mt->conf->version != MTK_THERMAL_V4)
+ 		mtk_thermal_release_periodic_ts(mt, auxadc_base);
+ 
+-	if (mt->conf->version == MTK_THERMAL_V1)
++	if (mt->conf->version == MTK_THERMAL_V1 ||
++	    mt->conf->version == MTK_THERMAL_V4)
+ 		mt->raw_to_mcelsius = raw_to_mcelsius_v1;
+ 	else if (mt->conf->version == MTK_THERMAL_V2)
+ 		mt->raw_to_mcelsius = raw_to_mcelsius_v2;
