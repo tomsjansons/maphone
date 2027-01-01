@@ -1,0 +1,114 @@
+# Driver work: queue, rules and routine
+
+Goal: every device in the phone works on our kernel. One item at a time: one thread
+writes and tests it on the phone, another model reviews it, the findings are fixed, and
+it is merged into `main` and pushed. Then the next item.
+
+## Queue
+States: `next`, `working`, `done`, `hold` (waits for the user, see the last section).
+
+| # | Item | State |
+|---|---|---|
+| 1 | Processor temperature, and stopping before it overheats | working |
+| 2 | Clock that survives a restart (RTC in the power chip) | |
+| 3 | USB networking to the laptop | |
+| 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | |
+| 5 | All 2 GB of memory | |
+| 6 | Touch through its interrupt instead of polling | |
+| 7 | Flashlight | |
+| 8 | SD card slot | |
+| 9 | Processor speed control and idle | |
+| 10 | Real screen driver: off, on, sleep | |
+| 11 | Graphics chip (Mali-400, `lima`) | |
+| 12 | Sound: speaker, microphone, headset | |
+| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | |
+| 14 | USB host, for plugging in devices | |
+| 15 | Suspend | |
+| 16 | Cameras | |
+| 17 | Mobile modem | |
+| 18 | Writing to internal storage, `userdata` only | |
+| 19 | Vibrator strength | |
+
+## Rules
+On top of those in `CLAUDE.md`:
+
+- The only partition to write is `recovery`, through `scripts/try_kernel.py`. eMMC stays
+  read only in the kernel.
+- Never change a regulator's voltage. Switching on a supply at the voltage the bootloader
+  left is fine if the stock kernel does the same. If an item can't work without changing a
+  voltage, stop and report.
+- Don't transmit on mobile bands, and don't guess radio calibration values.
+- Keep serial numbers, IMEIs and MAC addresses out of the repository, logs and reports.
+- Vendor firmware is not ours to publish. Extract it with a script into `build/`.
+- Say what was measured and what is a guess. "It compiles" is not "it works".
+
+## Set up a fresh checkout
+A new worktree has no `build/`, `backup/` or `tools/venv`. The user's main checkout has
+them. Treat that checkout as read only.
+
+```sh
+M=/home/toms/dev/maphone
+scripts/setup_kernel.sh
+mkdir -p backup/a30/critical && cp $M/backup/a30/critical/recovery.bin backup/a30/critical/
+```
+
+Then follow [build.md](build.md) from step 2. Use `$M/tools/venv/bin/python` wherever the
+docs say `tools/venv/bin/python`.
+
+## Where to look things up
+All under `/home/toms/dev/maphone/build`, on this laptop only:
+
+| | |
+|---|---|
+| `k/ref-3.18.79` | Vendor kernel for the same chip. Best source for registers. Built for another board |
+| `stock/a30.dts` | This phone's own device tree, decompiled |
+| `stock/vmlinux.raw` | This phone's stock kernel, load address `0xc0008000`, Thumb-2 |
+| `stock/vendor-init` | Vendor start-up scripts |
+| `lk/` | Bootloader disassembly helpers, load address `0x81e00000` |
+| `k/out-*/HANDOFF.md` | Notes from the first drivers, with their guesses |
+| `../backup/a30/full` | Partition dumps, private. `vendor.bin` and `system.bin` are ext4; read with `debugfs` |
+
+Board facts come from the stock device tree and kernel, not from the reference source.
+
+## Write
+- Work in `build/linux` and commit there, in small commits with author
+  `maphone <maphone@localhost>`. Write the patches out as in
+  [build.md](build.md#changing-things). `scripts/setup_kernel.sh` must then say "Ready".
+- Extend a mainline driver if one fits. Write a new one only if none does.
+- Only what this phone needs, built in, no modules. Warning-free with `W=1`.
+- A device gets its own file in `kernel/parts` unless it belongs in an existing one. Options
+  go in `kernel/phone.config`. Add new parts to the command in `build.md`.
+
+## Test
+The phone is on USB and only one thread uses it at a time.
+
+1. `scripts/build_kernel.sh emulator` and `scripts/test_kernel_emulator.sh` still pass.
+2. Build **without** `FINAL=1`, and run `scripts/try_kernel.py` on it. Such an image
+   restarts by itself if the laptop can't reach it. Don't flash an image with `FINAL=1`
+   before the same code came up as a test build.
+3. Test the device with `scripts/run_on_phone.py`, and check that the rest still works:
+   four cores, touch, buttons and charging drivers loaded, no new errors in `dmesg`.
+4. Finish by flashing the `FINAL=1` image, so the phone is left in a good state.
+
+If `try_kernel.py` says LOST, wait a few minutes and look for the phone on USB again. If
+it stays away, stop and report: it may need the user to hold Power. Don't drain the
+battery: below 3.5 V fastboot refuses to flash.
+
+The webcam (`GC21 Video`, usually `/dev/video2`) shows the phone's screen:
+
+```sh
+ffmpeg -loglevel error -y -f v4l2 -i /dev/video2 -vf "select=gte(n\,15)" -frames:v 1 OUT.jpg
+```
+
+Keep the pictures out of the repository: they show the user's room.
+
+## Hand over
+Commit to the thread's branch, but don't merge or push: the orchestrator does that after
+the review. Update `docs/new-kernel.md` (state), `docs/log.md` (what was done) and, for
+new facts about the phone, `docs/device.md`. Report in 20 lines at most: what works, with
+the measured evidence; what is a guess; what needs the user.
+
+## Waiting for the user
+Steps that need hands on the phone. Nothing else waits for these.
+
+- None yet.
