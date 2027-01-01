@@ -1,0 +1,38 @@
+#!/bin/sh
+# Show movement, light and proximity, five times a second. Ctrl+C stops.
+# Usage: sensors [LINES]
+lines=${1:-0}
+for dev in /sys/bus/iio/devices/iio:device*; do
+	case $(cat "$dev/name") in
+	qma6981) accel=$dev ;;
+	stk3310) light=$dev ;;
+	esac
+done
+if [ -z "$accel" ] || [ -z "$light" ]; then
+	echo "no sensors: accelerometer '$accel', light '$light'"
+	exit 1
+fi
+cd "$accel" || exit 1
+fixed="$(tr -d ';,' <in_accel_mount_matrix) $(cat in_accel_scale)"
+fixed="$fixed $(cat "$light/in_illuminance_scale" "$light/in_proximity_nearlevel" | tr '\n' ' ')"
+n=0
+while [ "$lines" = 0 ] || [ $n -lt "$lines" ]; do
+	echo "$fixed $(cat in_accel_x_raw in_accel_y_raw in_accel_z_raw \
+		"$light/in_illuminance_raw" "$light/in_proximity_raw" | tr '\n' ' ')"
+	n=$((n + 1))
+	usleep 200000
+done | awk '
+function abs(v) { return v < 0 ? -v : v }
+{
+	# 1-9 mounting, 10 and 11 scales, 12 what counts as near, 13-17 readings
+	x = ($1 * $13 + $2 * $14 + $3 * $15) * $10
+	y = ($4 * $13 + $5 * $14 + $6 * $15) * $10
+	z = ($7 * $13 + $8 * $14 + $9 * $15) * $10
+	if (abs(z) > abs(x) && abs(z) > abs(y)) held = z > 0 ? "lying, screen up" : "lying, screen down"
+	else if (abs(x) > abs(y)) held = x > 0 ? "left edge down" : "right edge down"
+	else held = y > 0 ? "upright" : "top edge down"
+	near = ($17 > $12) ? "NEAR" : "far"
+	printf "x %6.2f  y %6.2f  z %6.2f  total %5.2f m/s2  %-18s  light %5d lux  proximity %5d %s\n",
+		x, y, z, sqrt(x * x + y * y + z * z), held, $16 * $11, $17, near
+	fflush()
+}'

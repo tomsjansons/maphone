@@ -150,6 +150,30 @@ the laptop is probably blocking forwarded traffic.
   moved up by its position in the line modulo 10, within the 91 characters from space on.
   The 117 and 100 are also the first two built into the stock kernel.
 
+## Movement, light and proximity
+On I2C bus 2 (pins 60 and 63). Run `sensors` on the phone to watch them live.
+
+| | Accelerometer | Light and proximity |
+|---|---|---|
+| Chip | QMA6981, ID `0xb0` | STK3311-X, ID `0x12`, version `0xc3` |
+| Address | `0x12` | `0x48` |
+| Interrupt | None | External interrupt 6, pin 6, active low, for proximity only |
+| Driver | `qma6981`, ours | `stk3310` |
+
+- Android can also drive an STK8BAxx accelerometer (`0x18`) and an EPL259x light sensor
+  (`0x49`). Neither answers on this phone.
+- Android switches no supply for them. Neither do we.
+- **Axes**, after `in_accel_mount_matrix`, as in Android: a side that points up reads
+  +9.8 m/s². X is the right edge, Y the top, Z the screen.
+- The accelerometer stays at ±4 g, as in Android: steps of 0.08 m/s².
+- **Light:** Android's table gives 1.1 lux per step, eleven times the bare chip, because of
+  the dark glass. Not checked with a light meter.
+- **Proximity:** 5 or 6 with nothing near. Android calls 70 above the resting value "near"
+  and 20 above it "far again". Its last settings were still in the chip: 70 and 20.
+- The light chip keeps its settings through restarts. Proximity interrupts need
+  `events/in_proximity_thresh_rising_value` and `..._falling_value` set first. The names are
+  under `/sys/bus/iio/devices`; find the device by its `name`, the numbers can change.
+
 ## Clock
 In the power chip, registers `0x8000` to `0x803e` behind the PMIC wrapper. Keeps running
 through restarts.

@@ -18,6 +18,9 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Vibrator | Accepts commands; the supply is set to 1.2 V, so it may be weak |
 | Memory | 512 of 2048 MB used, on purpose |
 | Processor temperature | Works, calibrated: 37 °C idle, 50 °C after 90 seconds of full load. `/sys/class/thermal/thermal_zone0/temp`, in thousandths |
+| Accelerometer | Works: 10.0 m/s² at rest, notices the vibrator. Gravity points the right way for the one position tried |
+| Light | Works: 5 to 23 lux, following the brightness of a monitor in front of it |
+| Proximity | Steady 5 to 6 with nothing near, interrupt works. Covering it not tried |
 | Clock | Works: sets the system's time at start, keeps time through restarts, no measurable drift in 4 minutes. UTC, same year numbering as Android |
 | Alarm | Works while running. Switching the phone on with it not tried |
 | Coming back after a crash | Works: a watchdog restart returns to our system instead of Android, see [device.md](device.md#getting-into-each-mode) |

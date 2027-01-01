@@ -300,3 +300,26 @@
   - Emulator tests repeated with the final RAM disk; both pass.
   - The laptop's Wi-Fi was moving between two access points around the time it dropped, so
     that may have nothing to do with the phone.
+
+### Accelerometer, light and proximity on Linux 7.4
+- Found the sensors in the device tree overlay in `odmdtbo`, which nobody had looked at
+  yet. Read the addresses it lists: a QMA6981 and an STK3311-X answer.
+- Linux has no driver for the QMA6981 or its relatives, so wrote a small one from the
+  datasheet and the stock kernel. The stock kernel also writes `0x6d` to register `0x71`,
+  which the datasheet doesn't mention. It made no difference to the readings, so left it out.
+- The phone stands on its right long edge in front of the webcam, top to the viewer's right.
+  Measured, in 100 readings over 10 seconds: x -9.98, y 0.22, z 1.16, total 10.05 m/s²
+  (9.95 to 10.11). So X and Z point the right way. Y was close to 0 and is only known from
+  Android's setting. The total is 2.5% high; the datasheet allows 5% in the gain alone.
+- With the vibrator on, Z varied ten times as much as at rest (0.25 against 0.02 m/s²).
+- Light: 16.5 lux. Setting the external monitor to 0 and 100% gave 5 and 15 to 23 lux, three
+  times in a row. The phone's own screen and the laptop's built-in one made no difference.
+- `stk3310` now corrects for the glass. It also takes the interrupt's trigger from the device
+  tree: it waited for an edge, which can't come if the chip raised its interrupt before the
+  driver started.
+- Proximity interrupt, by moving the thresholds around the resting value: one interrupt per
+  crossing, none in between. An interrupt raised while no driver was there is handled when
+  the driver starts.
+- 4000 readings in 3 seconds: no bus errors, no odd values. Both emulator tests pass.
+- The kernel grew by 4 KB to 1682 KB.
+- The finished image is on the phone.

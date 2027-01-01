@@ -1,0 +1,57 @@
+/* Accelerometer, and light and proximity sensor. Needs clocks.dtsi and pinctrl.dtsi.
+ *
+ * From the stock overlay in odmdtbo. That also lists an STK8BAxx accelerometer at 0x18
+ * and an EPL259x light sensor at 0x49; neither answers on this phone. Android switches
+ * no supply for these chips, so there is none here. */
+&pio {
+	i2c2_pins: i2c2-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(60) | 1)>, <(MTK_PIN_NO(63) | 1)>;
+		};
+	};
+
+	proximity_pins: proximity-pins {
+		pins-interrupt {
+			pinmux = <(MTK_PIN_NO(6) | 6)>;
+			bias-pull-up;
+		};
+	};
+};
+
+/ {
+	i2c@1100b000 {
+		compatible = "mediatek,mt6580-i2c";
+		reg = <0x1100b000 0x1000>, <0x11000280 0x80>;
+		interrupts = <GIC_SPI 42 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&topckgen CLK_TOP_I2C2>, <&topckgen CLK_TOP_APDMA>;
+		clock-names = "main", "dma";
+		clock-div = <10>;
+		clock-frequency = <400000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c2_pins>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* No interrupt: Android polls it too. */
+		accelerometer@12 {
+			compatible = "qstcorp,qma6981";
+			reg = <0x12>;
+			/* Android's "direction 2": x and y are the other way round */
+			mount-matrix = "-1", "0", "0",
+				       "0", "-1", "0",
+				       "0", "0", "1";
+		};
+
+		light-sensor@48 {
+			compatible = "sensortek,stk3311", "sensortek,stk3310";
+			reg = <0x48>;
+			interrupts-extended = <&pio 6 IRQ_TYPE_LEVEL_LOW>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&proximity_pins>;
+			/* What Android measured with nothing near, plus 70 */
+			proximity-near-level = <70>;
+			/* Android's table gives 1.1 lux a step, the bare chip 0.1 */
+			sensortek,glass-attenuation = <11>;
+		};
+	};
+};

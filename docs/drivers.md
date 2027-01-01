@@ -63,6 +63,7 @@ All under `/home/toms/dev/maphone/build`, on this laptop only:
 |---|---|
 | `k/ref-3.18.79` | Vendor kernel for the same chip. Best source for registers. Built for another board |
 | `stock/a30.dts` | This phone's own device tree, decompiled |
+| `../backup/a30/full/odmdtbo.bin` | The rest of the device tree: sensors, touch, cameras, pins. The bootloader adds it to `a30.dts`. Skip 1024 bytes, then `dtc -I dtb -O dts` |
 | `stock/vmlinux.raw` | This phone's stock kernel, load address `0xc0008000`, ARM code (not Thumb) |
 | `stock/vendor-init` | Vendor start-up scripts |
 | `lk/` | Bootloader disassembly helpers, load address `0x81e00000` |
@@ -122,3 +123,11 @@ Steps that need hands on the phone. Nothing else waits for these.
 - **Power off:** unplug USB, run `poweroff`, and see that the phone stays off.
 - **Internet through the laptop:** try the commands in
   [device.md](device.md#network-over-usb). They need sudo.
+- **Movement, light and proximity:** open a shell on the phone
+  (`nc -t 10.213.77.1 23`) and run `sensors`. It shows a new line five times a second;
+  Ctrl+C stops it.
+  - Hold the phone upright, then on its left edge, then upside down, then flat with the
+    screen up and with it down. The words must match, with about 9.8 on that axis.
+  - Shine a lamp on the top of the screen: the light value must rise a lot.
+  - Put a finger on the glass next to the earpiece: "far" must become "NEAR". Note the
+    highest number, and the distance at which it changes.

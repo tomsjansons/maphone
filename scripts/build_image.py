@@ -108,7 +108,8 @@ def build_ramdisk():
     source = ROOT / "rootfs"
     for path in sorted(p for p in source.rglob("*") if p.is_file()):
         name = str(path.relative_to(source))
-        entries.append((name, program if name == "init" else plain, (0, 0), path.read_bytes()))
+        mode = program if name == "init" or name.startswith("bin/") else plain
+        entries.append((name, mode, (0, 0), path.read_bytes()))
     for name in ("tap", "usb_login"):  # from src/; init starts them if they are there
         if (BUILD / name).exists():
             entries.append((f"bin/{name}", program, (0, 0), (BUILD / name).read_bytes()))

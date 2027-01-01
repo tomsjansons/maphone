@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 04:44:37 +0200
+Subject: [PATCH] iio: light: stk3310: correct for the glass in front of the
+ sensor
+
+The scale was for a bare chip. Behind a phone's dark glass the illuminance
+came out much too low. Let the device tree say by how much.
+---
+ .../bindings/iio/light/stk33xx.yaml           |  9 ++++
+ drivers/iio/light/stk3310.c                   | 45 ++++++++++++++++---
+ 2 files changed, 49 insertions(+), 5 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/iio/light/stk33xx.yaml b/Documentation/devicetree/bindings/iio/light/stk33xx.yaml
+index f655a57..b3479a9 100644
+--- a/Documentation/devicetree/bindings/iio/light/stk33xx.yaml
++++ b/Documentation/devicetree/bindings/iio/light/stk33xx.yaml
+@@ -37,6 +37,15 @@ properties:
+ 
+   proximity-near-level: true
+ 
++  sensortek,glass-attenuation:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    minimum: 1
++    maximum: 100
++    default: 1
++    description:
++      How many times darker it is behind the glass in front of the sensor than
++      outside. Illuminance is reported as it is outside.
++
+ required:
+   - compatible
+   - reg
+diff --git a/drivers/iio/light/stk3310.c b/drivers/iio/light/stk3310.c
+index 0a16e32..a2e5713 100644
+--- a/drivers/iio/light/stk3310.c
++++ b/drivers/iio/light/stk3310.c
+@@ -21,6 +21,7 @@
+ #include <linux/sprintf.h>
+ #include <linux/sysfs.h>
+ #include <linux/types.h>
++#include <linux/units.h>
+ 
+ #include <linux/iio/events.h>
+ #include <linux/iio/iio.h>
+@@ -137,6 +138,7 @@ static const int stk3310_it_table[][2] = {
+ struct stk3310_data {
+ 	struct i2c_client *client;
+ 	struct mutex lock;
++	int als_scale[4][2];	/* stk3310_scale_table, seen from outside the glass */
+ 	u64 timestamp;
+ 	struct regmap *regmap;
+ 	struct regmap_field *reg_state;
+@@ -266,7 +268,21 @@ static const struct stk3310_chip_info stk36c61_chip_info = {
+ 	.num_channels = ARRAY_SIZE(stk36c61_channels),
+ };
+ 
+-static IIO_CONST_ATTR(in_illuminance_scale_available, STK3310_SCALE_AVAILABLE);
++static ssize_t in_illuminance_scale_available_show(struct device *dev,
++						   struct device_attribute *attr,
++						   char *buf)
++{
++	struct stk3310_data *data = iio_priv(dev_to_iio_dev(dev));
++	int len = 0;
++
++	for (int i = 0; i < ARRAY_SIZE(data->als_scale); i++)
++		len += sysfs_emit_at(buf, len, "%d.%06d%c", data->als_scale[i][0],
++				     data->als_scale[i][1],
++				     i == ARRAY_SIZE(data->als_scale) - 1 ? '\n' : ' ');
++
++	return len;
++}
++static IIO_DEVICE_ATTR_RO(in_illuminance_scale_available, 0);
+ 
+ static IIO_CONST_ATTR(in_proximity_scale_available, STK3310_SCALE_AVAILABLE);
+ 
+@@ -277,7 +293,7 @@ static IIO_CONST_ATTR(in_proximity_integration_time_available,
+ 		      STK3310_IT_AVAILABLE);
+ 
+ static struct attribute *stk3310_attributes[] = {
+-	&iio_const_attr_in_illuminance_scale_available.dev_attr.attr,
++	&iio_dev_attr_in_illuminance_scale_available.dev_attr.attr,
+ 	&iio_const_attr_in_proximity_scale_available.dev_attr.attr,
+ 	&iio_const_attr_in_illuminance_integration_time_available.dev_attr.attr,
+ 	&iio_const_attr_in_proximity_integration_time_available.dev_attr.attr,
+@@ -479,8 +495,13 @@ static int stk3310_read_raw(struct iio_dev *indio_dev,
+ 		if (ret < 0)
+ 			return ret;
+ 
+-		*val = stk3310_scale_table[index][0];
+-		*val2 = stk3310_scale_table[index][1];
++		if (chan->type == IIO_LIGHT) {
++			*val = data->als_scale[index][0];
++			*val2 = data->als_scale[index][1];
++		} else {
++			*val = stk3310_scale_table[index][0];
++			*val2 = stk3310_scale_table[index][1];
++		}
+ 		return IIO_VAL_INT_PLUS_MICRO;
+ 	}
+ 
+@@ -518,7 +539,8 @@ static int stk3310_write_raw(struct iio_dev *indio_dev,
+ 		return ret;
+ 
+ 	case IIO_CHAN_INFO_SCALE:
+-		index = stk3310_get_index(stk3310_scale_table,
++		index = stk3310_get_index(chan->type == IIO_LIGHT ?
++					  data->als_scale : stk3310_scale_table,
+ 					  ARRAY_SIZE(stk3310_scale_table),
+ 					  val, val2);
+ 		if (index < 0)
+@@ -730,6 +752,7 @@ static int stk3310_probe(struct i2c_client *client)
+ 	int ret;
+ 	struct iio_dev *indio_dev;
+ 	struct stk3310_data *data;
++	u32 attenuation = 1;
+ 
+ 	chip_info = i2c_get_match_data(client);
+ 	if (!chip_info)
+@@ -746,6 +769,18 @@ static int stk3310_probe(struct i2c_client *client)
+ 	device_property_read_u32(&client->dev, "proximity-near-level",
+ 				 &data->ps_near_level);
+ 
++	device_property_read_u32(&client->dev, "sensortek,glass-attenuation",
++				 &attenuation);
++	if (!attenuation || attenuation > 100)
++		return dev_err_probe(dev, -EINVAL, "bad glass attenuation\n");
++	for (int i = 0; i < ARRAY_SIZE(data->als_scale); i++) {
++		u32 micro = (stk3310_scale_table[i][0] * MICRO +
++			     stk3310_scale_table[i][1]) * attenuation;
++
++		data->als_scale[i][0] = micro / MICRO;
++		data->als_scale[i][1] = micro % MICRO;
++	}
++
+ 	mutex_init(&data->lock);
+ 
+ 	ret = stk3310_regmap_init(data);

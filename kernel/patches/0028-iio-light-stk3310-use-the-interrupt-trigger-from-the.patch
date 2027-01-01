@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 04:44:37 +0200
+Subject: [PATCH] iio: light: stk3310: use the interrupt trigger from the
+ device tree
+
+The chip holds its line low until the driver clears the flag. If that happened
+before the driver started, such as across a warm restart, a falling edge never
+comes again. Keep the falling edge where no trigger is described.
+---
+ drivers/iio/light/stk3310.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/iio/light/stk3310.c b/drivers/iio/light/stk3310.c
+index a2e5713..cab78b2 100644
+--- a/drivers/iio/light/stk3310.c
++++ b/drivers/iio/light/stk3310.c
+@@ -13,6 +13,7 @@
+ #include <linux/err.h>
+ #include <linux/i2c.h>
+ #include <linux/interrupt.h>
++#include <linux/irq.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/pm.h>
+@@ -798,11 +799,17 @@ static int stk3310_probe(struct i2c_client *client)
+ 		return ret;
+ 
+ 	if (client->irq > 0) {
++		/*
++		 * The line stays low until the flag is cleared, and the chip may
++		 * have raised it before we were here. Then no edge ever comes.
++		 */
++		unsigned long irq_trigger = irq_get_trigger_type(client->irq) ?:
++					    IRQF_TRIGGER_FALLING;
++
+ 		ret = devm_request_threaded_irq(&client->dev, client->irq,
+ 						stk3310_irq_handler,
+ 						stk3310_irq_event_handler,
+-						IRQF_TRIGGER_FALLING |
+-						IRQF_ONESHOT,
++						irq_trigger | IRQF_ONESHOT,
+ 						"stk3310_event", indio_dev);
+ 		if (ret)
+ 			goto err_standby;
