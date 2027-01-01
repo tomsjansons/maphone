@@ -16,8 +16,8 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  drivers/mmc/host/Kconfig        |   1 +
  drivers/mmc/host/mtk-sd-guard.h | 228 +++++++++++++++++++++++
- drivers/mmc/host/mtk-sd.c       | 316 +++++++++++++++++++++++++-------
- 3 files changed, 475 insertions(+), 70 deletions(-)
+ drivers/mmc/host/mtk-sd.c       | 317 +++++++++++++++++++++++++-------
+ 3 files changed, 475 insertions(+), 71 deletions(-)
  create mode 100644 drivers/mmc/host/mtk-sd-guard.h
 
 diff --git a/drivers/mmc/host/Kconfig b/drivers/mmc/host/Kconfig
@@ -267,7 +267,7 @@ index 0000000..c88799a
 +
 +#endif
 diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
-index c567d69..0a260d1 100644
+index b8097c4..0a260d1 100644
 --- a/drivers/mmc/host/mtk-sd.c
 +++ b/drivers/mmc/host/mtk-sd.c
 @@ -7,7 +7,9 @@
@@ -560,7 +560,7 @@ index c567d69..0a260d1 100644
  	writel(rawcmd, host->base + SDC_CMD);
  }
  
-@@ -1526,74 +1734,17 @@ static void msdc_cmd_next(struct msdc_host *host,
+@@ -1526,75 +1734,17 @@ static void msdc_cmd_next(struct msdc_host *host,
  		msdc_start_data(host, cmd, cmd->data);
  }
  
@@ -597,6 +597,7 @@ index c567d69..0a260d1 100644
 -	case MMC_READ_SINGLE_BLOCK:
 -	case MMC_READ_MULTIPLE_BLOCK:
 -	case MMC_SET_BLOCK_COUNT:
+-	case MMC_SLEEP_AWAKE:	/* for system suspend; it only saves power */
 -		return true;
 -	case MMC_SWITCH:
 -		if (((cmd->arg >> 24) & 0x3) != MMC_SWITCH_MODE_WRITE_BYTE)
@@ -642,7 +643,7 @@ index c567d69..0a260d1 100644
  		mmc_request_done(mmc, mrq);
  		return;
  	}
-@@ -2235,6 +2386,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
+@@ -2236,6 +2386,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
  	int ret;
  
  	msdc_set_buswidth(host, ios->bus_width);
@@ -651,7 +652,7 @@ index c567d69..0a260d1 100644
  
  	/* Suspend/Resume will do power off/on */
  	switch (ios->power_mode) {
-@@ -2790,6 +2943,7 @@ static void msdc_hw_reset(struct mmc_host *mmc)
+@@ -2791,6 +2943,7 @@ static void msdc_hw_reset(struct mmc_host *mmc)
  {
  	struct msdc_host *host = mmc_priv(mmc);
  
@@ -659,7 +660,7 @@ index c567d69..0a260d1 100644
  	sdr_set_bits(host->base + EMMC_IOCON, 1);
  	udelay(10); /* 10us is enough */
  	sdr_clr_bits(host->base + EMMC_IOCON, 1);
-@@ -2951,7 +3105,9 @@ static void msdc_cqe_post_disable(struct mmc_host *mmc)
+@@ -2952,7 +3105,9 @@ static void msdc_cqe_post_disable(struct mmc_host *mmc)
  	cqhci_writel(cq_host, reg, CQHCI_CFG);
  }
  
@@ -670,7 +671,7 @@ index c567d69..0a260d1 100644
  static void msdc_init_card(struct mmc_host *mmc, struct mmc_card *card)
  {
  	struct msdc_host *host = mmc_priv(mmc);
-@@ -2968,6 +3124,7 @@ static const struct mmc_host_ops mt_msdc_ops = {
+@@ -2969,6 +3124,7 @@ static const struct mmc_host_ops mt_msdc_ops = {
  	.get_ro = mmc_gpio_get_ro,
  	.get_cd = msdc_get_cd,
  	.init_card = msdc_init_card,
@@ -678,7 +679,7 @@ index c567d69..0a260d1 100644
  	.hs400_enhanced_strobe = msdc_hs400_enhanced_strobe,
  	.enable_sdio_irq = msdc_enable_sdio_irq,
  	.ack_sdio_irq = msdc_ack_sdio_irq,
-@@ -3095,6 +3252,23 @@ static bool msdc_may_write(struct msdc_host *host, const struct resource *res)
+@@ -3096,6 +3252,23 @@ static bool msdc_may_write(struct msdc_host *host, const struct resource *res)
  	       !(mmc->caps & MMC_CAP_NONREMOVABLE) && (mmc->caps2 & MMC_CAP2_NO_MMC);
  }
  
@@ -702,7 +703,7 @@ index c567d69..0a260d1 100644
  static int msdc_drv_probe(struct platform_device *pdev)
  {
  	struct mmc_host *mmc;
-@@ -3201,6 +3375,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
+@@ -3202,6 +3375,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
  	}
  
  	host->dev = &pdev->dev;
@@ -710,7 +711,7 @@ index c567d69..0a260d1 100644
  	host->src_clk_freq = clk_get_rate(host->src_clk);
  	/* Set host parameters to mmc */
  	mmc->ops = &mt_msdc_ops;
-@@ -3523,6 +3698,7 @@ static struct platform_driver mt_msdc_driver = {
+@@ -3524,6 +3698,7 @@ static struct platform_driver mt_msdc_driver = {
  	.remove = msdc_drv_remove,
  	.driver = {
  		.name = "mtk-msdc",
