@@ -162,8 +162,11 @@ system: 2016 MB in `free`; Android: 1969 MB.
   6 MB for the kernel and its tables.
 - **The last 4 KB:** with memory up to exactly 4 GB, Linux 7.4 rounds an address up to 0,
   frees memory from there and crashes before it can log anything.
-- **DMA:** USB, storage and I2C reach all of it. 1400 MB from storage and 400 MB over the
-  network, both in memory together, arrived intact.
+- **DMA:** USB and storage reach all of it: 1400 MB from storage and 400 MB over the
+  network, both in memory together, arrived intact. I2C should too, by its 32-bit addresses.
+- **The two extra pictures:** if the display never signals the end of a frame, the launcher
+  leaves them on. Then the screen would show whatever else is in that memory. Only
+  reading, so nothing gets damaged. Never seen.
 
 `/proc/iomem`, memory only:
 

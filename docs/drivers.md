@@ -13,8 +13,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 2 | Clock that survives a restart (RTC in the power chip) | done |
 | 3 | USB networking to the laptop | done |
 | 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | done |
-| 5 | All 2 GB of memory | working |
-| 6 | Touch through its interrupt instead of polling | |
+| 5 | All 2 GB of memory | done |
+| 6 | Touch through its interrupt instead of polling | working |
 | 7 | Flashlight | |
 | 8 | SD card slot | |
 | 9 | Processor speed control and idle | |

@@ -100,7 +100,8 @@ they differ. It never throws away your work. Never commit our patches inside
 `kernel/linux`: other clones could not download that commit.
 
 **The memory test.** Fills all memory a program can get, on four cores, in about a minute,
-and stops at 80 °C. It lists the addresses it used; the gaps are in use by others.
+and stops at 80 °C. It lists the addresses it used; the gaps are in use by others. The log
+is complete when the test is over.
 
 ```sh
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 -s -Wall -Wextra -o build/memtest src/memtest.c
