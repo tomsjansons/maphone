@@ -33,8 +33,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 18 | Writing to internal storage, `userdata` only | working. Approved |
 | 19 | Vibrator strength | working, together with 13. Android's voltage is approved |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
-| 21 | A terminal and keyboard on the screen | after 15, 18 and 13 |
-| 22 | A full Linux (packages, users) on `userdata`, started from our RAM disk | after 18 |
+| 21 | A terminal and keyboard on the screen | hold: maphOS would replace it, see [its task 10](../roadmap/10-on-the-a30.md) |
+| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | after 18 |
 | 23 | No way back into Android by accident: our system in `boot` too | after 22 |
 | 24 | Battery: "full" shows about 84%. Charging ends below 200 mA at 4.18 V, and the scale goes to 4.2 V at rest | small, any time |
 
