@@ -1,21 +1,22 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 20:13:35 +0200
+Date: Fri, 1 Jan 2027 21:37:47 +0200
 Subject: [PATCH] clk: mediatek: mt6580: use slow clocks in suspend to idle
 
 Nothing needs fast buses then, but they kept running at 125 and 300 MHz,
 with all PLLs on. Use the 26 MHz crystal for the buses and the processor,
-and switch ARMPLL and UNIVPLL off. That saves 4.5 mA on a Blackview A30.
+and switch ARMPLL and UNIVPLL off, in the order the vendor's kernel has for
+it. The way to the PMIC must not depend on UNIVPLL meanwhile. That saves 4.5 mA on a Blackview A30.
 
 Switching MAINPLL off too makes no difference.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- drivers/clk/mediatek/clk-mt6580.c | 86 +++++++++++++++++++++++++++++++
- 1 file changed, 86 insertions(+)
+ drivers/clk/mediatek/clk-mt6580.c | 107 ++++++++++++++++++++++++++++++
+ 1 file changed, 107 insertions(+)
 
 diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
-index b9c8efd..3c1f905 100644
+index b9c8efd..b7ccb34 100644
 --- a/drivers/clk/mediatek/clk-mt6580.c
 +++ b/drivers/clk/mediatek/clk-mt6580.c
 @@ -18,6 +18,7 @@
@@ -64,7 +65,7 @@ index b9c8efd..3c1f905 100644
  	return mtk_clk_simple_probe(pdev);
  }
  
-@@ -549,6 +561,77 @@ static const struct clk_ops mt6580_cpu_ops = {
+@@ -549,6 +561,98 @@ static const struct clk_ops mt6580_cpu_ops = {
  	.set_rate	= mt6580_cpu_set_rate,
  };
  
@@ -75,10 +76,14 @@ index b9c8efd..3c1f905 100644
 + * first that wakes. MAINPLL stays on: switching it off as well saves nothing.
 + *
 + * Everything that works during suspend to idle must not use UNIVPLL: see its children
-+ * above before adding something, like a radio that wakes the system.
++ * above before adding something, like a radio that wakes the system. The eMMC and USB
++ * are on it, but their drivers have stopped their clocks. The way to the power chip has
++ * to work, for the wake interrupts.
 + */
 +#define AXI_MUX			GENMASK(7, 4)
 +#define  AXI_MUX_26M		1
++#define PMICSPI_MUX		GENMASK(25, 24)
++#define  PMICSPI_MUX_26M	3
 +#define CLK_MUX_SEL1		0x4
 +#define  SMI_MUX		GENMASK(19, 16)
 +#define  SMI_MUX_26M		0
@@ -86,6 +91,10 @@ index b9c8efd..3c1f905 100644
 +#define ARMPLL_CON0		0x100
 +#define UNIVPLL_CON0		0x140
 +#define  PLL_EN			BIT(0)
++#define  PLL_RST_BAR		BIT(27)
++#define UNIVPLL_PWR		0x150
++#define  PLL_PWR_ON		BIT(0)
++#define  PLL_ISO_EN		BIT(1)
 +
 +static struct {
 +	u32 mux0, mux1;
@@ -107,13 +116,18 @@ index b9c8efd..3c1f905 100644
 +	regmap_read(mt6580_topck, CLK_MUX_SEL1, &mt6580_s2idle.mux1);
 +	regmap_update_bits(mt6580_topck, CLK_MUX_SEL1, SMI_MUX,
 +			   FIELD_PREP(SMI_MUX, SMI_MUX_26M));
-+	regmap_update_bits(mt6580_topck, CLK_MUX_SEL0, AXI_MUX,
-+			   FIELD_PREP(AXI_MUX, AXI_MUX_26M));
++	regmap_update_bits(mt6580_topck, CLK_MUX_SEL0, AXI_MUX | PMICSPI_MUX,
++			   FIELD_PREP(AXI_MUX, AXI_MUX_26M) |
++			   FIELD_PREP(PMICSPI_MUX, PMICSPI_MUX_26M));
 +	regmap_update_bits(mt6580_infra, TOP_CKMUXSEL, CPU_MUX,
 +			   FIELD_PREP(CPU_MUX, CPU_MUX_26M));
 +	udelay(20);
 +	regmap_clear_bits(mt6580_apmixed, ARMPLL_CON0, PLL_EN);
++
++	regmap_clear_bits(mt6580_apmixed, UNIVPLL_CON0, PLL_RST_BAR);
 +	regmap_clear_bits(mt6580_apmixed, UNIVPLL_CON0, PLL_EN);
++	regmap_set_bits(mt6580_apmixed, UNIVPLL_PWR, PLL_ISO_EN);
++	regmap_clear_bits(mt6580_apmixed, UNIVPLL_PWR, PLL_PWR_ON);
 +	mt6580_s2idle.slow = true;
 +
 +	return 0;
@@ -124,12 +138,20 @@ index b9c8efd..3c1f905 100644
 +	if (!mt6580_s2idle.slow)
 +		return;
 +
++	/* The vendor's steps and, at least, its waiting times */
++	regmap_set_bits(mt6580_apmixed, UNIVPLL_PWR, PLL_PWR_ON);
++	udelay(1);
++	regmap_clear_bits(mt6580_apmixed, UNIVPLL_PWR, PLL_ISO_EN);
++	udelay(1);
 +	regmap_set_bits(mt6580_apmixed, UNIVPLL_CON0, PLL_EN);
 +	regmap_set_bits(mt6580_apmixed, ARMPLL_CON0, PLL_EN);
-+	udelay(50);	/* the vendor waits 20 */
++	udelay(50);
++	regmap_set_bits(mt6580_apmixed, UNIVPLL_CON0, PLL_RST_BAR);
++
 +	regmap_update_bits(mt6580_infra, TOP_CKMUXSEL, CPU_MUX,
 +			   FIELD_PREP(CPU_MUX, CPU_MUX_ARMPLL));
-+	regmap_update_bits(mt6580_topck, CLK_MUX_SEL0, AXI_MUX, mt6580_s2idle.mux0);
++	regmap_update_bits(mt6580_topck, CLK_MUX_SEL0, AXI_MUX | PMICSPI_MUX,
++			   mt6580_s2idle.mux0);
 +	regmap_update_bits(mt6580_topck, CLK_MUX_SEL1, SMI_MUX, mt6580_s2idle.mux1);
 +	mt6580_s2idle.slow = false;
 +}
@@ -142,7 +164,7 @@ index b9c8efd..3c1f905 100644
  static int clk_mt6580_infracfg_probe(struct platform_device *pdev)
  {
  	struct device *dev = &pdev->dev;
-@@ -598,6 +681,9 @@ static int clk_mt6580_infracfg_probe(struct platform_device *pdev)
+@@ -598,6 +702,9 @@ static int clk_mt6580_infracfg_probe(struct platform_device *pdev)
  
  	clk_data->hws[CLK_INFRA_CPU] = &cpu->hw;
  

@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 21:37:44 +0200
+Subject: [PATCH] power: supply: mt6350-charger: show only complete
+ measurements
+
+User space could read the values while the work was changing them, and get
+the status of one round with the voltage of another. Give it a copy that
+changes as a whole, under a lock that is never held during I/O.
+
+Show a change at once: that the battery is full or the cable gone was only
+said when the next round began.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/power/supply/mt6350-charger.c | 102 ++++++++++++++++++--------
+ 1 file changed, 72 insertions(+), 30 deletions(-)
+
+diff --git a/drivers/power/supply/mt6350-charger.c b/drivers/power/supply/mt6350-charger.c
+index 43f2547..b3346b5 100644
+--- a/drivers/power/supply/mt6350-charger.c
++++ b/drivers/power/supply/mt6350-charger.c
+@@ -18,11 +18,13 @@
+  */
+ 
+ #include <linux/bitfield.h>
++#include <linux/cleanup.h>
+ #include <linux/devm-helpers.h>
+ #include <linux/iio/consumer.h>
+ #include <linux/interrupt.h>
+ #include <linux/math64.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_wakeup.h>
+ #include <linux/power_supply.h>
+@@ -131,6 +133,11 @@ static const struct point capacity_table[] = {
+ 	{ 3380, 0 },
+ };
+ 
++struct mt6350_state {
++	int status;
++	int battery_mv, current_ma, temp;
++};
++
+ struct mt6350_charger {
+ 	struct device *dev;
+ 	struct regmap *regmap;
+@@ -150,9 +157,13 @@ struct mt6350_charger {
+ 	int same_rounds;
+ 	bool adc_frozen;
+ 
+-	/* For the power supply class */
+-	int status;
+-	int battery_mv, current_ma, temp, usb_mv;
++	/* Only for the work */
++	struct mt6350_state now;
++	int usb_mv;
++
++	/* For the power supply class: what the work has last found out, all from one time */
++	struct mutex shown_lock;
++	struct mt6350_state shown;
+ };
+ 
+ /* Both tables fall in x. */
+@@ -273,18 +284,18 @@ static bool check_full(struct mt6350_charger *chr)
+ 
+ 	if (iio_read_channel_processed_scale(chr->adc[ADC_BATTERY], &battery_uv, 1000) < 0 ||
+ 	    iio_read_channel_processed_scale(chr->adc[ADC_SENSE], &sense_uv, 1000) < 0) {
+-		chr->current_ma = 0;
++		chr->now.current_ma = 0;
+ 		return false;	/* the next check of the battery stops charging */
+ 	}
+ 
+ 	check_adc(chr, battery_uv);
+ 
+ 	battery_mv = battery_uv / 1000;
+-	chr->current_ma = (sense_uv - battery_uv) / SENSE_MILLIOHM;
++	chr->now.current_ma = (sense_uv - battery_uv) / SENSE_MILLIOHM;
+ 
+ 	if (battery_mv >= FULL_MV) {
+ 		chr->near_full_rounds++;
+-		if (chr->current_ma <= FULL_MA)
++		if (chr->now.current_ma <= FULL_MA)
+ 			chr->low_current_rounds++;
+ 		else
+ 			chr->low_current_rounds = 0;
+@@ -319,12 +330,12 @@ static int check_battery(struct mt6350_charger *chr)
+ 		chr->same_rounds = 0;
+ 	}
+ 	chr->rest_uv = battery_uv;
+-	chr->battery_mv = battery_uv / 1000;
++	chr->now.battery_mv = battery_uv / 1000;
+ 
+-	chr->temp = mv_to_temp(temp_mv);
++	chr->now.temp = mv_to_temp(temp_mv);
+ 	chr->usb_mv = usb_mv * (330 + 39) / 39;		/* voltage divider */
+-	chr->temp_bad = chr->temp < TEMP_MIN + slack ||
+-			chr->temp > TEMP_MAX - slack;
++	chr->temp_bad = chr->now.temp < TEMP_MIN + slack ||
++			chr->now.temp > TEMP_MAX - slack;
+ 
+ 	if (!(con0 & CHRDET)) {
+ 		chr->full = false;
+@@ -336,13 +347,35 @@ static int check_battery(struct mt6350_charger *chr)
+ 	    chr->usb_mv >= USB_MAX_MV)
+ 		return POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 
+-	if (chr->full && chr->battery_mv >= RECHARGE_MV)
++	if (chr->full && chr->now.battery_mv >= RECHARGE_MV)
+ 		return POWER_SUPPLY_STATUS_FULL;
+ 
+ 	chr->full = false;
+ 	return POWER_SUPPLY_STATUS_CHARGING;
+ }
+ 
++/* Nothing slow under the lock, and nothing that could ask for the properties again. */
++static void show(struct mt6350_charger *chr, int status)
++{
++	bool changed;
++
++	chr->now.status = status;
++	if (status != POWER_SUPPLY_STATUS_CHARGING)
++		chr->now.current_ma = 0;
++
++	scoped_guard(mutex, &chr->shown_lock) {
++		changed = chr->shown.status != status;
++		chr->shown = chr->now;
++	}
++
++	if (!changed)
++		return;
++
++	dev_info(chr->dev, "%s: battery %d mV, %d degrees, USB %d mV\n",
++		 status_names[status], chr->now.battery_mv, chr->now.temp / 10, chr->usb_mv);
++	power_supply_changed(chr->psy);
++}
++
+ static void mt6350_charger_work(struct work_struct *work)
+ {
+ 	struct mt6350_charger *chr =
+@@ -356,29 +389,30 @@ static void mt6350_charger_work(struct work_struct *work)
+ 			start_charging(chr);
+ 		} else {
+ 			stop_charging(chr);
+-			chr->current_ma = 0;
+ 			chr->low_current_rounds = 0;
+ 			chr->near_full_rounds = 0;
+ 			chr->total_rounds = 0;
+ 		}
+-
+-		if (status != chr->status) {
+-			dev_info(chr->dev, "%s: battery %d mV, %d degrees, USB %d mV\n",
+-				 status_names[status], chr->battery_mv,
+-				 chr->temp / 10, chr->usb_mv);
+-			chr->status = status;
+-			power_supply_changed(chr->psy);
+-		}
++		show(chr, status);
+ 	} else if (chr->charging) {
+-		if (regmap_read(chr->regmap, CHR_CON0, &con0) ||
+-		    !(con0 & CHRDET) || (con0 & VCDT_HV_DET)) {
++		if (regmap_read(chr->regmap, CHR_CON0, &con0)) {
++			stop_charging(chr);
++			show(chr, POWER_SUPPLY_STATUS_UNKNOWN);
++		} else if (!(con0 & CHRDET)) {
+ 			stop_charging(chr);
++			show(chr, POWER_SUPPLY_STATUS_DISCHARGING);
++		} else if (con0 & VCDT_HV_DET) {
++			stop_charging(chr);
++			show(chr, POWER_SUPPLY_STATUS_NOT_CHARGING);
+ 		} else if (chr->second == ROUND_S - 1) {
+ 			if (!(con0 & CHR_EN))
+ 				dev_warn_ratelimited(chr->dev,
+ 						     "the PMIC stopped charging\n");
+ 			chr->full = check_full(chr);
+ 			stop_charging(chr);
++			/* If not full, this is only the pause to measure */
++			show(chr, chr->full ? POWER_SUPPLY_STATUS_FULL :
++					      POWER_SUPPLY_STATUS_CHARGING);
+ 		} else {
+ 			feed_watchdog(chr);
+ 		}
+@@ -414,37 +448,41 @@ static int mt6350_battery_get_property(struct power_supply *psy,
+ 				       union power_supply_propval *value)
+ {
+ 	struct mt6350_charger *chr = power_supply_get_drvdata(psy);
++	struct mt6350_state shown;
+ 	unsigned int con0;
+ 
+-	if (!chr->battery_mv)
++	scoped_guard(mutex, &chr->shown_lock)
++		shown = chr->shown;
++
++	if (!shown.battery_mv)
+ 		return -ENODATA;	/* not measured yet */
+ 
+ 	switch (property) {
+ 	case POWER_SUPPLY_PROP_STATUS:
+-		value->intval = chr->status;
++		value->intval = shown.status;
+ 		/* The rounds may not have noticed yet. Whoever wants to sleep must know. */
+ 		if (regmap_read(chr->regmap, CHR_CON0, &con0))
+ 			return 0;
+ 		if (!(con0 & CHRDET))
+ 			value->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+-		else if (chr->status == POWER_SUPPLY_STATUS_DISCHARGING)
++		else if (shown.status == POWER_SUPPLY_STATUS_DISCHARGING)
+ 			value->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_CAPACITY:
+ 		value->intval = lookup(capacity_table, ARRAY_SIZE(capacity_table),
+-				       chr->battery_mv, 1);
++				       shown.battery_mv, 1);
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+-		value->intval = chr->battery_mv * 1000;
++		value->intval = shown.battery_mv * 1000;
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+ 		/* From the charger. What the phone uses can't be measured. */
+-		if (chr->status != POWER_SUPPLY_STATUS_CHARGING)
++		if (shown.status != POWER_SUPPLY_STATUS_CHARGING)
+ 			return -ENODATA;
+-		value->intval = chr->current_ma * 1000;
++		value->intval = shown.current_ma * 1000;
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_TEMP:
+-		value->intval = chr->temp;
++		value->intval = shown.temp;
+ 		return 0;
+ 	default:
+ 		return -EINVAL;
+@@ -508,6 +546,10 @@ static int mt6350_charger_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 
+ 	chr->dev = dev;
++	ret = devm_mutex_init(dev, &chr->shown_lock);
++	if (ret)
++		return ret;
++
+ 	chr->regmap = dev_get_regmap(dev->parent->parent, NULL);
+ 	if (!chr->regmap)
+ 		return -ENODEV;

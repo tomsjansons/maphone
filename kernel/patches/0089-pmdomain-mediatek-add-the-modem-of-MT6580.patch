@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 20:13:35 +0200
+Date: Fri, 1 Jan 2027 21:37:47 +0200
 Subject: [PATCH] pmdomain: mediatek: add the modem of MT6580
 
 The bootloader leaves it on, which costs about 2 mA. Without a user the

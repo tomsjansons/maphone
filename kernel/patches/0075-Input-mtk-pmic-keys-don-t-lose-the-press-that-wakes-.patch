@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 20:13:32 +0200
+Date: Fri, 1 Jan 2027 21:37:43 +0200
 Subject: [PATCH] Input: mtk-pmic-keys: don't lose the press that wakes the
  system
 
@@ -13,11 +13,11 @@ falling asleep ends that.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- drivers/input/keyboard/mtk-pmic-keys.c | 19 ++++++++++++++++++-
- 1 file changed, 18 insertions(+), 1 deletion(-)
+ drivers/input/keyboard/mtk-pmic-keys.c | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/input/keyboard/mtk-pmic-keys.c b/drivers/input/keyboard/mtk-pmic-keys.c
-index bcde5d4..ece7de6 100644
+index bcde5d4..37e0698 100644
 --- a/drivers/input/keyboard/mtk-pmic-keys.c
 +++ b/drivers/input/keyboard/mtk-pmic-keys.c
 @@ -19,6 +19,7 @@
@@ -36,7 +36,7 @@ index bcde5d4..ece7de6 100644
  };
  
  struct mtk_pmic_keys {
-@@ -226,6 +228,17 @@ static void mtk_pmic_key_report(struct mtk_pmic_keys_info *info)
+@@ -226,6 +228,19 @@ static void mtk_pmic_key_report(struct mtk_pmic_keys_info *info)
  
  	pressed = !key_deb;
  
@@ -49,12 +49,14 @@ index bcde5d4..ece7de6 100644
 +			input_report_key(info->keys->input_dev, info->keycode, 1);
 +			input_sync(info->keys->input_dev);
 +		}
++		/* Not in resume, which may come before or after this */
++		info->suspended = false;
 +	}
 +
  	input_report_key(info->keys->input_dev, info->keycode, pressed);
  	input_sync(info->keys->input_dev);
  
-@@ -300,6 +313,7 @@ static int mtk_pmic_keys_suspend(struct device *dev)
+@@ -300,6 +315,7 @@ static int mtk_pmic_keys_suspend(struct device *dev)
  
  	for (index = 0; index < MTK_PMIC_MAX_KEY_COUNT; index++) {
  		if (keys->keys[index].wakeup) {
@@ -62,15 +64,7 @@ index bcde5d4..ece7de6 100644
  			enable_irq_wake(keys->keys[index].irq);
  			if (keys->keys[index].irq_r > 0)
  				enable_irq_wake(keys->keys[index].irq_r);
-@@ -316,6 +330,7 @@ static int mtk_pmic_keys_resume(struct device *dev)
- 
- 	for (index = 0; index < MTK_PMIC_MAX_KEY_COUNT; index++) {
- 		if (keys->keys[index].wakeup) {
-+			keys->keys[index].suspended = false;
- 			disable_irq_wake(keys->keys[index].irq);
- 			if (keys->keys[index].irq_r > 0)
- 				disable_irq_wake(keys->keys[index].irq_r);
-@@ -434,8 +449,10 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
+@@ -434,8 +450,10 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
  		}
  
  		if (!keys->polled &&

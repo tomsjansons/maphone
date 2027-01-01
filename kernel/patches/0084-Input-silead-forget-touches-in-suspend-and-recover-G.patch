@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 20:13:34 +0200
+Date: Fri, 1 Jan 2027 21:37:46 +0200
 Subject: [PATCH] Input: silead - forget touches in suspend, and recover GSL968
  after it
 

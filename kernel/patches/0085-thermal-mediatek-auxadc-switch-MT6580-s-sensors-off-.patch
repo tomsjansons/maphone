@@ -1,22 +1,23 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 20:13:34 +0200
+Date: Fri, 1 Jan 2027 21:37:46 +0200
 Subject: [PATCH] thermal: mediatek: auxadc: switch MT6580's sensors off in
  suspend
 
 The vendor's kernel says that sensors which are switched off look very hot.
 The restart by hardware must be off before that, and is armed again by the
-first good readings after resume.
+first good readings after resume. Should the clock fail then, say so and
+keep trying.
 
 Only for MT6580, the others stay as they were.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- drivers/thermal/mediatek/auxadc_thermal.c | 111 ++++++++++++++++++++--
- 1 file changed, 104 insertions(+), 7 deletions(-)
+ drivers/thermal/mediatek/auxadc_thermal.c | 136 ++++++++++++++++++++--
+ 1 file changed, 129 insertions(+), 7 deletions(-)
 
 diff --git a/drivers/thermal/mediatek/auxadc_thermal.c b/drivers/thermal/mediatek/auxadc_thermal.c
-index c0f293b..99ed128 100644
+index c0f293b..10a7d82 100644
 --- a/drivers/thermal/mediatek/auxadc_thermal.c
 +++ b/drivers/thermal/mediatek/auxadc_thermal.c
 @@ -88,6 +88,8 @@
@@ -44,17 +45,18 @@ index c0f293b..99ed128 100644
  
  	struct clk *clk_peri_therm;
  	struct clk *clk_auxadc;
-@@ -385,6 +391,9 @@ struct mtk_thermal {
+@@ -385,6 +391,10 @@ struct mtk_thermal {
  	bool reset_armed;
  	unsigned int reset_tries;
  
 +	bool suspended;
++	bool stopped;			/* resume failed: no clock */
 +	unsigned long valid_from;	/* in jiffies, after resume */
 +
  	int (*raw_to_mcelsius)(struct mtk_thermal *mt, int sensno, s32 raw);
  };
  
-@@ -626,6 +635,7 @@ static const struct mtk_thermal_data mt6580_thermal_data = {
+@@ -626,6 +636,7 @@ static const struct mtk_thermal_data mt6580_thermal_data = {
  	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON0,
  	.apmixed_buffer_ctl_mask = (u32) ~GENMASK(7, 6),
  	.apmixed_buffer_ctl_set = 0,
@@ -62,7 +64,7 @@ index c0f293b..99ed128 100644
  	.has_reset = true,
  };
  
-@@ -971,8 +981,8 @@ static void mtk_thermal_arm_reset(struct mtk_thermal_bank *bank)
+@@ -971,8 +982,8 @@ static void mtk_thermal_arm_reset(struct mtk_thermal_bank *bank)
  	writel(limit, mt->thermal_base + TEMP_PROTTC);
  	writel(TEMP_MONINT_PROT_HOT, mt->thermal_base + TEMP_MONINT);
  	mt->reset_armed = true;
@@ -73,10 +75,25 @@ index c0f293b..99ed128 100644
  }
  
  static int mtk_thermal_get_reset_temp(struct thermal_trip *trip, void *data)
-@@ -991,6 +1001,10 @@ static int mtk_read_temp(struct thermal_zone_device *tz, int *temperature)
+@@ -985,12 +996,25 @@ static int mtk_thermal_get_reset_temp(struct thermal_trip *trip, void *data)
+ 	return 0;
+ }
+ 
++static int mtk_thermal_restart(struct mtk_thermal *mt);
++
+ static int mtk_read_temp(struct thermal_zone_device *tz, int *temperature)
+ {
+ 	struct mtk_thermal *mt = thermal_zone_device_priv(tz);
  	int i;
  	int tempmax = INT_MIN;
  
++	if (mt->stopped) {
++		if (mtk_thermal_restart(mt))
++			return -EIO;
++		mt->stopped = false;
++		dev_info(mt->dev, "the temperature is back\n");
++	}
++
 +	/* Old readings, or none yet. The thermal core asks again. */
 +	if (mt->suspended || time_before(jiffies, mt->valid_from))
 +		return -EAGAIN;
@@ -84,7 +101,7 @@ index c0f293b..99ed128 100644
  	for (i = 0; i < mt->conf->num_banks; i++) {
  		struct mtk_thermal_bank *bank = &mt->banks[i];
  
-@@ -1368,9 +1382,89 @@ static void mtk_thermal_release_periodic_ts(struct mtk_thermal *mt,
+@@ -1368,9 +1392,104 @@ static void mtk_thermal_release_periodic_ts(struct mtk_thermal *mt,
  	writel((tmp & (~0x10e)), mt->thermal_base + TEMP_MSRCTL1);
  }
  
@@ -115,6 +132,8 @@ index c0f293b..99ed128 100644
 +	for (i = 0; i < mt->conf->num_banks; i++) {
 +		mtk_thermal_get_bank(&mt->banks[i]);
 +		writel(0, mt->thermal_base + TEMP_MONINT);
++		writel(0, mt->thermal_base + TEMP_PROTCTL);
++		writel(0, mt->thermal_base + TEMP_PROTTC);	/* no reading is below 0 */
 +		readl(mt->thermal_base + TEMP_MONINT);
 +		mt->reset_armed = false;
 +		mt->reset_tries = 0;
@@ -138,13 +157,9 @@ index c0f293b..99ed128 100644
 +	return 0;
 +}
 +
-+static int mtk_thermal_resume(struct device *dev)
++static int mtk_thermal_restart(struct mtk_thermal *mt)
 +{
-+	struct mtk_thermal *mt = dev_get_drvdata(dev);
 +	int ret;
-+
-+	if (!mt->suspended)
-+		return 0;
 +
 +	ret = clk_prepare_enable(mt->clk_auxadc);
 +	if (ret)
@@ -161,9 +176,26 @@ index c0f293b..99ed128 100644
 +
 +	/* There is a sample every 20 ms, and the first ones can be nonsense */
 +	mt->valid_from = jiffies + msecs_to_jiffies(200);
-+	mt->suspended = false;
 +
 +	return 0;
++}
++
++static int mtk_thermal_resume(struct device *dev)
++{
++	struct mtk_thermal *mt = dev_get_drvdata(dev);
++	int ret;
++
++	if (!mt->suspended)
++		return 0;
++
++	ret = mtk_thermal_restart(mt);
++	if (ret)
++		dev_err(dev, "no temperature and no restart when too hot: %d\n", ret);
++
++	mt->stopped = ret;	/* mtk_read_temp() tries again */
++	mt->suspended = false;
++
++	return ret;
 +}
 +
 +static DEFINE_SIMPLE_DEV_PM_OPS(mtk_thermal_pm_ops, mtk_thermal_suspend, mtk_thermal_resume);
@@ -175,7 +207,7 @@ index c0f293b..99ed128 100644
  	struct device_node *auxadc, *apmixedsys, *np = pdev->dev.of_node;
  	struct mtk_thermal *mt;
  	u64 auxadc_phys_base, apmixed_phys_base;
-@@ -1459,10 +1553,12 @@ static int mtk_thermal_probe(struct platform_device *pdev)
+@@ -1459,10 +1578,12 @@ static int mtk_thermal_probe(struct platform_device *pdev)
  	else
  		mt->raw_to_mcelsius = raw_to_mcelsius_v3;
  
@@ -192,7 +224,7 @@ index c0f293b..99ed128 100644
  
  	tzdev = devm_thermal_of_zone_register(&pdev->dev, 0, mt,
  					      &mtk_thermal_ops);
-@@ -1485,6 +1581,7 @@ static struct platform_driver mtk_thermal_driver = {
+@@ -1485,6 +1606,7 @@ static struct platform_driver mtk_thermal_driver = {
  	.driver = {
  		.name = "mtk-thermal",
  		.of_match_table = mtk_thermal_of_match,
