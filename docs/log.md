@@ -750,3 +750,12 @@ With the user, on the images with suspend:
 - Tried on the laptop for it: Alpine in a container, and the small model Needle with Latvian commands. Results are in
   [the master plan](../roadmap/masterplan.md#what-we-measured).
 - Licence changed by the user's decision: GPL-3.0-only for our own code. `kernel/` stays GPL-2.0-only.
+
+### maphOS: the device layer and the made-up world
+- New in `maphos/modules/`: `device-api`, `phone-api`, `sim-api`, `wire` and `world`. Only on the laptop, nothing on the phone.
+- Checked `device-api` against the documentation of ModemManager and oFono, not against a modem. It fits, except mainly that
+  they often can't say why a call ended. The list is in [its README](../maphos/modules/device-api/README.md#checked-against-real-modems).
+- Fuzzed each core for 40 seconds: `wire` 560,000 runs, `device-api` 1.4 million, `world` 46,000. Nothing found in these. Before that,
+  a shorter run found that the world's time could reach the last number there is, where nothing can come after it.
+  Time now ends after 3000 years.
+- Eight faults put into `world` on purpose, such as not holding the first call, were each found by its fuzz target.

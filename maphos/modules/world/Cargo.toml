@@ -1,0 +1,36 @@
+[package]
+name = "world"
+description = "The made-up world: people, battery, network and time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["std"]
+# The program. Without it only the core is built
+std = ["wire/std", "dep:serde_json"]
+# The fuzz target, `fuzz(data)`
+fuzz = ["device-api/fuzz"]
+
+[[bin]]
+name = "world"
+path = "src/main.rs"
+required-features = ["std"]
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
+device-api.workspace = true
+sim-api.workspace = true
+wire.workspace = true
+
+[dev-dependencies]
+# Itself, so that its tests can run the fuzz target
+world = { path = ".", features = ["fuzz"] }
+phone-api.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
