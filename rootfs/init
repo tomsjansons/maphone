@@ -116,6 +116,11 @@ fi
 if [ -x /bin/tap ] && [ -e /dev/fb0 ] && ! grep -qw maphone.test /proc/cmdline; then
 	[ -e /sys/class/graphics/fbcon/cursor_blink ] && echo 0 >/sys/class/graphics/fbcon/cursor_blink
 	echo "::respawn:/bin/tap" >>/etc/inittab
+	# The Power button switches the screen off and on, see /etc/acpid.conf. Only here,
+	# because on a text console the kernel itself wakes the screen at every key.
+	if [ -e /sys/class/drm/card0-DSI-1 ]; then
+		echo "::respawn:/bin/acpid -f -c /bin -l /dev/null" >>/etc/inittab
+	fi
 fi
 
 # maphone.tty= on the kernel command line moves the shell, for the emulator.

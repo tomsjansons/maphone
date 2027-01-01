@@ -44,7 +44,7 @@ static void put(int x, int y, uint32_t c)
 static void show(void)
 {
 	var.yoffset = 0;
-	ioctl(fb, FBIOPAN_DISPLAY, &var);	/* fails, and isn't needed, on the new kernel */
+	ioctl(fb, FBIOPAN_DISPLAY, &var);	/* not needed on the new kernel */
 }
 
 static void clear(void)
