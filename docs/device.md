@@ -241,7 +241,9 @@ first (MSDC0, `0x11120000`).
   with a card in, we ask for a card every second instead. That switches the supplies on for
   about a quarter of the time and takes 20 interrupts a second. To use the switch, see the
   comment in `kernel/parts/sdcard.dtsi`; its interrupt works.
-- **Use:** the card is always `mmcblk1`, the eMMC always `mmcblk0`.
+- **Use:** the card is normally `mmcblk1` and the eMMC `mmcblk0`. With a card in at start it
+  could be the other way round; `ls /sys/class/mmc_host/mmc1/mmc1:*/block` tells. The write
+  protection goes by the controller, not the name.
   `mkdir -p /mnt; mount /dev/mmcblk1p1 /mnt`, and `umount /mnt` before taking it out.
 - **Writing** is allowed if the controller is at `0x11130000` and its device tree node has
   `no-mmc` and no `non-removable`. Anything else only reads; `dmesg` shows which is which.

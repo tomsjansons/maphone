@@ -16,8 +16,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 5 | All 2 GB of memory | done |
 | 6 | Touch through its interrupt instead of polling | done, finger test waits for the user |
 | 7 | Flashlight | done |
-| 8 | SD card slot | working |
-| 9 | Processor speed control and idle | |
+| 8 | SD card slot | done, needs a card to test |
+| 9 | Processor speed control and idle | working |
 | 10 | Real screen driver: off, on, sleep | |
 | 11 | Graphics chip (Mali-400, `lima`) | |
 | 12 | Sound: speaker, microphone, headset | |
@@ -162,7 +162,8 @@ Steps that need hands on the phone. Nothing else waits for these.
   2. Put the card in and run it again. **0 means that the detect switch is connected**; then
      `kernel/parts/sdcard.dtsi` can use it. 1 means that it isn't, and nothing is wrong.
   3. Run `dmesg | tail`. Within 2 seconds there must be a line with `mmcblk1` and the card's
-     size. `ls /dev/mmcblk1*` shows its partitions.
+     size. If the card was in when the phone started, check its name first with
+     `ls /sys/class/mmc_host/mmc1/mmc1:*/block`. `ls /dev/mmcblk1*` shows its partitions.
   4. Write a file: `mkdir -p /mnt; mount /dev/mmcblk1p1 /mnt`, then
      `dd if=/dev/urandom of=/tmp/a bs=1M count=100` and `time sh -c 'cp /tmp/a /mnt/a; sync'`.
      If there is no `mmcblk1p1`, use `mmcblk1`.

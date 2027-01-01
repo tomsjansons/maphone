@@ -22,6 +22,13 @@ for file in $needs; do
 	[ -e "$file" ] || { echo "$file is missing, see docs/build.md"; exit 1; }
 done
 mkdir -p build/k
+if [ "$source" = build/linux ]; then
+	# The repository only has the patches. Say so if this build has more.
+	ids() { git patch-id --stable | cut -d' ' -f1; }
+	[ -z "$(git -C $source status --porcelain -uno)" ] || echo "warning: $source has changes that are not committed"
+	[ "$(git -C $source format-patch --stdout "$(git -C kernel/linux rev-parse HEAD)" | ids)" = "$(cat kernel/patches/*.patch | ids)" ] ||
+		echo "warning: $source differs from kernel/patches, see docs/build.md"
+fi
 docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/$out" \
 	-e PARTS="$*" -e SMP="${SMP:-}" -e TOUCH="${TOUCH:-a}" -e FINAL="${FINAL:+loglevel=4}" -e SRC="/w/$source" maphone-kbuild sh -euc '
 	mk() { make -s O=$OUT ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- "$@"; }

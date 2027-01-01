@@ -447,3 +447,9 @@
   Both emulator tests pass.
 - The kernel grew by 70 KB to 1755 KB: exFAT 33, FAT32 with its name tables 35, the slot 2.
 - The finished image is on the phone.
+- After the review: the filter refuses data that is marked as both read and write, timeouts
+  are only silenced for the slot, and `init` finds the eMMC by its controller, not its name.
+  On the finished image, `mmcblk0`, `expdb`, `nvram` and `boot0` still can't be opened for
+  writing after `blockdev --setrw`.
+- `scripts/build_kernel.sh` warns when `build/linux` has changes that aren't in
+  `kernel/patches`.

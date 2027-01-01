@@ -27,8 +27,10 @@ hostname maphone
 log "started"
 buzz
 
-# Guard against accidents: mark the flash read-only. Undo with blockdev --setrw.
-for dev in /dev/mmcblk0*; do
+# Guard against accidents: mark the flash read-only. Undo with blockdev --setrw. It is what
+# the first controller found; an SD card could be mmcblk0 if it was faster.
+for dev in $(find /sys/class/mmc_host/mmc0/mmc0:*/block -name 'mmcblk*' 2>/dev/null); do
+	dev=/dev/${dev##*/}
 	[ -b "$dev" ] && blockdev --setro "$dev"
 done
 

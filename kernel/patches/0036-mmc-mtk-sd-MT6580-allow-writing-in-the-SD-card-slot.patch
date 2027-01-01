@@ -9,11 +9,11 @@ command filter and read-only block devices as before.
 
 Co-Authored-By: Claude Code <noreply@anthropic.com>
 ---
- drivers/mmc/host/mtk-sd.c | 35 +++++++++++++++++++++++++++++------
- 1 file changed, 29 insertions(+), 6 deletions(-)
+ drivers/mmc/host/mtk-sd.c | 44 ++++++++++++++++++++++++++++++++-------
+ 1 file changed, 36 insertions(+), 8 deletions(-)
 
 diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
-index 2b69a43..9231756 100644
+index 2b69a43..c3bf2a0 100644
 --- a/drivers/mmc/host/mtk-sd.c
 +++ b/drivers/mmc/host/mtk-sd.c
 @@ -451,7 +451,8 @@ struct mtk_mmc_compatible {
@@ -50,7 +50,36 @@ index 2b69a43..9231756 100644
  };
  
  static const struct mtk_mmc_compatible mt6779_compat = {
-@@ -1574,7 +1578,7 @@ static void msdc_ops_request(struct mmc_host *mmc, struct mmc_request *mrq)
+@@ -1516,6 +1520,11 @@ static void msdc_cmd_next(struct msdc_host *host,
+ 		msdc_start_data(host, cmd, cmd->data);
+ }
+ 
++static bool msdc_data_only_reads(const struct mmc_data *data)
++{
++	return (data->flags & (MMC_DATA_READ | MMC_DATA_WRITE)) == MMC_DATA_READ;
++}
++
+ /*
+  * Lists what may pass, so that anything unknown is refused. Commands that write,
+  * erase, lock or write-protect are absent. SWITCH may only change settings that
+@@ -1526,7 +1535,7 @@ static bool msdc_command_only_reads(const struct mmc_command *cmd)
+ 	if (!cmd)
+ 		return true;
+ 
+-	if (cmd->data && !(cmd->data->flags & MMC_DATA_READ))
++	if (cmd->data && !msdc_data_only_reads(cmd->data))
+ 		return false;
+ 
+ 	switch (cmd->opcode) {
+@@ -1567,14 +1576,14 @@ static bool msdc_request_only_reads(const struct mmc_request *mrq)
+ 	return msdc_command_only_reads(mrq->sbc) &&
+ 	       msdc_command_only_reads(mrq->cmd) &&
+ 	       msdc_command_only_reads(mrq->stop) &&
+-	       (!mrq->data || (mrq->data->flags & MMC_DATA_READ));
++	       (!mrq->data || msdc_data_only_reads(mrq->data));
+ }
+ 
+ static void msdc_ops_request(struct mmc_host *mmc, struct mmc_request *mrq)
  {
  	struct msdc_host *host = mmc_priv(mmc);
  
@@ -59,7 +88,7 @@ index 2b69a43..9231756 100644
  		dev_info_ratelimited(host->dev, "read only: refused CMD%u 0x%08x\n",
  				     mrq->cmd->opcode, mrq->cmd->arg);
  		/* The MMC core takes this as "the card can't do that" */
-@@ -2941,7 +2945,7 @@ static void msdc_init_card(struct mmc_host *mmc, struct mmc_card *card)
+@@ -2941,7 +2950,7 @@ static void msdc_init_card(struct mmc_host *mmc, struct mmc_card *card)
  {
  	struct msdc_host *host = mmc_priv(mmc);
  
@@ -68,7 +97,7 @@ index 2b69a43..9231756 100644
  		mmc_card_set_readonly(card);
  }
  
-@@ -3065,10 +3069,26 @@ static int msdc_of_clock_parse(struct platform_device *pdev,
+@@ -3065,10 +3074,26 @@ static int msdc_of_clock_parse(struct platform_device *pdev,
  	return 0;
  }
  
@@ -95,7 +124,7 @@ index 2b69a43..9231756 100644
  	int ret;
  
  	if (!pdev->dev.of_node) {
-@@ -3086,11 +3106,14 @@ static int msdc_drv_probe(struct platform_device *pdev)
+@@ -3086,11 +3111,14 @@ static int msdc_drv_probe(struct platform_device *pdev)
  	if (ret)
  		return ret;
  
@@ -111,7 +140,7 @@ index 2b69a43..9231756 100644
  
  	if (host->dev_comp->needs_top_base) {
  		host->top_base = devm_platform_ioremap_resource(pdev, 1);
-@@ -3157,7 +3180,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
+@@ -3157,7 +3185,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
  
  	msdc_of_property_parse(pdev, host);
  

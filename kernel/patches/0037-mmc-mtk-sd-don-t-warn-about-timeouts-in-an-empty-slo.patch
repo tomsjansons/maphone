@@ -8,19 +8,21 @@ got a dozen warnings.
 
 Co-Authored-By: Claude Code <noreply@anthropic.com>
 ---
- drivers/mmc/host/mtk-sd.c | 4 ++++
- 1 file changed, 4 insertions(+)
+ drivers/mmc/host/mtk-sd.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
 
 diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
-index 9231756..c75be6d 100644
+index c3bf2a0..c567d69 100644
 --- a/drivers/mmc/host/mtk-sd.c
 +++ b/drivers/mmc/host/mtk-sd.c
-@@ -1315,6 +1315,10 @@ static void msdc_recheck_sdio_irq(struct msdc_host *host)
+@@ -1315,6 +1315,12 @@ static void msdc_recheck_sdio_irq(struct msdc_host *host)
  
  static void msdc_track_cmd_data(struct msdc_host *host, struct mmc_command *cmd)
  {
++	struct mmc_host *mmc = mmc_from_priv(host);
++
 +	/* Not a fault: looking for a card in an empty slot ends this way */
-+	if (!mmc_from_priv(host)->card && cmd->error == -ETIMEDOUT)
++	if ((mmc->caps & MMC_CAP_NEEDS_POLL) && !mmc->card && cmd->error == -ETIMEDOUT)
 +		return;
 +
  	if (host->error &&
