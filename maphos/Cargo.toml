@@ -1,0 +1,26 @@
+# Every folder in modules/ is a crate of its own, see README.md.
+[workspace]
+resolver = "3"
+members = ["modules/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.91"
+license = "GPL-3.0-only"
+publish = false
+
+# Versions are named once, here. Modules write `name.workspace = true`.
+[workspace.dependencies]
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.dev]
+debug = "line-tables-only"

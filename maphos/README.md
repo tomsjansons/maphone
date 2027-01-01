@@ -1,0 +1,96 @@
+# maphOS
+
+The phone system, and the made-up world it is developed in. What it is for and where it goes:
+[master plan](../roadmap/masterplan.md). This part: [task 00](../roadmap/00-dev-environment.md).
+
+Nothing here knows the kernel work in the rest of the repository, and nothing here touches a phone.
+
+## Design
+Decided before the first line of code, so that the modules fit together.
+
+### Modules
+In `modules/`, one crate each, with a README: what it is for, what it handles, what it does not
+handle and who does.
+
+| Module | Core | Shell |
+|---|---|---|
+| `device-api` | What any phone can do and report, and which order of it is allowed | None |
+| `phone-api` | What the phone service shows the screen, and what the screen can ask of it | None |
+| `sim-api` | Messages that control the simulator: to the world, to a screen, and their replies | None |
+| `wire` | Messages to lines of JSON and back, counting, and when all is quiet | Unix sockets |
+| `world` | People, battery, network, time | Socket, real clock |
+| `phone` | Calls, texts, devices | Sockets, data folder |
+| `ui` | Tree, layout, themes, finding, list of things to draw, drawing into pixels | None |
+| `window` | | winit and softbuffer: a picture out, mouse and keys in |
+| `test-screen` | Phone state to a tree, taps to requests | Socket, window |
+| `controls` | The same for the controls | Socket, window |
+| `scenario` | Commands as text and back, the next step, comparing | None |
+| `sim` | Words to messages | Terminal, files, starting and stopping the programs |
+| `fuzz` | | Runs the fuzz target of every core |
+
+`phone`, `test-screen` and `ui` never depend on `world` or `sim-api`, except that the shell of
+`test-screen` answers the screen commands of `sim-api`. Nothing above the device layer may know
+that it is a simulator.
+
+### Shape of a module
+- `src/lib.rs` is the core: `#![no_std]`, with `alloc`. No files, network, clock, chance, threads, or maps with
+  a random order. `src/main.rs`, or `src/shell.rs` behind the feature `std`, is the shell, and decides nothing.
+- A core is `fn step(&mut State, Event) -> Vec<Effect>`, or a pure function.
+- It never panics, whatever comes in. What can't be is an error or is ignored, and is logged.
+- **Fuzzing:** each core has `pub fn fuzz(data: &[u8])` in `src/fuzzing.rs`, behind the feature `fuzz`. It turns bytes into
+  a run of events, and asserts the rules. It is listed once in `modules/fuzz`. Finds become normal tests.
+
+### Programs and sockets
+One instance is one folder. Two instances share nothing.
+
+```
+<instance>/data/         the phone's own data. Deleting it resets the phone
+<instance>/run/          device.sock   world listens, phone connects
+                         world.sock    world listens, sim and controls connect
+                         phone.sock    phone listens, screens connect
+                         screen.sock   test-screen listens, sim connects
+                         controls.sock controls listen, sim connects
+<instance>/log/          <program>.jsonl, one line for each thing that happened
+```
+
+`world`, `phone`, `test-screen` and `controls` are processes of their own, each given the folder with `--instance`.
+Any of them can be killed and started again. Who connects tries again until it works, every 20 ms.
+
+One line of JSON is one message, at most 1 MiB. A line that can't be read is logged and answered with
+an error. It never ends the program.
+
+### The device layer
+- **A request has a number and gets one answer or none.** The phone gives up after a time by the phone's clock.
+- **A report** comes unasked. After connecting, the phone asks each device for its whole state, so a restarted phone finds
+  a call that is going on. A missing device answers "missing".
+- **The device gives calls their numbers**, for both directions.
+- **Time:** every report carries `at`, milliseconds since the device started, which never go back. The time
+  of day is separate and can be set. Lengths of calls are counted with `at`.
+
+### Made-up time
+The world owns it. With the clock `manual`, nothing moves until a command says so. With `real` the shell of
+`world` passes on the laptop's. Without a window `manual` is the default, with one `real`.
+
+"Time + 1 hour" must not jump over what happens in between. So the world goes to the next thing
+that is due and stops there, `sim` waits until all is quiet, and repeats that until the time is reached.
+
+### When is it quiet?
+A command may cause messages that cause messages. `sim` must look only when the last one has been
+handled, and sleeping "long enough" isn't a way to do that.
+
+Each program counts, for each connection between programs, messages sent and messages **completely** handled, which
+means that everything caused by them has been sent. Asked with `counts`, it tells them. `sim` asks all programs,
+again and again. When two rounds in a row are the same, and everything sent has been handled, it is quiet.
+Connections to `sim` itself aren't counted. A connection that should exist but doesn't counts as not quiet.
+
+Every command of `sim` ends when it is quiet, or fails after 5 real seconds and says who is busy.
+
+### What draws
+- `winit` for the window and `softbuffer` to show the pixels. Both can stay after the test screen is gone.
+- `tiny-skia` draws into pixels on the processor, `cosmic-text` sets the text. The font is a file in the
+  repository with a free licence, with Latvian letters. System fonts are never used, so pictures are the same everywhere.
+- The screen has the same tree with and without a window. A window only shows the picture.
+
+### Container
+Programs are built and run in Alpine with its own Rust, for musl. Only `maphos/` and `build/maphos/` are visible
+inside, not the rest of the repository: `backup/` may hold dumps with the IMEIs.
