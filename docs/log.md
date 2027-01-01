@@ -762,7 +762,7 @@ With the user, on the images with suspend:
   The real second copy, in the chip's last sectors, was never saved.
 - **The rules by themselves** (`scripts/test_guard.sh`): every limit, then 197 million random checks
   against a second set of rules written in another way, and against a made-up card that obeys
-  whatever gets through. No difference. Then the rules were broken on purpose in 52 ways, one at a
+  whatever gets through. No difference. Then the rules were broken on purpose in 55 ways, one at a
   time, and the test noticed every one. At first it missed four, so it got direct tests for those.
 - **The real driver in an emulator:** QEMU got a model of this storage controller, in
   `emulator/`. It was written after what the driver expects, so it shows what the
@@ -772,17 +772,18 @@ With the user, on the images with suspend:
   | Test | Result |
   |---|---|
   | Writing off, or only logged | Nothing written |
-  | 54 raw commands as root, past the block layer | 8 passed, 46 refused, as intended |
+  | 57 raw commands as root, past the block layer | 9 passed, 48 refused, as intended |
   | Writing to other partitions as root, and with moved or resized ones | Refused |
   | 5 wrong partition tables and a card of another size | Stays read only |
   | Formatting, then five ways of restarting | Files there, check clean |
   | Resets and power cuts in mid-write | Comes back, what was synced is there |
-  | System suspend, three times during writes | Goes on afterwards |
-  | Commands that get lost at random, about 900 writes | Errors are reported, no wrong data without an error |
+  | System suspend, three times during writes, and crashes after a suspend | Goes on afterwards |
+  | Restarts, resets and power cuts with a card without reliable write, and one without cache | The same |
+  | Commands that get lost at random, 700 to 900 writes | Errors are reported, no wrong data without an error |
   | Damaged file system, or a check that hangs | Phone starts, shell works, `storage` says what to do |
 
 - **The second look by itself:** with a first look that lets everything through, in a throwaway kernel,
-  the one at the registers still stopped 42 of the 46. The other four had a wrong block count, but
+  the one at the registers still stopped 42 of what were 46 commands then. The other four had a wrong block count, but
   stayed inside `userdata`.
 - Two faults found this way and fixed: `reboot` killed itself when the shell had a file open, and
   `storage stop` said it was done while a shell was still in `/root`.
@@ -790,4 +791,9 @@ With the user, on the images with suspend:
   after a power cut. It doesn't notice damaged file contents, which btrfs would. That matters on this
   flash, so look at it again if reading everything back on the phone shows errors.
 - **Size:** the image grew from 3.2 to 3.9 MB, by ext4 and its check and format programs.
-- Not tried: the real chip, its write cache, speed, wear and everything else on the phone.
+- **After the review**, which found no way around the rules: the chip's write cache stays off. Before, the
+  kernel could only turn it on after a suspend or a reset of the chip, when the block layer already
+  believed there was none, and then wouldn't flush it. Every longer write now tells the chip its length
+  first. When writes are only logged, a refused one isn't tried again. `storage` commands wait for each
+  other, and `reboot` also writes out an SD card.
+- Not tried: the real chip, speed, wear and everything else on the phone.

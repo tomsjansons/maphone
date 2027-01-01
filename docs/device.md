@@ -795,7 +795,7 @@ with a second copy in its last sectors. **That second copy is not in our backup:
 | `storage format userdata` | **Wipes `userdata`** and sets it up. Needed once. Never happens by itself |
 | `storage save` | Keep brightness, volume and the sleep settings. Also done at every clean restart |
 | `storage stop`, `storage start` | Stop using it, and go on |
-| `storage repair` | If the check at start gave up. Can lose files |
+| `storage repair` | If the check at start gave up. Can lose files. Like formatting, it has to wait while that check runs |
 | `reboot`, `poweroff` | Write everything, unmount, then restart or switch off. `reboot -f` does the same here |
 
 - **If it is missing, damaged or doesn't answer**, the phone starts as before, with everything in
@@ -810,9 +810,10 @@ with a second copy in its last sectors. **That second copy is not in our backup:
 The chip also holds data that can't be replaced. So our kernel has a list of what may be sent to
 it, and refuses anything else:
 
-1. **In the storage driver**, for every command, whoever sends it
-   (`drivers/mmc/host/mtk-sd-guard.h` in our patches). A write must lie inside `userdata` from
-   its first to its last sector, with its length known before. It is looked at twice: as a request,
+1. **In the storage driver**, for every command that the kernel sends
+   (`drivers/mmc/host/mtk-sd-guard.h` in our patches). Programs can't send commands of their own in
+   the finished image; in the test images they can, and those go through the same list. A write must lie inside `userdata` from
+   its first to its last sector, and the chip is told its length before it starts. It is looked at twice: as a request,
    and again as what goes into the controller's registers.
 2. **In the block layer**, for programs: every other partition and the whole disk are read only, and
    root can't change that. New or resized partitions don't help either.
@@ -824,6 +825,8 @@ area is selected and that it counts in sectors.
 - Never sent: erase and discard (they work in units that reach past the end of `userdata`), choosing
   another area such as the preloaders or RPMB, write protection, passwords, firmware updates,
   packed or queued writes, and any setting that outlives a reset.
+- The chip's own write cache stays off. The block layer learns only once, at the start, whether there is
+  a cache to flush, and one that came on later could lose data in a restart. This may cost some speed.
 - So the preloaders can't be read through our kernel either. Use mtkclient.
 - If resetting the chip after a fault fails, Linux wants to choose its area again, which is
   refused. The storage then stays away until the next restart.

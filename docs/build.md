@@ -127,7 +127,9 @@ and lost commands, and looks at everything that reached the chip. It needs
 
 For the phone there are two parts to use in place of `userdata`: `userdata-log` writes nothing and
 shows in `dmesg` what would have been written, and `userdata-test` also takes raw commands from
-`src/mmcraw.c`. Neither belongs in a finished image.
+`src/mmcraw.c`. Neither belongs in a finished image. `mmcraw /dev/mmcblk0 about` only reads: it shows
+what the chip says about its cache, write protection and wear. Never send command 0 on the phone: it
+resets the chip behind the kernel's back.
 
 **The memory test.** Fills all memory a program can get, on four cores, in about a minute,
 and stops at 80 °C. It lists the addresses it used; the gaps are in use by others. The log
