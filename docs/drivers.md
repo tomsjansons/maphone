@@ -11,8 +11,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 |---|---|---|
 | 1 | Processor temperature, and stopping before it overheats | done |
 | 2 | Clock that survives a restart (RTC in the power chip) | done |
-| 3 | USB networking to the laptop | working |
-| 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | |
+| 3 | USB networking to the laptop | done |
+| 4 | Accelerometer (STK8BAxx or QMA981) and light/proximity (STK3x1x) | working |
 | 5 | All 2 GB of memory | |
 | 6 | Touch through its interrupt instead of polling | |
 | 7 | Flashlight | |
@@ -120,3 +120,5 @@ the measured evidence; what is a guess; what needs the user.
 Steps that need hands on the phone. Nothing else waits for these.
 
 - **Power off:** unplug USB, run `poweroff`, and see that the phone stays off.
+- **Internet through the laptop:** try the commands in
+  [device.md](device.md#network-over-usb). They need sudo.

@@ -22,6 +22,13 @@ PHONE = (0x0E8D, 0x2007)
 PHONE_IP, LAPTOP_IP, TCP_PORT = "10.213.77.1", "10.213.77.2", 7000
 
 
+def wait_for(port, word, seconds):
+    seen, deadline = b"", time.monotonic() + seconds
+    while word not in seen and time.monotonic() < deadline:
+        seen += port.read(port.in_waiting or 1)
+    return word in seen
+
+
 def over_network(port, data, target):
     """Return False if the phone can't be reached this way."""
     try:
@@ -29,15 +36,19 @@ def over_network(port, data, target):
         socket.create_server((LAPTOP_IP, 0)).close()
     except OSError:
         return False
-    port.write(f"nc -l -s {PHONE_IP} -p {TCP_PORT} </dev/null >{target} &\n".encode())
+    listen = f"nc -l -s {PHONE_IP} -p {TCP_PORT}"
+    # An interrupted run may have left one behind, writing to another file
+    port.write(f"pkill -f '{listen}'; echo CLE''AR\n".encode())
+    if not wait_for(port, b"CLEAR", 5):
+        return False
+    port.write(f"{listen} </dev/null >{target} &\n".encode())
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         try:
             with socket.create_connection((PHONE_IP, TCP_PORT), 1, (LAPTOP_IP, 0)) as link:
                 link.settimeout(60)
                 link.sendall(data)
-                link.shutdown(socket.SHUT_WR)
-                link.recv(1)  # the phone closes when it has everything
+            port.write(b"wait $!\n")  # some of it is still on its way
             return True
         except ConnectionRefusedError:  # not listening yet
             time.sleep(0.05)
@@ -51,8 +62,9 @@ def over_network(port, data, target):
 def over_serial(port, data, target):
     text = base64.encodebytes(gzip.compress(data, 9))
     # Without PS2= the shell answers every line with a prompt. Nobody reads those while
-    # we write, so after about 480 KB both sides would wait for each other.
-    port.write(f"PS2=; base64 -d <<'EOF' | gunzip >{target}\n".encode() + text + b"EOF\n")
+    # we write, so after about 480 KB both sides would wait for each other. It must be a
+    # line of its own, or it only counts after the data.
+    port.write(f"PS2=\nbase64 -d <<'EOF' | gunzip >{target}\n".encode() + text + b"EOF\nPS2='> '\n")
 
 
 def main():
@@ -72,9 +84,8 @@ def main():
             over_serial(port, data, target + ".new")
         # Split marker, in case the shell still echoes what we type
         port.write(f"chmod 755 {target}.new; mv {target}.new {target}; stty echo; echo DO''NE\n".encode())
-        seen, deadline = b"", time.monotonic() + 60
-        while b"DONE" not in seen and time.monotonic() < deadline:
-            seen += port.read(port.in_waiting or 1)
+        if not wait_for(port, b"DONE", 60):
+            port.write(b"\x03\nstty echo\n")  # give the shell back
     check = [sys.executable, str(Path(__file__).with_name("run_on_phone.py")), f"sha256sum {target}"]
     answer = subprocess.run(check, capture_output=True, text=True)
     if hashlib.sha256(data).hexdigest() not in answer.stdout:

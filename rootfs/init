@@ -84,7 +84,7 @@ elif mount -t configfs configfs /sys/kernel/config 2>/dev/null; then
 		ip addr add 10.213.77.1/30 dev usb0
 		ip link set usb0 up
 		# Gives the laptop its address, see /etc/udhcpd.conf
-		echo "::respawn:/bin/udhcpd -f /etc/udhcpd.conf" >>/etc/inittab
+		[ -x /bin/udhcpd ] && echo "::respawn:/bin/udhcpd -f /etc/udhcpd.conf" >>/etc/inittab
 		# A root shell without password, only for the laptop at the end of this cable
 		[ -x /bin/usb_login ] && echo "::respawn:/bin/env ENV=/etc/profile /bin/usb_login usb0 10.213.77.1 23 10.213.77.2 telnetd -w 86400 -l /bin/sh" >>/etc/inittab
 		log "network on, 10.213.77.1"

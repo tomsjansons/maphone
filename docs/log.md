@@ -291,3 +291,12 @@
   once, for 38 seconds, 17 seconds before the phone's first network card appeared. Later
   restarts didn't repeat it.
 - The finished image is on the phone.
+- After the review:
+  - Put an image on the phone whose `init` acts as if USB refused the network card. The
+    serial shell came up alone, as intended.
+  - `scripts/push_to_phone.py` could check a file before all of it had arrived, and a
+    listener left by an interrupted run took the next file. Its serial way still got stuck
+    on large files. All fixed: 100 MB over the network three times, 7 MB over serial.
+  - Emulator tests repeated with the final RAM disk; both pass.
+  - The laptop's Wi-Fi was moving between two access points around the time it dropped, so
+    that may have nothing to do with the phone.
