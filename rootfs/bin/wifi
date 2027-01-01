@@ -1,13 +1,15 @@
 #!/bin/sh
 # Wi-Fi. The radio is off until the first "wifi scan" or "wifi join".
 # Usage: wifi scan    list the networks around
-#        wifi join    ask for a name and a password, and stay connected from then on
+#        wifi join [hidden]   ask for a name and a password, and stay connected from then on
 #        wifi status  say how it goes
 #        wifi off     disconnect, forget the login, switch the radio off
 #
 # For "suspend": "wifi pause" switches the radio off but keeps the login, "wifi resume" goes on.
 # "join" reads two lines, name and password, so a program can pipe them in. An empty
 # password is for open networks. The login stays in memory and is gone after a restart.
+# "hidden" is for networks that "wifi scan" shows without a name. Only then the phone calls
+# for it by name, which everybody around can hear.
 # When the network is lost, or the phone slept, it connects again by itself.
 # See lib/wifi/README.md.
 . /lib/wifi/core.sh
@@ -24,7 +26,7 @@ state() { cli status | sed -n 's/^wpa_state=//p'; }
 keep_on() {
 	while [ -e $dir/config ]; do
 		[ -e $dir/paused ] || ip link set wlan0 up 2>/dev/null
-		if ! cli ping >/dev/null; then
+		if [ ! -e $dir/paused ] && ! cli ping >/dev/null; then
 			[ ! -e $dir/event.pid ] || kill -9 "$(cat $dir/event.pid)" 2>/dev/null
 			wpa_supplicant -B -q -i wlan0 -D nl80211 -c $dir/config -P $dir/pid
 			wpa_cli -B -p $dir/control -i wlan0 -a /bin/wifi-event -P $dir/event.pid >/dev/null
@@ -58,10 +60,14 @@ switch_on() {
 }
 
 switch_off() {
+	rm -f $dir/config $dir/config.new
 	[ ! -e $dir/keeper.pid ] || kill "$(cat $dir/keeper.pid)" "$(cat $dir/sleep.pid)" 2>/dev/null
-	# wpa_cli first: without a supplicant it only waits for a new one, and ignores signals.
-	for file in $dir/event.pid $dir/dhcp.pid $dir/pid; do
-		[ ! -e $file ] || kill "$(cat $file)" 2>/dev/null
+	# Everything we started has the folder or the script in its command line. Wait until it is
+	# gone, as it may still write there. Without a supplicant wpa_cli ignores a friendly signal.
+	ours="$dir/|/wifi-event"
+	for signal in TERM TERM TERM TERM TERM KILL KILL KILL; do
+		pkill -$signal -f "$ours" || break
+		sleep 0.2
 	done
 	rm -rf $dir
 	: >/etc/resolv.conf
@@ -99,6 +105,7 @@ scan() {
 }
 
 join() {
+	[ -z "$1" ] || [ "$1" = hidden ] || fail "usage: wifi join [hidden]"
 	[ ! -t 0 ] || printf "Network: " >&2
 	IFS= read -r name || [ -n "$name" ] || fail "no name given"
 	if [ -t 0 ]; then
@@ -112,7 +119,7 @@ join() {
 	problem=$(login_problem "$name" "$password")
 	[ -z "$problem" ] || fail "$problem"
 	switch_on
-	{ settings $dir; network "$name" "$password"; } >$dir/config.new
+	{ settings $dir; network "$name" "$password" "$1"; } >$dir/config.new
 	mv $dir/config.new $dir/config
 	password=
 	rm -f $dir/address
@@ -145,7 +152,7 @@ status() {
 }
 
 case $1 in
-scan | join | status | pause | resume) "$1" ;;
+scan | join | status | pause | resume) "$@" ;;
 off) switch_off ;;
 *) sed -n '3,6s/^# //p' "$0" >&2; exit 1 ;;
 esac

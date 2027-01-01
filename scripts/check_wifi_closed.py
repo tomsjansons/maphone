@@ -131,8 +131,8 @@ def main():
     me = route["prefsrc"]
     check("a packet made by hand arrives", answer(links, wifi, mac, me, address, OPEN),
           "open, by Wi-Fi")
-    check("also with the cable's sender", answer(links, wifi, mac, CABLE_LAPTOP, address, OPEN),
-          "open, by cable")
+    check("but not with the cable's sender", answer(links, wifi, mac, CABLE_LAPTOP, address, OPEN),
+          "no answer")
     for port, what in (LOGIN, "the login"), (OPEN, "the server"):
         for sender, who in (me, "own sender"), (CABLE_LAPTOP, "the cable's sender"):
             check(f"{what} at the cable's address, through the Wi-Fi, {who}",

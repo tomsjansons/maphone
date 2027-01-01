@@ -879,3 +879,18 @@ Another look at the code before it runs for the first time. Nothing was tried on
   random inputs found no difference to a second version of the rules, written in Python.
 - New: a password with a tab or another control character is refused. The supplicant wouldn't take it.
 - Both emulator tests pass, and the phone's image builds. Nothing tried on the phone.
+
+### Wi-Fi: after the second review, on the laptop only
+- **The check from the laptop** expected an answer to a packet that the phone drops, so it would have failed on a phone
+  that is closed. It was tried without the phone's `rp_filter` setting. Now tried with it between two pretend machines:
+  passes, and fails without the rule of `/init` or without `rp_filter`.
+- **Others in the Wi-Fi can't keep the phone awake** with pings or attempts to connect: only packets on TCP connections and
+  UDP packets that the phone sends count. In the emulator it sleeps under ten such attempts a second, and stays
+  awake with a download of five small packets a second.
+- **The network's name** is no longer called out on every scan. For hidden networks there is `wifi join hidden`.
+- `suspend` switches Wi-Fi off before it sets the alarm, so a short alarm can't ring meanwhile. The supplicant isn't
+  started again while the phone is about to sleep.
+- **Driver:** the timer of a scan is gone for certain when Wi-Fi stops, and sent data is no longer reported as dropped.
+- Found by the emulator test: `wifi off` could leave an empty folder in `/tmp`, as it cleaned up before its programs had
+  ended. The login was gone. It waits for them now.
+- Still a guess: that the chip refuses old data frames sent again. It is in the list for the phone.

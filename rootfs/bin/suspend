@@ -30,9 +30,10 @@ for try in 1 2 3; do
 	if [ -z "$1" ] && [ "$battery" != Discharging ]; then
 		give_up "a cable is plugged in: say for how many seconds to sleep"
 	fi
+	# Before the alarm is set, as this takes a moment and the alarm may be short
+	wifi pause
 	echo 0 >$alarm
 	[ -z "$1" ] || echo "+$1" >$alarm || give_up "could not set the alarm"
-	wifi pause
 	{ echo "$count" >/sys/power/wakeup_count && echo freeze >/sys/power/state; } 2>/dev/null && slept=1 && break
 	# Somebody wants the phone awake. Only a driver that refused is worth another try.
 	sleep 1

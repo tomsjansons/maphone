@@ -99,6 +99,25 @@ def check_attempts():
     expect([int(x) for x in out] == [10, 20, 40, 80, 160, 320, 320, 5], out)
 
 
+def fuzz_counts(rng, count):
+    tables, wants = [], []
+    for _ in range(count):
+        big = lambda: rng.randrange(2 ** rng.randrange(1, 33))
+        segments, datagrams = big(), big()
+        values = {"Tcp": {"InSegs": big(), "OutSegs": segments, "MaxConn": -1, "OutRsts": rng.randrange(segments + 1)},
+                  "Udp": {"InDatagrams": big(), "OutDatagrams": datagrams, "MemErrors": 0},
+                  "Icmp": {"OutMsgs": big(), "OutEchoReps": big()}, "UdpLite": {"OutDatagrams": big()}}
+        wants.append(segments - values["Tcp"]["OutRsts"] + datagrams)
+        table = ""
+        for name, fields in rng.sample(sorted(values.items()), len(values)):
+            fields = rng.sample(sorted(fields.items()), len(fields))
+            table += f"{name}: {' '.join(k for k, _ in fields)}\n{name}: {' '.join(str(v) for _, v in fields)}\n"
+        tables.append(table.encode())
+    out = run("autosleep", b"".join(b"sent_count <<'X'\n" + table + b"X\n" for table in tables)).split()
+    expect([int(x) for x in out] == wants, "counts", next((t for t, o, w in zip(tables, out, wants) if int(o) != w), out))
+    return count
+
+
 # --- wifi
 def text(rng):
     size = rng.choice((0, 1, 7, 8, 20, 32, 33, 63, 64, rng.randrange(90)))
@@ -141,15 +160,17 @@ def fuzz_logins(rng, count):
 
 def fuzz_networks(rng, count):
     cases = [c for c in (*WIFI_FIXED, *((text(rng), text(rng)) for _ in range(count))) if not problem_model(*c)]
-    out = run("wifi", b"".join(b"network " + quoted(*case) + b"\n" for case in cases))
+    hidden = [rng.choice((b"", b"hidden")) for _ in cases]
+    out = run("wifi", b"".join(b"network " + quoted(*case, word) + b"\n" for case, word in zip(cases, hidden)))
     # Read as the supplicant does: line by line, a quoted value from the first quote to the last
     blocks = out.split(b"network={\n")[1:]
     expect(len(blocks) == len(cases), "blocks", len(blocks), len(cases))
-    for (name, password), block in zip(cases, blocks):
+    for (name, password), word, block in zip(cases, hidden, blocks):
         lines = block.split(b"\n")
         expect(lines[-2:] == [b"}", b""], name, block)
         values = dict(line.split(b"=", 1) for line in lines[:-2])
         expect(len(values) == len(lines) - 2 and bytes.fromhex(values[b"ssid"].decode()) == name, name, block)
+        expect(values.get(b"scan_ssid") == (b"1" if word else None), name, word, block)
         if password:
             psk = values.pop(b"psk")
             expect(psk[psk.index(b'"') + 1:psk.rindex(b'"')] == password, password, block)
@@ -185,7 +206,7 @@ def main():
     print(f"seed {seed}", flush=True)
     check_attempts()
     jobs = [("autosleep", fuzz_autosleep, 150_000)] * 4 + [("logins", fuzz_logins, 100_000)] * 2 + \
-           [("networks", fuzz_networks, 6_000)] * 2 + [("scans", fuzz_scans, 20_000)]
+           [("networks", fuzz_networks, 6_000)] * 2 + [("scans", fuzz_scans, 20_000), ("counts", fuzz_counts, 4_000)]
     done = {}
     with ThreadPoolExecutor(WORKERS) as pool:
         running = [(name, pool.submit(job, random.Random(f"{seed} {i}"), count)) for i, (name, job, count) in enumerate(jobs)]

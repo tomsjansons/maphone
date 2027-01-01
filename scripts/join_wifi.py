@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Join a Wi-Fi network from the phone with a name and password kept in two files.
 
-Usage: tools/venv/bin/python scripts/join_wifi.py NAME_FILE PASSWORD_FILE
+Usage: tools/venv/bin/python scripts/join_wifi.py NAME_FILE PASSWORD_FILE [hidden]
 
 Sends both over the network on the USB cable into "wifi join" on the phone. Neither is
 ever shown, on a command line, or stored on the phone outside its memory. Only the
@@ -20,9 +20,10 @@ TCP_PORT = 7001
 
 
 def main():
-    if len(sys.argv) != 3:
+    hidden = " hidden" if sys.argv[3:] == ["hidden"] else ""
+    if len(sys.argv) != 3 and not hidden:
         sys.exit(__doc__)
-    lines = [Path(name).read_bytes().rstrip(b"\n") for name in sys.argv[1:]]
+    lines = [Path(name).read_bytes().rstrip(b"\n") for name in sys.argv[1:3]]
     if any(b"\n" in line for line in lines):
         sys.exit("each file must have a single line")
     device = next((p.device for p in list_ports.comports() if (p.vid, p.pid) == PHONE), None)
@@ -31,7 +32,7 @@ def main():
     with serial.Serial(device, 115200, timeout=0.2, write_timeout=30) as port:
         port.write(b"\x03\nstty -echo\n")
         time.sleep(0.3)
-        port.write(f"nc -l -s {PHONE_IP} -p {TCP_PORT} </dev/null | wifi join; "
+        port.write(f"nc -l -s {PHONE_IP} -p {TCP_PORT} </dev/null | wifi join{hidden}; "
                    "echo JOIN''ED:$?; stty echo\n".encode())
         deadline = time.monotonic() + 5
         while True:

@@ -4,9 +4,13 @@
 # the USB cable can't be reached from the Wi-Fi. Several machines at once, a part of the
 # tests in each, so it takes about a minute and a half.
 #
+# Usage: scripts/test_wifi_emulator.sh [PART...], all of them without a word: join again
+# sleeping awake safe hiding wpathree
+#
 # Before: scripts/build_wpa.sh, scripts/build_image.py, scripts/build_kernel.sh emulator-wifi
 set -eu
 cd "$(dirname "$0")/.."
+parts=${*:-join again sleeping awake safe hiding wpathree}
 work=build/k/emulator-wifi
 rm -rf $work; mkdir -p $work/root/test
 alpine=https://dl-cdn.alpinelinux.org/alpine/v3.23/main/armv7
@@ -37,7 +41,7 @@ machine() { # a network namespace
 	echo $! >/tmp/$1.pid
 }
 on() { where=/tmp/$1.pid; shift; nsenter -t "$(cat $where)" -n "$@"; }
-access_point() { # KEY_MGMT PMF
+access_point() { # KEY_MGMT PMF [HIDDEN]
 	cat >/tmp/ap.conf <<-AP
 	ctrl_interface=/tmp/ap-control
 	sae_pwe=2
@@ -49,6 +53,7 @@ access_point() { # KEY_MGMT PMF
 	pairwise=CCMP
 	key_mgmt=$1
 	ieee80211w=$2
+	ignore_broadcast_ssid=${3:-0}
 	psk="$password"
 	}
 	AP
@@ -185,9 +190,19 @@ count() { if [ -e /tmp/slept ]; then wc -l </tmp/slept; else echo 0; fi; }
 autosleep & sleep 17
 check "sleeps when nothing happens" test "$(count)" = 1
 rm -f /tmp/slept
-ping -c 125 -i 0.2 192.168.77.1 >/dev/null &
-sleep 24
-check "stays awake with traffic" test "$(count)" = 0
+phone=$(cat /tmp/wifi/address)
+# Somebody else pings it and tries to connect, ten times a second
+on ap ping -c 60 -i 0.2 "$phone" >/dev/null &
+on ap sh -c "for i in \$(seq 60); do nc -w 1 $phone 81; sleep 0.2; done" >/dev/null 2>&1 </dev/null &
+sleep 14
+check "sleeps although others knock" test "$(count)" -ge 1
+# A slow download
+on ap nc -l -p 5000 -e sh -c 'for i in $(seq 125); do echo part; sleep 0.2; done' &
+sleep 1; nc 192.168.77.1 5000 </dev/null >/tmp/slow &
+# From the first whole round of autosleep with traffic in it
+sleep 7; rm -f /tmp/slept; sleep 16
+check "stays awake with a download" test "$(count)" = 0
+check "  which really runs" test "$(wc -l </tmp/slow)" -gt 50
 wait $!; sleep 17
 check "  and sleeps after it" test "$(count)" = 1
 echo 0 >$light; rm -f /tmp/slept; sleep 12
@@ -228,6 +243,17 @@ check "Wi-Fi: no open TCP port" test -z "$open"
 
 echo "== finished"
 END
+# On its own, as Linux remembers an access point's name for half a minute
+cat >$work/root/test/hiding <<'END'
+access_point WPA-PSK 0 1; sleep 2
+check "scan shows a hidden network" sh -c 'wifi scan | grep -q "(hidden)"'
+refuse "a hidden one is not called by name unasked" join "$name" "$password"
+wifi off
+check "join hidden" sh -c 'printf "%s\n%s\n" "$0" "$1" | wifi join hidden' "$name" "$password"
+wifi off
+echo "== finished"
+END
+
 cat >$work/root/test/wpathree <<'END'
 access_point SAE 2; sleep 2
 check "scan says WPA3" sh -c 'wifi scan | grep -q "WPA3 .*test"'
@@ -248,15 +274,15 @@ END
 cat build/maphone-ramdisk.cpio.gz $work/test.cpio.gz >$work/ramdisk
 
 docker run --rm -v "$PWD/build:/b:ro" -v "$PWD/$work:/out" maphone-kbuild sh -c '
-	for part in join again sleeping awake safe wpathree; do
-		timeout 120 qemu-system-arm -M virt -cpu cortex-a7 -m 512 -nographic -no-reboot -net none \
+	for part in '"$parts"'; do
+		timeout 300 qemu-system-arm -M virt -cpu cortex-a7 -m 512 -nographic -no-reboot -net none \
 			-kernel /b/k/out-emulator-wifi/arch/arm/boot/zImage -initrd /out/ramdisk \
 			-append "console=ttyAMA0 panic=1 maphone.tty=null loglevel=4 wifi.test=$part" \
 			</dev/null >/out/$part.log 2>&1 &
 	done
 	wait'
 ok=1
-for part in join again sleeping awake safe wpathree; do
+for part in $parts; do
 	echo "=== $part"
 	tr -d '\r' <$work/$part.log | grep -av '^$'
 	grep -q "== finished" $work/$part.log && ! grep -q "^FAIL" $work/$part.log || ok=

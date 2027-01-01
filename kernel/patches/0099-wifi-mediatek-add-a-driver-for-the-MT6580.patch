@@ -19,10 +19,10 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  drivers/net/wireless/mediatek/Makefile        |    1 +
  drivers/net/wireless/mediatek/mt6580/Kconfig  |    8 +
  drivers/net/wireless/mediatek/mt6580/Makefile |    3 +
- drivers/net/wireless/mediatek/mt6580/hif.c    |  817 +++++++++++
- drivers/net/wireless/mediatek/mt6580/mac.c    | 1262 +++++++++++++++++
+ drivers/net/wireless/mediatek/mt6580/hif.c    |  839 +++++++++++
+ drivers/net/wireless/mediatek/mt6580/mac.c    | 1264 +++++++++++++++++
  drivers/net/wireless/mediatek/mt6580/mt6580.h |  465 ++++++
- 7 files changed, 2557 insertions(+)
+ 7 files changed, 2581 insertions(+)
  create mode 100644 drivers/net/wireless/mediatek/mt6580/Kconfig
  create mode 100644 drivers/net/wireless/mediatek/mt6580/Makefile
  create mode 100644 drivers/net/wireless/mediatek/mt6580/hif.c
@@ -75,10 +75,10 @@ index 0000000..772fd02
 +mt6580-wifi-y := hif.o mac.o
 diff --git a/drivers/net/wireless/mediatek/mt6580/hif.c b/drivers/net/wireless/mediatek/mt6580/hif.c
 new file mode 100644
-index 0000000..30e0307
+index 0000000..356dfe3
 --- /dev/null
 +++ b/drivers/net/wireless/mediatek/mt6580/hif.c
-@@ -0,0 +1,817 @@
+@@ -0,0 +1,839 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Wi-Fi of the MT6580: registers, packets in and out, and loading the firmware.
@@ -299,8 +299,30 @@ index 0000000..30e0307
 +	return (struct wifi_tx_cb *)IEEE80211_SKB_CB(skb)->driver_data;
 +}
 +
-+/* Nobody will tell what becomes of this one, if it was sent at all. */
-+static void forget(struct wifi *w, struct sk_buff *skb)
++/*
++ * Data and commands: gone to the chip, which doesn't tell what becomes of them. Data has an
++ * Ethernet header by now, so mac80211 must not look for its own.
++ */
++static void sent_blindly(struct wifi *w, struct sk_buff *skb)
++{
++	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
++	struct ieee80211_tx_status status = { .skb = skb, .info = info };
++
++	if (tx_cb(skb)->queue < 0) {
++		dev_consume_skb_any(skb);
++		return;
++	}
++	skb_pull(skb, WIFI_TX_HEADER);
++	ieee80211_tx_info_clear_status(info);
++	info->status.rates[0].idx = -1;
++	info->flags |= IEEE80211_TX_STAT_NOACK_TRANSMITTED | IEEE80211_TX_CTL_HW_80211_ENCAP;
++	local_bh_disable();
++	ieee80211_tx_status_ext(w->hw, &status);
++	local_bh_enable();
++}
++
++/* Never sent */
++static void drop(struct wifi *w, struct sk_buff *skb)
 +{
 +	if (tx_cb(skb)->queue < 0) {
 +		dev_kfree_skb_any(skb);
@@ -377,7 +399,7 @@ index 0000000..30e0307
 +				w->sent[header->id] = skb;
 +				spin_unlock_bh(&w->lock);
 +			} else {
-+				forget(w, skb);
++				sent_blindly(w, skb);
 +			}
 +			if (ac >= 0)
 +				sent_one(w, ac);
@@ -545,7 +567,7 @@ index 0000000..30e0307
 +static int wifi_queue(struct wifi *w, struct sk_buff *skb, enum wifi_queue queue)
 +{
 +	if (!test_bit(WIFI_RUNNING, &w->flags) || test_bit(WIFI_FAILED, &w->flags)) {
-+		forget(w, skb);
++		drop(w, skb);
 +		return -ENODEV;
 +	}
 +	if (tx_cb(skb)->queue >= 0) {
@@ -737,7 +759,7 @@ index 0000000..30e0307
 +
 +	for (i = 0; i < WIFI_NUM_QUEUES; i++) {
 +		while ((skb = skb_dequeue(&w->queue[i])))
-+			forget(w, skb);
++			drop(w, skb);
 +	}
 +	forget_sent(w);
 +	for (i = 0; i < IEEE80211_NUM_ACS; i++) {
@@ -898,10 +920,10 @@ index 0000000..30e0307
 +}
 diff --git a/drivers/net/wireless/mediatek/mt6580/mac.c b/drivers/net/wireless/mediatek/mt6580/mac.c
 new file mode 100644
-index 0000000..5255dd5
+index 0000000..de90dc7
 --- /dev/null
 +++ b/drivers/net/wireless/mediatek/mt6580/mac.c
-@@ -0,0 +1,1262 @@
+@@ -0,0 +1,1264 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Wi-Fi of the MT6580: what mac80211 asks for, in the firmware's words.
@@ -1141,6 +1163,7 @@ index 0000000..5255dd5
 +	struct wifi *w = hw->priv;
 +
 +	wifi_scan_finished(w, true);
++	cancel_delayed_work_sync(&w->scan_timeout);
 +	wifi_power_off(w);
 +	wifi_forget(w);
 +}
@@ -1183,6 +1206,7 @@ index 0000000..5255dd5
 +	struct wifi *w = hw->priv;
 +
 +	wifi_scan_finished(w, true);
++	cancel_delayed_work_sync(&w->scan_timeout);
 +	/* The work that receives reads it once each time, so after this one it is unused. */
 +	WRITE_ONCE(w->vif, NULL);
 +	flush_work(&w->work);

@@ -70,7 +70,7 @@ wasn't measured.
 ## Using Wi-Fi
 ```sh
 wifi scan     # the networks around
-wifi join     # asks for name and password
+wifi join     # asks for name and password. "wifi join hidden" if the scan shows it without a name
 wifi status
 wifi off      # forgets the login, and the radio has no power
 ```
@@ -80,8 +80,8 @@ wifi off      # forgets the login, and the radio has no power
   While the network is away it looks for it less and less often, at the end every 2 minutes.
 - **Sleep:** the radio goes off before the phone sleeps and starts when it wakes, in the background, so the screen
   doesn't wait for it. It looks for the network at once. Nothing reaches the phone by Wi-Fi while it sleeps.
-- **With the screen off, traffic keeps the phone awake:** one packet or more sent per second, which a download does
-  too. It sleeps once that was over for the time in `/etc/autosleep`. What others send to everybody in the Wi-Fi doesn't count.
+- **With the screen off, traffic keeps the phone awake:** one packet or more sent per second over connections, which a download does
+  too. It sleeps once that was over for the time in `/etc/autosleep`. Pings from others in the Wi-Fi don't count.
   A connection that is open but quiet doesn't either. See [autosleep](../rootfs/lib/autosleep/README.md).
 - **The login** is in `/tmp/wifi/config`, so only in memory, readable by root only. A program can pipe it in:
   `join` reads two lines, name and password. They are never on a command line or in a log.
@@ -119,15 +119,16 @@ kill $!
 
 It should print eleven lines: ten with `ok`, then `OK: nothing but the test's own server can be reached`.
 
-- **First four lines:** the test's own server answers on the phone's Wi-Fi address, the login answers over the cable,
-  and packets made by hand arrive, also with the laptop's cable address as sender. If one of these
-  is `BAD`, the rest proves nothing. Many routers keep Wi-Fi devices apart.
+- **First three lines:** the test's own server answers on the phone's Wi-Fi address, the login answers over the cable,
+  and packets made by hand arrive. If one of these is `BAD`, the rest proves nothing. Many routers keep Wi-Fi devices apart.
+- **The fourth:** the same packet with the laptop's cable address as sender. The phone drops it, as that
+  address doesn't belong in the Wi-Fi (`rp_filter`), so `no answer`.
 - **Next four:** login and server at `10.213.77.1`, asked through the Wi-Fi, with the laptop's own
   address and with its cable address as sender. All must say `no answer`.
 - **Last two:** of all 65535 ports on the Wi-Fi address only 9999 is open, and every port answered. Silent ports
   can also come from a bad connection, so then run it again.
 
-Tried between two pretend machines on the laptop: all fine with the rule of `/init`, and four times `BAD` without it.
+Tried between two pretend machines on the laptop, set up like the phone.
 
 ## What is left
 1. **Try it on the phone**, step by step: 3.5 V and calibration, firmware, scan, join, traffic.
@@ -139,7 +140,9 @@ Tried between two pretend machines on the laptop: all fine with the rule of `/in
      drops them: then a goodbye from the access point goes unnoticed until its beacons stop.
    - **The same, sent.** The driver hands them over unencrypted but marked as protected. The vendor's source says that the
      hardware sees the mark and encrypts. If it doesn't, Linux has to (`IEEE80211_KEY_FLAG_SW_MGMT_TX`).
-   - To test both: an access point that requires protection, leave with `wifi off`, and let it send the phone away.
+   - **Data frames sent again by an attacker.** Linux can't notice them, as the packet numbers are gone when a frame arrives.
+     The driver says that the chip checks them, which is a guess. To test, a second Wi-Fi card has to record a frame and send it again.
+   - To test protected management frames: an access point that requires protection, leave with `wifi off`, and let it send the phone away.
    - How long Wi-Fi takes to come back after a sleep, and that a download with the screen off and no cable isn't cut.
    - How many packets the phone sends by itself while connected and idle. It must stay well below one per second, or it never sleeps.
    - 30 seconds after the start, whether `dmesg` has "disabling" lines for `vcn18`, `vcn28` or `vcn33`.

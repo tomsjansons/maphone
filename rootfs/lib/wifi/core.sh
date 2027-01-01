@@ -23,11 +23,11 @@ settings() {
 	echo "sae_pwe=2"
 }
 
-# network NAME PASSWORD: for the supplicant, from a login without a problem
+# network NAME PASSWORD [hidden]: for the supplicant, from a login without a problem
 network() {
 	echo "network={"
 	echo "ssid=$(hex "$1")"
-	echo "scan_ssid=1"
+	[ "$3" != hidden ] || echo "scan_ssid=1"
 	if [ -n "$2" ]; then
 		echo "key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE"
 		echo "ieee80211w=1"

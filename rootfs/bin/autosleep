@@ -9,7 +9,7 @@ while sleep $pause; do
 	read -r dark </sys/class/backlight/backlight/bl_power
 	read -r battery </sys/class/power_supply/battery/status
 	! grep -qs active /sys/bus/platform/devices/*.audio-controller/power/runtime_status || sound=active
-	[ ! -e /sys/class/net/wlan0 ] || read -r now </sys/class/net/wlan0/statistics/tx_packets
+	[ ! -e /proc/net/snmp ] || now=$(sent_count </proc/net/snmp)
 	after_pause $waited $pause $sent "$limit" "$dark" "$battery" "$sound" "$now"
 	[ $action = sleep ] || continue
 	if suspend 2>/dev/kmsg; then result=slept; else result=failed; fi
