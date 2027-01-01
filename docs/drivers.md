@@ -30,15 +30,22 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 15 | Suspend | working |
 | 16 | Cameras | |
 | 17 | Mobile modem | |
-| 18 | Writing to internal storage, `userdata` only | hold: needs a decision |
+| 18 | Writing to internal storage, `userdata` only | working. Approved |
 | 19 | Vibrator strength | working, together with 13. Android's voltage is approved |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
+| 21 | A terminal and keyboard on the screen | after 15, 18 and 13 |
+| 22 | A full Linux (packages, users) on `userdata`, started from our RAM disk | after 18 |
+| 23 | No way back into Android by accident: our system in `boot` too | after 22 |
 
 ## Rules
 On top of those in `CLAUDE.md`:
 
-- The only partition to write is `recovery`, through `scripts/try_kernel.py`. eMMC stays
-  read only in the kernel.
+- From the laptop, write only `recovery`, through `scripts/try_kernel.py`. In the kernel, eMMC
+  stays read only except for `userdata`, which the user approved on 2027-01-01, with the loss
+  of all that is on it.
+- The user also gave up Android itself, as the backup has it. That is no reason to write to
+  `system`, `vendor` or `boot` before an item needs it. The partitions named in `CLAUDE.md` stay
+  forbidden.
 - Never change a regulator's voltage. Switching on a supply at the voltage the bootloader
   left is fine if the stock kernel does the same. If an item can't work without changing a
   voltage, stop and report. Approved by the user on 2027-01-01, and nothing beyond them:
@@ -209,12 +216,3 @@ Steps that need hands on the phone. Nothing else waits for these.
   and for clicks at the start and end. See [sound.md](sound.md).
 - **USB host:** needs a USB-C or micro USB OTG adapter and something to plug in, such as a keyboard
   or a stick. The phone has one port, which is also our way in, so nobody can test this alone.
-- **Writing to internal storage, a decision:** saving files across restarts, for the goal at the top,
-  means letting our kernel write to the phone's own storage. Today it refuses every write.
-  - Only `userdata` (11.8 GB) would open, by its address, checked in the driver for every
-    command. Everything else stays shut, so the IMEI, the radio data and the bootloader
-    can't be reached by a mistake elsewhere.
-  - It wipes Android's data. Android itself would still start, as after a factory reset.
-  - The storage already shows damage, see [device.md](device.md#known-fault-damaged-data-on-flash).
-    So test the whole partition first, and keep copies of files that matter.
-  - Recommended now. An SD card works too, and would come first if the test finds bad spots.
