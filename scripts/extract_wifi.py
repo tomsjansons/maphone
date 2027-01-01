@@ -51,6 +51,7 @@ def check_calibration(data):
     for i, byte in enumerate(data[:512]):
         checksum = checksum ^ byte if i & 1 else checksum + byte & 0xFF
     u16 = lambda at: int.from_bytes(data[at:at + 2], "little")
+    u32 = lambda at: int.from_bytes(data[at:at + 4], "little")
     mac = data[4:10]
     for good, problem in (
         (len(data) == 514 and data[512] == 0xAA, "has another layout"),
@@ -60,6 +61,8 @@ def check_calibration(data):
         (data[196] == 1 and any(data[12:34]), "has no transmit power"),
         (max(data[12:34]) <= 40, "has transmit power above 20 dBm"),
         (data[198] == 1 and 0 < max(data[199:202]) <= 40, "has no limits for channels 1 and 11"),
+        (data[468] == 0, "has power offsets, which nobody has understood yet"),
+        (not u32(124) >> 27 & 1 or u32(80), "has radio settings that the stock driver would complete"),
     ):
         if not good:
             sys.exit(f"the calibration {problem}")

@@ -6,6 +6,7 @@
 	vcn18: vcn18 { };
 	vcn28: vcn28 { };
 	/* One voltage for both. Starts at 3.6 V, and the radio driver sets 3.5. */
+	/* Starts at 3.6 V. That is in the range, so Linux leaves it until the radio's driver asks. */
 	vcn33_bt: vcn33-bt {
 		regulator-min-microvolt = <3500000>;
 		regulator-max-microvolt = <3600000>;

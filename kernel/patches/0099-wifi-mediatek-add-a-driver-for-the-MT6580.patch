@@ -19,10 +19,10 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  drivers/net/wireless/mediatek/Makefile        |    1 +
  drivers/net/wireless/mediatek/mt6580/Kconfig  |    8 +
  drivers/net/wireless/mediatek/mt6580/Makefile |    3 +
- drivers/net/wireless/mediatek/mt6580/hif.c    |  815 ++++++++++++
- drivers/net/wireless/mediatek/mt6580/mac.c    | 1181 +++++++++++++++++
- drivers/net/wireless/mediatek/mt6580/mt6580.h |  438 ++++++
- 7 files changed, 2447 insertions(+)
+ drivers/net/wireless/mediatek/mt6580/hif.c    |  817 +++++++++++
+ drivers/net/wireless/mediatek/mt6580/mac.c    | 1262 +++++++++++++++++
+ drivers/net/wireless/mediatek/mt6580/mt6580.h |  465 ++++++
+ 7 files changed, 2557 insertions(+)
  create mode 100644 drivers/net/wireless/mediatek/mt6580/Kconfig
  create mode 100644 drivers/net/wireless/mediatek/mt6580/Makefile
  create mode 100644 drivers/net/wireless/mediatek/mt6580/hif.c
@@ -75,10 +75,10 @@ index 0000000..772fd02
 +mt6580-wifi-y := hif.o mac.o
 diff --git a/drivers/net/wireless/mediatek/mt6580/hif.c b/drivers/net/wireless/mediatek/mt6580/hif.c
 new file mode 100644
-index 0000000..ec59209
+index 0000000..30e0307
 --- /dev/null
 +++ b/drivers/net/wireless/mediatek/mt6580/hif.c
-@@ -0,0 +1,815 @@
+@@ -0,0 +1,817 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Wi-Fi of the MT6580: registers, packets in and out, and loading the firmware.
@@ -266,6 +266,11 @@ index 0000000..ec59209
 +		ieee80211_restart_hw(w->hw);
 +}
 +
++struct wifi_tx_cb {
++	s8 queue;		/* of mac80211, or -1 for our own commands */
++	bool want_status;
++};
++
 +/* A queue has room again: let mac80211 go on. */
 +static void sent_one(struct wifi *w, unsigned int q)
 +{
@@ -287,6 +292,22 @@ index 0000000..ec59209
 +	local_bh_disable();
 +	ieee80211_tx_status_skb(w->hw, skb);
 +	local_bh_enable();
++}
++
++static struct wifi_tx_cb *tx_cb(struct sk_buff *skb)
++{
++	return (struct wifi_tx_cb *)IEEE80211_SKB_CB(skb)->driver_data;
++}
++
++/* Nobody will tell what becomes of this one, if it was sent at all. */
++static void forget(struct wifi *w, struct sk_buff *skb)
++{
++	if (tx_cb(skb)->queue < 0) {
++		dev_kfree_skb_any(skb);
++		return;
++	}
++	skb_pull(skb, WIFI_TX_HEADER);
++	ieee80211_free_txskb(w->hw, skb);
 +}
 +
 +static struct sk_buff *take_sent(struct wifi *w, unsigned int id)
@@ -325,17 +346,6 @@ index 0000000..ec59209
 +	return true;
 +}
 +
-+/* Ours have no mac80211 queue: commands. */
-+struct wifi_tx_cb {
-+	s8 queue;
-+	bool want_status;
-+};
-+
-+static struct wifi_tx_cb *tx_cb(struct sk_buff *skb)
-+{
-+	return (struct wifi_tx_cb *)IEEE80211_SKB_CB(skb)->driver_data;
-+}
-+
 +static bool wifi_transmit(struct wifi *w)
 +{
 +	static const u8 order[] = { WIFI_Q_CMD, WIFI_Q_VO, WIFI_Q_VI, WIFI_Q_BE,
@@ -362,14 +372,12 @@ index 0000000..ec59209
 +				header->flags |= WIFI_TX_NEED_ACK;
 +			}
 +			port_write(w, q == WIFI_Q_CMD, skb->data, skb->len);
-+			if (ac < 0) {
-+				dev_kfree_skb_any(skb);
-+			} else if (tx_cb(skb)->want_status) {
++			if (tx_cb(skb)->want_status) {
 +				spin_lock_bh(&w->lock);
 +				w->sent[header->id] = skb;
 +				spin_unlock_bh(&w->lock);
 +			} else {
-+				ieee80211_free_txskb(w->hw, skb);
++				forget(w, skb);
 +			}
 +			if (ac >= 0)
 +				sent_one(w, ac);
@@ -537,10 +545,7 @@ index 0000000..ec59209
 +static int wifi_queue(struct wifi *w, struct sk_buff *skb, enum wifi_queue queue)
 +{
 +	if (!test_bit(WIFI_RUNNING, &w->flags) || test_bit(WIFI_FAILED, &w->flags)) {
-+		if (tx_cb(skb)->queue < 0)
-+			dev_kfree_skb_any(skb);
-+		else
-+			ieee80211_free_txskb(w->hw, skb);
++		forget(w, skb);
 +		return -ENODEV;
 +	}
 +	if (tx_cb(skb)->queue >= 0) {
@@ -731,12 +736,8 @@ index 0000000..ec59209
 +	unsigned int i;
 +
 +	for (i = 0; i < WIFI_NUM_QUEUES; i++) {
-+		while ((skb = skb_dequeue(&w->queue[i]))) {
-+			if (tx_cb(skb)->queue < 0)
-+				dev_kfree_skb_any(skb);
-+			else
-+				ieee80211_free_txskb(w->hw, skb);
-+		}
++		while ((skb = skb_dequeue(&w->queue[i])))
++			forget(w, skb);
 +	}
 +	forget_sent(w);
 +	for (i = 0; i < IEEE80211_NUM_ACS; i++) {
@@ -824,7 +825,7 @@ index 0000000..ec59209
 +	static const u8 off[4] = { 1 };
 +	u32 val;
 +
-+	cancel_delayed_work(&w->restart_work);
++	cancel_delayed_work_sync(&w->restart_work);
 +	if (!w->block_on)
 +		return;
 +	if (!test_bit(WIFI_FAILED, &w->flags)) {
@@ -847,9 +848,10 @@ index 0000000..ec59209
 +	w->awake = false;
 +	mutex_unlock(&w->bus);
 +
-+	cancel_delayed_work(&w->restart_work);
 +	cancel_work_sync(&w->work);
 +	cancel_delayed_work_sync(&w->sleep_work);
++	/* Last, as the others can start it. Not any more: nothing fails while not running. */
++	cancel_delayed_work_sync(&w->restart_work);
 +	wifi_reset_queues(w);
 +	clear_bit(WIFI_FAILED, &w->flags);
 +	mt6580_consys_put(w->dev->parent, MT6580_CONSYS_WIFI);
@@ -896,10 +898,10 @@ index 0000000..ec59209
 +}
 diff --git a/drivers/net/wireless/mediatek/mt6580/mac.c b/drivers/net/wireless/mediatek/mt6580/mac.c
 new file mode 100644
-index 0000000..e6413c1
+index 0000000..5255dd5
 --- /dev/null
 +++ b/drivers/net/wireless/mediatek/mt6580/mac.c
-@@ -0,0 +1,1181 @@
+@@ -0,0 +1,1262 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Wi-Fi of the MT6580: what mac80211 asks for, in the firmware's words.
@@ -922,6 +924,8 @@ index 0000000..e6413c1
 +#define RX_WINDOW		16
 +#define JOIN_MS			3000
 +#define NUM_CHANNELS		13
++#define NUM_LIMITS		14	/* stock has one for channel 14 too */
++#define COUNTRY			('D' << 8 | 'E')	/* see wifi_configure() */
 +
 +#define CHANNEL(n) { .band = NL80211_BAND_2GHZ, .center_freq = 2407 + 5 * (n), \
 +		     .hw_value = (n), .max_power = MAX_TX_POWER / 2 }
@@ -975,7 +979,13 @@ index 0000000..e6413c1
 +	},
 +};
 +
-+/* What the firmware is told at every start, in the order of the stock driver. */
++/*
++ * What the firmware is told at every start, in the order of the stock driver.
++ *
++ * The stock driver's limits don't know "EU". Its countries all have the same there
++ * for 2.4 GHz, so this is what it sends for one of them: channels 1 to 13, and a limit of
++ * 20 dBm on each.
++ */
 +static int wifi_configure(struct wifi *w)
 +{
 +	const struct wifi_calibration *cal = w->cal;
@@ -995,11 +1005,15 @@ index 0000000..e6413c1
 +		__le16 size;
 +	} __packed window = { 1, 0, cpu_to_le16(RX_WINDOW) };
 +	struct cmd_channels channels = {
-+		.country = cpu_to_le16('E' << 8 | 'U'),
++		.country = cpu_to_le16(COUNTRY),
 +		.bands[0] = { .reg_class = 81, .band = BAND_2GHZ, .spacing = 1,
 +			      .first = 1, .num = NUM_CHANNELS },
 +	};
-+	static const u8 country_power[16];
++	struct cmd_country_power country = {
++		.country = cpu_to_le16(COUNTRY),
++		.num = NUM_LIMITS,
++	};
++	static const u8 has_5ghz[4];
 +	u8 capability[32] = {};
 +	s8 power[sizeof(cal->tx_power)];
 +	u8 edge[4];
@@ -1021,19 +1035,51 @@ index 0000000..e6413c1
 +	for (i = 0; i < ARRAY_SIZE(power); i++)
 +		power[i] = min_t(s8, cal->tx_power[i], MAX_TX_POWER);
 +	ret = ret ?: wifi_command(w, CMD_TX_POWER, power, sizeof(power));
-+	if (cal->tx_power_offset_valid)
-+		ret = ret ?: wifi_command(w, CMD_TX_POWER_OFFSET, cal->tx_power_offset,
-+					  sizeof(cal->tx_power_offset));
 +	ret = ret ?: wifi_command(w, CMD_RADIO_SETTINGS, cal->radio, sizeof(cal->radio));
 +	ret = ret ?: wifi_command(w, CMD_CHANNELS, &channels, sizeof(channels));
-+	ret = ret ?: wifi_command(w, CMD_COUNTRY_POWER, country_power, sizeof(country_power));
-+	if (cal->edge_power_valid) {
-+		for (i = 0; i < ARRAY_SIZE(cal->edge_power); i++)
-+			edge[i] = min_t(s8, cal->edge_power[i], MAX_TX_POWER);
-+		edge[3] = 1;		/* up to channel 13 */
-+		ret = ret ?: wifi_command(w, CMD_EDGE_POWER, edge, sizeof(edge));
++	for (i = 0; i < NUM_LIMITS; i++) {
++		country.limits[i].channel = i + 1;
++		country.limits[i].cck = MAX_TX_POWER;
++		country.limits[i].mhz20 = MAX_TX_POWER;
++		country.limits[i].mhz40 = MAX_TX_POWER;
++		country.limits[i].mhz80 = MAX_TX_POWER;
++		country.limits[i].mhz160 = MAX_TX_POWER;
 +	}
++	ret = ret ?: wifi_command(w, CMD_COUNTRY_POWER, &country, sizeof(country));
++	for (i = 0; i < ARRAY_SIZE(cal->edge_power); i++)
++		edge[i] = min_t(s8, cal->edge_power[i], MAX_TX_POWER);
++	edge[3] = 1;			/* up to channel 13 */
++	ret = ret ?: wifi_command(w, CMD_EDGE_POWER, edge, sizeof(edge));
++	ret = ret ?: wifi_command(w, CMD_HAS_5GHZ, has_5ghz, sizeof(has_5ghz));
 +	return ret ?: wifi_command(w, CMD_RX_BLOCK_ACK_SIZE, &window, sizeof(window));
++}
++
++/* For the work in hif.c, which runs at any time. */
++static void wifi_set_peer(struct wifi *w, const struct ieee80211_sta *sta)
++{
++	struct wifi_peer peer = {};
++
++	if (sta) {
++		const struct ieee80211_channel *chan = w->vif->bss_conf.chanreq.oper.chan;
++
++		peer.valid = true;
++		peer.qos = sta->wme;
++		ether_addr_copy(peer.addr, sta->addr);
++		peer.freq = chan ? chan->center_freq : 0;
++	}
++	spin_lock_bh(&w->lock);
++	w->peer = peer;
++	spin_unlock_bh(&w->lock);
++}
++
++static struct wifi_peer wifi_get_peer(struct wifi *w)
++{
++	struct wifi_peer peer;
++
++	spin_lock_bh(&w->lock);
++	peer = w->peer;
++	spin_unlock_bh(&w->lock);
++	return peer;
 +}
 +
 +static void wifi_forget(struct wifi *w)
@@ -1042,7 +1088,8 @@ index 0000000..e6413c1
 +	w->connected = false;
 +	w->told_dtim = false;
 +	w->have_channel = false;
-+	w->station = NULL;
++	WRITE_ONCE(w->station, NULL);
++	wifi_set_peer(w, NULL);
 +}
 +
 +static int wifi_start(struct ieee80211_hw *hw)
@@ -1127,7 +1174,7 @@ index 0000000..e6413c1
 +	}
 +	ret = ret ?: wifi_command(w, CMD_RX_FILTER, &filter, sizeof(filter));
 +	if (!ret)
-+		w->vif = vif;
++		WRITE_ONCE(w->vif, vif);
 +	return ret;
 +}
 +
@@ -1136,7 +1183,7 @@ index 0000000..e6413c1
 +	struct wifi *w = hw->priv;
 +
 +	wifi_scan_finished(w, true);
-+	/* The work that receives uses it. */
++	/* The work that receives reads it once each time, so after this one it is unused. */
 +	WRITE_ONCE(w->vif, NULL);
 +	flush_work(&w->work);
 +}
@@ -1432,10 +1479,11 @@ index 0000000..e6413c1
 +
 +	if (w->connected || !sta || !w->vif->cfg.assoc)
 +		return;
++	wifi_set_peer(w, sta);
 +	wifi_tell_edca(w, sta->wme);
 +	wifi_tell_bss(w, sta);
 +	wifi_tell_station(w, sta, true);
-+	w->connected = true;
++	WRITE_ONCE(w->connected, true);
 +	w->told_dtim = false;
 +	wifi_tell_dtim(w);
 +	wifi_tell_power_save(w);
@@ -1447,7 +1495,9 @@ index 0000000..e6413c1
 +
 +	if (!w->connected)
 +		return;
-+	w->connected = false;
++	WRITE_ONCE(w->connected, false);
++	/* An event about the old connection must not reach mac80211 after this. */
++	flush_work(&w->work);
 +	wifi_command(w, CMD_BSS_ABORT, abort, sizeof(abort));
 +	wifi_tell_bss(w, NULL);
 +}
@@ -1463,11 +1513,14 @@ index 0000000..e6413c1
 +
 +		if (w->station)
 +			return -ENOSPC;
-+		w->station = sta;
++		WRITE_ONCE(w->station, sta);
++		wifi_set_peer(w, sta);
 +		ret = wifi_update_active(w);
 +		ret = ret ?: wifi_tell_station(w, sta, false);
-+		if (ret)
-+			w->station = NULL;
++		if (ret) {
++			WRITE_ONCE(w->station, NULL);
++			wifi_set_peer(w, NULL);
++		}
 +		return ret;
 +	}
 +	if (old == IEEE80211_STA_AUTH && new == IEEE80211_STA_ASSOC)
@@ -1481,7 +1534,8 @@ index 0000000..e6413c1
 +		wifi_disconnect(w);
 +		wifi_release_channel(w);
 +		wifi_command(w, CMD_STATION_REMOVE, body, sizeof(body));
-+		w->station = NULL;
++		WRITE_ONCE(w->station, NULL);
++		wifi_set_peer(w, NULL);
 +		wifi_update_active(w);
 +	}
 +	return 0;
@@ -1525,6 +1579,11 @@ index 0000000..e6413c1
 +	return 0;
 +}
 +
++/*
++ * Data has a queue of its own and could overtake the key. So wait until the firmware has
++ * it: it gives no answer to a key, but carries out commands in order, so the answer to a
++ * question after it will do.
++ */
 +static int wifi_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 +			struct ieee80211_vif *vif, struct ieee80211_sta *sta,
 +			struct ieee80211_key_conf *key)
@@ -1539,6 +1598,7 @@ index 0000000..e6413c1
 +		.index = key->keyidx,
 +		.len = key->keylen,
 +	};
++	u8 capability[32];
 +	int ret;
 +
 +	switch (key->cipher) {
@@ -1548,6 +1608,8 @@ index 0000000..e6413c1
 +	case WLAN_CIPHER_SUITE_TKIP:
 +		body.cipher = KEY_TKIP;
 +		break;
++	case WLAN_CIPHER_SUITE_AES_CMAC:
++		return 1;		/* mac80211 does it */
 +	default:
 +		return -EOPNOTSUPP;
 +	}
@@ -1568,8 +1630,14 @@ index 0000000..e6413c1
 +	}
 +	ret = wifi_command(w, CMD_KEY, &body, sizeof(body));
 +	memzero_explicit(&body, sizeof(body));
++	if (cmd != SET_KEY)
++		return 0;
++	ret = ret ?: wifi_ask(w, CMD_CAPABILITY, sizeof(capability), capability,
++			      sizeof(capability));
++	if (ret < 0)
++		return ret;
 +	key->hw_key_idx = key->keyidx;
-+	return ret;
++	return 0;
 +}
 +
 +static u64 wifi_prepare_multicast(struct ieee80211_hw *hw, struct netdev_hw_addr_list *list)
@@ -1709,13 +1777,16 @@ index 0000000..e6413c1
 +		header.type_offset = (WIFI_TX_HEADER + hdrlen) / 2;
 +		header.mac_len = hdrlen;
 +		header.format = WIFI_TX_FORMAT_80211;
-+		header.station = w->station ? WIFI_STATION : WIFI_STATION_NONE;
++		header.station = READ_ONCE(w->station) ? WIFI_STATION : WIFI_STATION_NONE;
 +		header.flags = WIFI_TX_BASIC_RATE;
 +	} else {
 +		bool all = is_multicast_ether_addr(ieee80211_get_DA(hdr));
 +
 +		/* The firmware tells the access point itself when it sleeps. */
 +		if (!ieee80211_is_data_present(fc))
++			goto drop;
++		/* Only the firmware encrypts. Never send what was meant to be secret. */
++		if (ieee80211_has_protected(fc) && !IEEE80211_SKB_CB(skb)->control.hw_key)
 +			goto drop;
 +		if (ieee80211_is_data_qos(fc))
 +			priority = ieee80211_get_tid(hdr) & 7;
@@ -1743,7 +1814,8 @@ index 0000000..e6413c1
 +	ieee80211_free_txskb(hw, skb);
 +}
 +
-+static void wifi_receive_bar(struct wifi *w, const struct wifi_rx_header *header,
++static void wifi_receive_bar(struct wifi *w, const struct ieee80211_vif *vif,
++			     const struct wifi_peer *peer, const struct wifi_rx_header *header,
 +			     struct ieee80211_rx_status *status)
 +{
 +	u16 seq = le16_to_cpu(header->seq);
@@ -1756,8 +1828,8 @@ index 0000000..e6413c1
 +	skb_reserve(skb, NET_SKB_PAD);
 +	bar = skb_put_zero(skb, sizeof(*bar));
 +	bar->frame_control = cpu_to_le16(IEEE80211_FTYPE_CTL | IEEE80211_STYPE_BACK_REQ);
-+	ether_addr_copy(bar->ra, w->vif->addr);
-+	ether_addr_copy(bar->ta, w->vif->bss_conf.bssid);
++	ether_addr_copy(bar->ra, vif->addr);
++	ether_addr_copy(bar->ta, peer->addr);
 +	bar->control = cpu_to_le16(IEEE80211_BAR_CTRL_CBMTID_COMPRESSED_BA |
 +				   FIELD_GET(WIFI_RX_TID, seq) <<
 +				   IEEE80211_BAR_CTRL_TID_INFO_SHIFT);
@@ -1767,7 +1839,7 @@ index 0000000..e6413c1
 +}
 +
 +/* Give the frame back the header that it had in the air. */
-+static bool wifi_make_80211(struct wifi *w, struct sk_buff *skb,
++static bool wifi_make_80211(const struct wifi_peer *peer, struct sk_buff *skb,
 +			    const struct wifi_rx_header *header, bool protected)
 +{
 +	struct ieee80211_qos_hdr hdr = {
@@ -1780,12 +1852,12 @@ index 0000000..e6413c1
 +	if (skb->len < ETH_HLEN)
 +		return false;
 +	ether_addr_copy(hdr.addr1, eth->h_dest);
-+	ether_addr_copy(hdr.addr2, w->vif->bss_conf.bssid);
++	ether_addr_copy(hdr.addr2, peer->addr);
 +	ether_addr_copy(hdr.addr3, eth->h_source);
 +	hdr.seq_ctrl = cpu_to_le16(IEEE80211_SN_TO_SEQ(FIELD_GET(WIFI_RX_SEQ, seq)));
 +	if (protected)
 +		hdr.frame_control |= cpu_to_le16(IEEE80211_FCTL_PROTECTED);
-+	if (!is_multicast_ether_addr(eth->h_dest) && w->station && w->station->wme) {
++	if (!is_multicast_ether_addr(eth->h_dest) && peer->qos) {
 +		hdrlen = sizeof(hdr);
 +		hdr.frame_control |= cpu_to_le16(IEEE80211_STYPE_QOS_DATA);
 +		hdr.qos_ctrl = cpu_to_le16(FIELD_GET(WIFI_RX_TID, seq));
@@ -1816,16 +1888,19 @@ index 0000000..e6413c1
 +		.signal = header.power / 2 - 110,
 +		.boottime_ns = ktime_get_boottime_ns(),
 +	};
++	const struct ieee80211_vif *vif = READ_ONCE(w->vif);
++	const struct wifi_peer peer = wifi_get_peer(w);
 +
-+	if (!w->vif || (!management && FIELD_GET(WIFI_RX_TYPE, type) != WIFI_RX_DATA))
++	if (!vif || (!management && FIELD_GET(WIFI_RX_TYPE, type) != WIFI_RX_DATA))
 +		goto drop;
 +	/* Only management frames have the channel for certain. */
-+	if (!status.freq && w->vif->bss_conf.chanreq.oper.chan)
-+		status.freq = w->vif->bss_conf.chanreq.oper.chan->center_freq;
++	if (!status.freq)
++		status.freq = peer.freq;
 +	if (!status.freq)
 +		goto drop;
 +	if (!management && le16_to_cpu(header.seq) & WIFI_RX_BAR) {
-+		wifi_receive_bar(w, &header, &status);
++		if (peer.valid)
++			wifi_receive_bar(w, vif, &peer, &header, &status);
 +		goto drop;
 +	}
 +	if (skb->len < start)
@@ -1842,16 +1917,15 @@ index 0000000..e6413c1
 +		    skb->len > IEEE80211_MIN_ACTION_SIZE(category) &&
 +		    mgmt->u.action.category == WLAN_CATEGORY_BACK)
 +			goto drop;
-+		if (ieee80211_has_protected(mgmt->frame_control) &&
-+		    !(management ? header.reserved & WIFI_RX_PLAIN : !(type & WIFI_RX_CIPHER)))
-+			status.flag |= RX_FLAG_DECRYPTED | RX_FLAG_IV_STRIPPED |
-+				       RX_FLAG_MMIC_STRIPPED | RX_FLAG_PN_VALIDATED;
++		/*
++		 * Whether the firmware decrypts protected management frames, and checks that
++		 * they aren't old ones sent again, is not known. Without a flag mac80211
++		 * decrypts and checks itself, and drops what doesn't pass.
++		 */
 +	} else {
 +		bool protected = type & WIFI_RX_CIPHER;
 +
-+		if (!w->connected && !w->station)
-+			goto drop;
-+		if (!wifi_make_80211(w, skb, &header, protected))
++		if (!peer.valid || !wifi_make_80211(&peer, skb, &header, protected))
 +			goto drop;
 +		if (protected)
 +			status.flag |= RX_FLAG_DECRYPTED | RX_FLAG_IV_STRIPPED |
@@ -1881,7 +1955,9 @@ index 0000000..e6413c1
 +	const struct wifi_event_header *event = (void *)skb->data;
 +	const u8 *body = (void *)(event + 1);
 +	size_t len = skb->len - sizeof(*event);
-+	struct ieee80211_vif *vif = w->vif;
++	struct ieee80211_vif *vif = READ_ONCE(w->vif);
++	bool connected = READ_ONCE(w->connected);
++	const struct wifi_peer peer = wifi_get_peer(w);
 +
 +	switch (event->id) {
 +	case EVENT_SCAN_DONE:
@@ -1893,18 +1969,18 @@ index 0000000..e6413c1
 +			wifi_event_channel(w, body);
 +		break;
 +	case EVENT_BEACON_TIMEOUT:
-+		if (vif && w->connected)
++		if (vif && connected && peer.valid)
 +			ieee80211_connection_loss(vif);
 +		break;
 +	case EVENT_RX_ADDBA:
-+		if (len >= 8 && vif && w->connected)
-+			ieee80211_start_rx_ba_session_offl(vif, vif->bss_conf.bssid,
++		if (len >= 8 && vif && connected && peer.valid)
++			ieee80211_start_rx_ba_session_offl(vif, peer.addr,
 +				u16_get_bits(get_unaligned_le16(body + 2),
 +					     IEEE80211_ADDBA_PARAM_TID_MASK));
 +		break;
 +	case EVENT_RX_DELBA:
-+		if (len >= 2 && vif && w->connected && body[1] < IEEE80211_NUM_TIDS)
-+			ieee80211_stop_rx_ba_session_offl(vif, vif->bss_conf.bssid, body[1]);
++		if (len >= 2 && vif && connected && peer.valid && body[1] < IEEE80211_NUM_TIDS)
++			ieee80211_stop_rx_ba_session_offl(vif, peer.addr, body[1]);
 +		break;
 +	default:
 +		dev_dbg(w->dev, "event %#x, %zu bytes\n", event->id, len);
@@ -1942,22 +2018,30 @@ index 0000000..e6413c1
 +
 +static int wifi_load_calibration(struct wifi *w)
 +{
++	const struct wifi_calibration *cal;
 +	const struct firmware *fw;
-+	int ret;
++	int ret = -EINVAL;
 +
-+	ret = request_firmware(&fw, "mediatek/mt6580/calibration.bin", w->dev);
-+	if (ret)
-+		return ret;
-+	if (fw->size == sizeof(*w->cal))
-+		w->cal = devm_kmemdup(w->dev, fw->data, fw->size, GFP_KERNEL);
-+	else
-+		ret = -EINVAL;
++	if (firmware_request_nowarn(&fw, "mediatek/mt6580/calibration.bin", w->dev)) {
++		dev_info(w->dev, "no calibration for this phone, so no Wi-Fi\n");
++		return -ENODEV;
++	}
++	cal = (void *)fw->data;
++	/*
++	 * Without its own limits the radio must not send. The other two change the power in
++	 * ways that were not understood: a table of offsets, and a value in the radio
++	 * settings that the stock driver works out if it is marked as missing.
++	 */
++	if (fw->size == sizeof(*cal) && cal->tx_power_valid && cal->edge_power_valid &&
++	    !cal->tx_power_offset_valid &&
++	    (!(get_unaligned_le32(cal->radio + 72) & BIT(27)) ||
++	     get_unaligned_le32(cal->radio + 28))) {
++		w->cal = devm_kmemdup(w->dev, cal, sizeof(*cal), GFP_KERNEL);
++		ret = w->cal ? 0 : -ENOMEM;
++	} else {
++		dev_err(w->dev, "this calibration is of a kind that was never tried\n");
++	}
 +	release_firmware(fw);
-+	if (!ret && !w->cal)
-+		ret = -ENOMEM;
-+	/* Without its own limits the radio must not send. */
-+	if (!ret && !w->cal->tx_power_valid)
-+		ret = -EINVAL;
 +	return ret;
 +}
 +
@@ -1983,7 +2067,8 @@ index 0000000..e6413c1
 +	ieee80211_hw_set(hw, SIGNAL_DBM);
 +	ieee80211_hw_set(hw, HAS_RATE_CONTROL);
 +	ieee80211_hw_set(hw, AMPDU_AGGREGATION);
-+	ieee80211_hw_set(hw, REPORTS_TX_ACK_STATUS);
++	/* Not REPORTS_TX_ACK_STATUS: for data nobody tells. */
++	ieee80211_hw_set(hw, SW_CRYPTO_CONTROL);
 +	ieee80211_hw_set(hw, CONNECTION_MONITOR);
 +	ieee80211_hw_set(hw, SUPPORTS_PS);
 +	ieee80211_hw_set(hw, SUPPORTS_DYNAMIC_PS);
@@ -2025,10 +2110,8 @@ index 0000000..e6413c1
 +	mutex_init(&w->active_lock);
 +
 +	ret = wifi_load_calibration(w);
-+	if (ret) {
-+		dev_err_probe(w->dev, ret, "no calibration for this phone, so no Wi-Fi\n");
++	if (ret)
 +		goto free;
-+	}
 +	ret = wifi_hif_init(w, pdev);
 +	if (ret)
 +		goto free;
@@ -2083,10 +2166,10 @@ index 0000000..e6413c1
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/net/wireless/mediatek/mt6580/mt6580.h b/drivers/net/wireless/mediatek/mt6580/mt6580.h
 new file mode 100644
-index 0000000..121ddd8
+index 0000000..8aa1845
 --- /dev/null
 +++ b/drivers/net/wireless/mediatek/mt6580/mt6580.h
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,465 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Wi-Fi in the radio block of the MT6580.
@@ -2209,13 +2292,13 @@ index 0000000..121ddd8
 +	CMD_TX_POWER		= 0x28,
 +	CMD_RADIO_SETTINGS	= 0x31,
 +	CMD_EDGE_POWER		= 0x36,
++	CMD_HAS_5GHZ		= 0x3d,
 +	CMD_COUNTRY_POWER	= 0x4a,
 +	CMD_RX_BLOCK_ACK_SIZE	= 0x74,
 +	CMD_CAPABILITY		= 0x80,
 +	CMD_LINK_QUALITY	= 0x81,
 +	CMD_BASIC_CONFIG	= 0xc1,
 +	CMD_MULTICAST		= 0xc3,
-+	CMD_TX_POWER_OFFSET	= 0xc9,
 +};
 +
 +enum wifi_event_id {
@@ -2428,6 +2511,24 @@ index 0000000..121ddd8
 +} __packed;
 +static_assert(sizeof(struct cmd_channels) == 56);
 +
++struct cmd_country_power {
++	__le16 country;
++	u8 flags;
++	u8 num;
++	u8 reserved[4];
++	struct {
++		u8 channel;
++		s8 cck;			/* all in half dBm */
++		s8 mhz20;
++		s8 mhz40;
++		s8 mhz80;
++		s8 mhz160;
++		u8 flags;
++		u8 reserved;
++	} limits[14 + 1];		/* stock sends one more than it counts */
++} __packed;
++static_assert(sizeof(struct cmd_country_power) == 128);
++
 +/* calibration.bin: this phone's own, from its "nvram" */
 +struct wifi_calibration {
 +	u8 version[4];
@@ -2440,13 +2541,21 @@ index 0000000..121ddd8
 +	u8 edge_power_valid;
 +	s8 edge_power[3];		/* limits on the channels at the band's edges */
 +	u8 reserved[66];
-+	u8 tx_power_offset[200];
++	u8 tx_power_offset[200];	/* not understood, so refused if valid */
 +	u8 tx_power_offset_valid;
 +	u8 reserved2[43];
 +} __packed;
 +static_assert(sizeof(struct wifi_calibration) == 512);
 +
 +#define WIFI_TX_IDS		64
++
++/* What receiving needs to know of the access point. A copy, as mac80211 frees its own. */
++struct wifi_peer {
++	bool valid;
++	bool qos;
++	u8 addr[ETH_ALEN];
++	u16 freq;
++};
 +
 +struct wifi {
 +	struct device *dev;
@@ -2483,7 +2592,7 @@ index 0000000..121ddd8
 +	void *answer;
 +	size_t answer_len;
 +	bool asking;
-+	spinlock_t lock;		/* for the question and the frames below */
++	spinlock_t lock;		/* for the question, the frames below, and the peer */
 +
 +	/* Frames whose fate the firmware will tell */
 +	struct sk_buff *sent[WIFI_TX_IDS];
@@ -2504,7 +2613,8 @@ index 0000000..121ddd8
 +	u8 token;
 +	bool have_channel;
 +	unsigned long channel_until;
-+	struct ieee80211_sta *station;
++	struct ieee80211_sta *station;	/* only for mac80211's calls, not for the work */
++	struct wifi_peer peer;
 +	bool connected;
 +	bool told_dtim;
 +	struct ieee80211_tx_queue_params edca[IEEE80211_NUM_ACS];
