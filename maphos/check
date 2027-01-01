@@ -37,8 +37,13 @@ esac
 
 prepare
 if [ "${1:-}" = cargo ]; then
-	box "$image" "$@"
+	# The only one that may change the source, for `cargo add` and the like. Cargo looks for Cargo.toml
+	# from where it is, and there is one only in maphos/.
+	source=rw
+	folder=$(inside)
+	case $folder/ in /maphone/maphos/*) ;; *) folder=/maphone/maphos ;; esac
+	last_box --workdir "$folder" "$image" "$@"
 else
 	fetch
-	box --network=none "$image" sh /maphone/maphos/scripts/in-container.sh "$@"
+	last_box --network=none "$image" sh /maphone/maphos/scripts/in-container.sh "$@"
 fi

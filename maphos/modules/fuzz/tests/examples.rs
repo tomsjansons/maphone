@@ -58,6 +58,15 @@ fn finds_a_planted_bug_and_always_the_same_way() {
 }
 
 #[test]
+fn finds_16_bit_numbers() {
+    let folder = folder("numbers");
+    let (good, text) = fuzz(&folder, &["short", "example-numbers"]);
+    assert!(!good && text.contains("the three numbers"));
+    let input = repeat_as_told(&folder, &text);
+    assert_eq!(input, [0xEF, 0xBE, 0x34, 0x12, 0x5A, 0xA5]);
+}
+
+#[test]
 fn keeps_the_input_that_used_up_the_stack() {
     let folder = folder("overflow");
     let (good, text) = fuzz(&folder, &["short", "example-overflow"]);
@@ -94,7 +103,10 @@ fn a_long_round_keeps_what_it_learned() {
 fn says_what_is_wrong_with_the_words() {
     let folder = folder("words");
     for (words, answer) in [
-        (&["short", "nobody"][..], "there is no target nobody"),
+        (
+            &["short", "nobody"][..],
+            "there is no target nobody. There are",
+        ),
         (&["long", "example-good", "soon"], "no number of seconds"),
         (&["long", "0"], "does nothing"),
         (&["repeat", "example-good", "/no/file"], "/no/file"),

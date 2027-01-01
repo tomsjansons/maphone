@@ -2,6 +2,8 @@
 
 use crate::Target;
 
+// The two with a bug to hit need about half a million inputs, but that is luck, and every change of the code
+// draws anew. So their limit is far above it. They stop when they hit.
 pub const EXAMPLES: &[Target] = &[
     Target {
         name: "example-good",
@@ -11,7 +13,12 @@ pub const EXAMPLES: &[Target] = &[
     Target {
         name: "example-bug",
         run: bug,
-        short_runs: 500_000,
+        short_runs: 10_000_000,
+    },
+    Target {
+        name: "example-numbers",
+        run: numbers,
+        short_runs: 10_000_000,
     },
     Target {
         name: "example-overflow",
@@ -54,6 +61,19 @@ fn steps(data: &[u8]) -> usize {
         };
     }
     done
+}
+
+/// Breaks when three certain 16-bit numbers come in a row. Seeing branches alone doesn't help to
+/// hit one of them, the fuzzer must also see how near it was.
+fn numbers(data: &[u8]) {
+    let is = |place: usize, wanted: u16| {
+        let two = data.get(place..place + 2);
+        // Kept apart, or the compiler may make one large compare out of them, which is easier.
+        std::hint::black_box(two.map_or(0, |two| u16::from_le_bytes([two[0], two[1]]))) == wanted
+    };
+    if is(0, 0xBEEF) && is(2, 0x1234) && is(4, 0xA55A) {
+        panic!("the three numbers");
+    }
 }
 
 /// Calls itself until the stack is used up. That is no panic: the program is killed.

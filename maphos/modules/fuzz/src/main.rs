@@ -66,6 +66,9 @@ fn named(name: &str) -> Result<&'static [Target], String> {
         .find(|one| one[0].name == name)
         .ok_or_else(|| {
             let names: Vec<&str> = TARGETS.iter().map(|target| target.name).collect();
+            if names.is_empty() {
+                return format!("there is no target {name}. There are none yet");
+            }
             format!("there is no target {name}. There are: {}", names.join(", "))
         })
 }
@@ -223,6 +226,9 @@ fn engine(name: &str) -> Result<Command, String> {
     let mut command = Command::new(path);
     command
         .env("MAPHOS_FUZZ_TARGET", name)
+        // Being nearer to what a compare wants counts as progress too. Without it, numbers of 8 and
+        // 16 bits are hit only by chance. See README.md.
+        .arg("-use_value_profile=1")
         .arg(format!("-max_len={MAX_INPUT_BYTES}"))
         .arg(format!("-timeout={MAX_INPUT_SECONDS}"))
         .arg(format!("-rss_limit_mb={MAX_MEMORY_MB}"));

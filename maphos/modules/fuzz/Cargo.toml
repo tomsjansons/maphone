@@ -11,6 +11,9 @@ libfuzzer-sys.workspace = true
 # The cores, each with its feature `fuzz`:
 # world = { path = "../world", features = ["fuzz"] }
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true
 

@@ -758,3 +758,6 @@ With the user, on the images with suspend:
   certain bytes in about a second, twice with the same input.
 - Landlock works inside the container, tested with each check.
 - A window can be shown from inside without any network: Wayland and X11 both answered. No window of ours exists yet.
+- After a review: the source can only be read from inside, except with `maphos/check cargo`. The laptop's `/etc/hosts` is no longer
+  copied in. Ending `maphos/check` ends its container. A core with the feature `fuzz` that isn't listed fails a test.
+  Fuzzing now finds 16-bit numbers, measured in [its README](../maphos/modules/fuzz/README.md#how-it-works).

@@ -3,11 +3,19 @@
 
 # Nobody is home in here but the phone's own user, mapped to the one on the laptop. So files it
 # makes belong to you. Only these two folders are visible, see "Container" in README.md.
-box() {
-	podman run --rm --init --pull=never \
+# The source can only be read, unless $source says otherwise: `check` and `sim` are in it, and run
+# on the laptop. --no-hosts, because Podman would copy the laptop's /etc/hosts. Alpine's own has localhost.
+source=ro
+box() (
+	last_box "$@"
+)
+
+# The same, in place of this script. Then whoever ends the script ends the container too.
+last_box() {
+	exec podman run --rm --init --pull=never --no-hosts \
 		--userns=keep-id:uid=1000,gid=1000 --cap-drop=all --security-opt=no-new-privileges \
 		--ulimit core=0 --workdir "$(inside)" \
-		--volume "$root/maphos:/maphone/maphos" \
+		--volume "$root/maphos:/maphone/maphos:$source" \
 		--volume "$root/build/maphos:/maphone/build/maphos" \
 		--env CARGO_HOME=/maphone/build/maphos/cargo \
 		--env CARGO_TARGET_DIR=/maphone/build/maphos/target \
@@ -40,10 +48,10 @@ prepare() {
 	exec 9>"${XDG_RUNTIME_DIR:-/tmp}/maphos-image-$(id -u).lock"
 	flock 9
 	if ! podman image exists "$image"; then
-		echo "Building the container, which takes a minute and needs the internet ..." >&2
+		echo "Building the image, which takes a minute and needs the internet ..." >&2
 		podman build --platform linux/amd64 --quiet --tag "$image" - \
 			<"$root/maphos/Containerfile" >&2 9>&- ||
-			fail "the container could not be built, see above"
+			fail "the image could not be built, see above"
 	fi
 	exec 9>&-
 }

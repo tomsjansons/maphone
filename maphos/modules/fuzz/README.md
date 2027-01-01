@@ -23,10 +23,24 @@ Throws random inputs at every core, to find what nobody thought of. Run it with 
 3. In `TARGETS`: `Target { name: "world", run: world::fuzz, short_runs: 50_000 }`. Choose the number so that it takes about a
    second. All together should stay near 10.
 
+A test fails when a crate has the feature `fuzz` and isn't in `TARGETS`.
+
 ## How it works
 The engine is libFuzzer, through the crate `libfuzzer-sys`. It sees which code an input reaches, and goes on from the inputs
 that reached something new. Ordinary Rust can build that. Only the sanitizers would need the unfinished one, and
 they look for faults in unsafe code, which we don't have.
+
+**Numbers it has to guess.** libFuzzer remembers what 32 and 64-bit compares wanted, and tries that. For smaller ones
+`-use_value_profile=1` counts being nearer as progress. Measured with 8 seeds and up to a million inputs each:
+
+| What must be right | Without | With |
+|---|---|---|
+| One 16-bit number | 6 of 8 found, after 4,000 to 570,000 | 8 of 8, after 2,000 to 21,000 |
+| Three 16-bit numbers in a row | 0 of 8 | 8 of 8, after 140,000 to 540,000 |
+| Six bytes in a row, a branch for each | 8 of 8, after 110,000 to 600,000 | 6 of 8, after 170,000 to 810,000 |
+| Six bytes at once, without branches between | 0 of 8 | 0 of 8 |
+
+So the last kind stays hidden. Tiny targets also run at about half the speed or less.
 
 There are two programs. `fuzz-engine` is libFuzzer with all targets in it. `fuzz` starts it, one target at a time, and
 makes sense of how it ended. When the stack is used up, the system ends the engine before it can save the

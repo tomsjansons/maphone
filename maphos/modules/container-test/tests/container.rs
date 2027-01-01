@@ -71,6 +71,29 @@ fn only_our_folders_are_visible() {
     assert_eq!(names("/home"), ["phone"]);
 }
 
+/// `check` and `sim` are in there and run on the laptop, so nothing in here may change them.
+#[test]
+fn the_source_cannot_be_written() {
+    for file in ["check", "sim", "scripts/on-laptop.sh", "Cargo.lock"] {
+        let path = Path::new("/maphone/maphos").join(file);
+        // Opening changes nothing, even if it works.
+        let error = fs::OpenOptions::new().append(true).open(path).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ReadOnlyFilesystem, "{file}");
+    }
+}
+
+/// Podman would copy the laptop's, with the addresses of other machines.
+#[test]
+fn only_localhost_is_in_hosts() {
+    let hosts = fs::read_to_string("/etc/hosts").unwrap();
+    let mut names = hosts
+        .lines()
+        .flat_map(|line| line.split_whitespace().skip(1))
+        .peekable();
+    assert!(names.peek().is_some());
+    assert!(names.all(|name| name.starts_with("localhost")), "{hosts}");
+}
+
 #[test]
 fn there_is_no_network() {
     let devices = fs::read_dir("/sys/class/net").unwrap();

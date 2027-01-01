@@ -6,7 +6,8 @@ Tests what the container promises, because the rest of maphOS builds on it. It h
 - Landlock works: a program takes away its own right to read a file. The sandbox will stand on that.
 - Our programs aren't root and have no special rights.
 - Of the repository, only `maphos/` and `build/maphos/` are visible. No home folder of the laptop, no `backup/`.
-- There is no network.
+- The source in `maphos/` can only be read.
+- There is no network, and no address of another machine in `/etc/hosts`.
 
 **It does not handle** the sandbox itself, which comes with the permissions, or whether the kernel of a phone can do
 the same.

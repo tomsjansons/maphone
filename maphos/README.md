@@ -97,7 +97,7 @@ Programs are built and run in Alpine with its own Rust, for musl. Only `maphos/`
 inside, not the rest of the repository: `backup/` may hold dumps with the IMEIs.
 
 ## Building and checking
-All it needs on the laptop is Podman. Both commands work from any folder, and build the container when it
+All it needs on the laptop is Podman. Both commands work from any folder, and build the image when it
 is missing or `Containerfile` has changed.
 
 ```sh
@@ -105,7 +105,7 @@ maphos/check                          # format, clippy, all tests, a short round
 maphos/check fuzz                     # fuzz each module for 60 seconds
 maphos/check fuzz world 600           # one module, for 10 minutes
 maphos/check fuzz repeat world FILE   # try one input again. A find prints this line
-maphos/check cargo add -p world NAME  # any command of cargo, with the internet
+maphos/check cargo add -p world NAME  # any command of cargo, with the internet and writable source
 
 maphos/sim shell                      # a shell in Alpine
 maphos/sim start --name a             # the container `maphos-a`, with windows. Or --headless
@@ -113,14 +113,17 @@ maphos/sim start --name a             # the container `maphos-a`, with windows. 
 
 - **Only downloading has the internet.** Building, tests and the simulator run without any. After the first time
   everything works offline.
+- **The source can only be read** from inside, because `check` and `sim` are in it and run on the laptop.
+- **`maphos/check cargo ...` is the one exception to both:** it has the internet and can write the source. Build scripts of crates
+  that it runs have both too. So use it to change `Cargo.toml`, `Cargo.lock` or the formatting, not to build or test.
 - **New module or crate:** run `maphos/check cargo fetch`, and commit `Cargo.lock`. `check` never changes it by itself.
 - **Everything made is in `build/maphos/`:** `cargo/` downloads, `target/` programs, `fuzz/` finds, `instances/` the phones. Each
   copy of the repository has its own. Deleting it costs only time, and the data of the phones.
 - **Two at a time** is fine, in one copy or in several. Names of running phones are shared by all copies, so `sim`
   refuses a name that another copy uses.
 - **Names of files** mean the same inside when you are in `maphos/`, in `build/maphos/`, or at the top of the
-  repository. Other places can't be seen from inside.
-- **Old containers** stay when `Containerfile` changes, at about 740 MB each. `podman images maphos-dev` shows them.
+  repository. Other places can't be seen from inside. `maphos/check cargo` runs in `maphos/`, unless you are deeper in it.
+- **Old images** stay when `Containerfile` changes, at about 740 MB each. `podman images maphos-dev` shows them.
 
 **For whoever writes `sim`:** `maphos/sim` builds our programs, and starts a container that does nothing but exist. In it
 it runs `sim --instance FOLDER WORDS...`, without `--name`. `sim start` must start the other programs, let go of the terminal (they

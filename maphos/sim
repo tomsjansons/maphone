@@ -79,7 +79,9 @@ find_window() {
 	fi
 	case $wayland in '' | /*) ;; *) wayland=$run/$wayland ;; esac
 	if [ -S "$wayland" ]; then
-		window="--volume=$wayland:/run/window/wayland-0
+		# A folder that belongs to our user, as programs keep files of their own in there.
+		window="--mount=type=tmpfs,destination=/run/window,tmpfs-mode=0700,chown=true
+			--volume=$wayland:/run/window/wayland-0
 			--env=XDG_RUNTIME_DIR=/run/window --env=WAYLAND_DISPLAY=wayland-0"
 		return
 	fi
@@ -104,7 +106,7 @@ shell)
 		exec podman exec --interactive $terminal --workdir "$(inside)" "$container" sh "$@"
 	fi
 	prepare
-	box --interactive $terminal --network=none "$image" sh "$@"
+	last_box --interactive $terminal --network=none "$image" sh "$@"
 	;;
 start)
 	if running; then fail "$name is running already. End it with: maphos/sim stop --name $name"; fi
