@@ -4,7 +4,8 @@ Date: Fri, 1 Jan 2027 08:25:41 +0200
 Subject: [PATCH] clk: mediatek: mt6580: stop the processor's clock while all
  cores are idle
 
-The same three settings as the vendor's kernel (dcm_armcore(), mode 1). On the
+Three of the four settings of the vendor's kernel (dcm_armcore(), mode 1). The
+fourth also stops the memory controller's clock and is left out. On the
 Blackview A30 this saves about 15 mA from the battery when idle at 1001 MHz.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
