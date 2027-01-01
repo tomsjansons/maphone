@@ -668,3 +668,7 @@
 - For these tests only: a switch to hang cores, direct access to registers, one to stop charging and
   choosing speeds by hand. None of it is in the finished image.
 - Not tried: really reaching 117 °C, and a stuck core while the phone is under load.
+- After the review: the driver says so if the hardware restart is still off after 30 readings.
+  Not provoked. The charger's check for a frozen ADC, added earlier, was reviewed too. Known
+  gap: it only looks while charging. If the ADC freezes with a full battery, the phone may
+  not start charging again. It can't overcharge that way.

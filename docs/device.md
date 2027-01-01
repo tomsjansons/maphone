@@ -216,7 +216,7 @@ system: 2016 MB in `free`; Android: 1969 MB.
 - **Protection** is in the memory controller, from `0x10205160`. Area 0 is the secure
   monitor's, and locked. Area 7 covers all memory and refuses two groups of hardware: the
   radio block (group 2), and group 1, probably the modem. Lower areas win, so
-  the radio driver opens its memory with area 6, as stock does.
+  the radio driver opens its memory with area 6; stock does that for a quarter of it.
 - **Rest of the 2048 MB:** 16 MB for the kernel's list of pages, 9 MB reserved above, and
   6 MB for the kernel and its tables.
 - **The last 4 KB:** with memory up to exactly 4 GB, Linux 7.4 rounds an address up to 0,

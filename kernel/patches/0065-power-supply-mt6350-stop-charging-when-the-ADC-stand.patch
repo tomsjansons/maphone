@@ -18,7 +18,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
  1 file changed, 33 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/power/supply/mt6350-charger.c b/drivers/power/supply/mt6350-charger.c
-index 87e0468..2890265 100644
+index 87e0468..4de57b9 100644
 --- a/drivers/power/supply/mt6350-charger.c
 +++ b/drivers/power/supply/mt6350-charger.c
 @@ -86,6 +86,7 @@
@@ -55,7 +55,7 @@ index 87e0468..2890265 100644
 +		chr->same_rounds = 0;
 +	} else if (++chr->same_rounds >= FROZEN_ROUNDS) {
 +		chr->adc_frozen = true;
-+		dev_err(chr->dev, "the ADC stands still, stopping\n");
++		dev_err_ratelimited(chr->dev, "the ADC stands still, stopping\n");
 +	}
 +}
 +

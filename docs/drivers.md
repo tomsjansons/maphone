@@ -23,12 +23,12 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
 | 13 | Wi-Fi, then Bluetooth, GPS and FM radio | hold: needs a decision. The radio block starts, see [radio.md](radio.md) |
 | 14 | USB host, for plugging in devices | hold: needs an adapter, a USB device and hands |
-| 15 | Suspend | |
+| 15 | Suspend | working |
 | 16 | Cameras | |
 | 17 | Mobile modem | |
 | 18 | Writing to internal storage, `userdata` only | hold: needs a decision |
 | 19 | Vibrator strength | hold: needs a decision |
-| 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | working |
+| 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
 
 ## Rules
 On top of those in `CLAUDE.md`:

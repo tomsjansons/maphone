@@ -18,11 +18,11 @@ A sensor that reads nonsense would restart the chip again and again. So
 wait until all of them give believable readings well below the limit. That
 also covers the time after power on, when there are no readings yet.
 ---
- drivers/thermal/mediatek/auxadc_thermal.c | 79 +++++++++++++++++++++++
- 1 file changed, 79 insertions(+)
+ drivers/thermal/mediatek/auxadc_thermal.c | 83 +++++++++++++++++++++++
+ 1 file changed, 83 insertions(+)
 
 diff --git a/drivers/thermal/mediatek/auxadc_thermal.c b/drivers/thermal/mediatek/auxadc_thermal.c
-index be68cc8..2ccaacb 100644
+index be68cc8..c0f293b 100644
 --- a/drivers/thermal/mediatek/auxadc_thermal.c
 +++ b/drivers/thermal/mediatek/auxadc_thermal.c
 @@ -37,6 +37,7 @@
@@ -71,18 +71,19 @@ index be68cc8..2ccaacb 100644
  };
  
  struct mtk_thermal {
-@@ -369,6 +380,10 @@ struct mtk_thermal {
+@@ -369,6 +380,11 @@ struct mtk_thermal {
  	const struct mtk_thermal_data *conf;
  	struct mtk_thermal_bank banks[MAX_NUM_ZONES];
  
 +	/* Restart by hardware, see mtk_thermal_arm_reset() */
 +	int reset_temp;
 +	bool reset_armed;
++	unsigned int reset_tries;
 +
  	int (*raw_to_mcelsius)(struct mtk_thermal *mt, int sensno, s32 raw);
  };
  
-@@ -610,6 +625,7 @@ static const struct mtk_thermal_data mt6580_thermal_data = {
+@@ -610,6 +626,7 @@ static const struct mtk_thermal_data mt6580_thermal_data = {
  	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON0,
  	.apmixed_buffer_ctl_mask = (u32) ~GENMASK(7, 6),
  	.apmixed_buffer_ctl_set = 0,
@@ -90,7 +91,7 @@ index be68cc8..2ccaacb 100644
  };
  
  /*
-@@ -915,6 +931,59 @@ static int mtk_thermal_bank_temperature(struct mtk_thermal_bank *bank)
+@@ -915,6 +932,59 @@ static int mtk_thermal_bank_temperature(struct mtk_thermal_bank *bank)
  	return max;
  }
  
@@ -150,16 +151,19 @@ index be68cc8..2ccaacb 100644
  static int mtk_read_temp(struct thermal_zone_device *tz, int *temperature)
  {
  	struct mtk_thermal *mt = thermal_zone_device_priv(tz);
-@@ -927,6 +996,8 @@ static int mtk_read_temp(struct thermal_zone_device *tz, int *temperature)
+@@ -927,6 +997,11 @@ static int mtk_read_temp(struct thermal_zone_device *tz, int *temperature)
  		mtk_thermal_get_bank(bank);
  
  		tempmax = max(tempmax, mtk_thermal_bank_temperature(bank));
-+		if (mt->reset_temp && !mt->reset_armed)
++		if (mt->reset_temp && !mt->reset_armed) {
 +			mtk_thermal_arm_reset(bank);
++			if (!mt->reset_armed && ++mt->reset_tries == 30)
++				dev_warn(mt->dev, "no restart by hardware: a sensor is too hot or broken\n");
++		}
  
  		mtk_thermal_put_bank(bank);
  	}
-@@ -956,6 +1027,10 @@ static void mtk_thermal_init_bank(struct mtk_thermal *mt, int num,
+@@ -956,6 +1031,10 @@ static void mtk_thermal_init_bank(struct mtk_thermal *mt, int num,
  
  	mtk_thermal_get_bank(bank);
  
@@ -170,7 +174,7 @@ index be68cc8..2ccaacb 100644
  	/* bus clock 66M counting unit is 12 * 15.15ns * 256 = 46.540us */
  	writel(TEMP_MONCTL1_PERIOD_UNIT(12), controller_base + TEMP_MONCTL1);
  
-@@ -1390,6 +1465,10 @@ static int mtk_thermal_probe(struct platform_device *pdev)
+@@ -1390,6 +1469,10 @@ static int mtk_thermal_probe(struct platform_device *pdev)
  	if (IS_ERR(tzdev))
  		return PTR_ERR(tzdev);
  
