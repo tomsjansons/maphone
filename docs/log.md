@@ -550,3 +550,6 @@
 - Four cores, sensors, torch, charging, network, eMMC, backlight and memory size work, and the
   drivers for touch and buttons load. In `dmesg` only the harmless regulator message is new. Both
   emulator tests pass. The kernel grew by 48 KB to 1976 KB.
+- After the review: `CONFIG_PM` would let the USB controller sleep while the cable is out.
+  Waking up was never tried and needs a hand, so `init` keeps the controller awake, as it was
+  before.

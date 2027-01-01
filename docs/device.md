@@ -444,7 +444,7 @@ Mali-400 MP2, driven by Linux's `lima`. How to try it: [gpu.md](gpu.md).
   | `0x08` | UNIVPLL / 3, if bits 10:8 of `0x10000000` are 2. The bootloader leaves 4 there, which is 26 MHz | 416 |
   | `0x10` | MAINPLL / 3 | 500.5 |
 
-  Two gates follow: bit 2 of `0x10000020` (set with `+0x30`, clear with `+0x60`), and bit 0 of
+  Two gates follow: bit 2 of `0x10000020` (set with `0x10000050`, clear with `0x10000080`), and bit 0 of
   `0x13000000` (`+4`, `+8`).
 - **Reading a register at `0x13000000` or above hangs the processor while the domain is off**,
   says the vendor's source. We check the state first and have not tried it.

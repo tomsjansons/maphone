@@ -12,7 +12,8 @@ With the phone running our system and connected, on the laptop (needs `docker`, 
 scripts/gpu_test.sh
 ```
 
-That takes about a minute, more the first time. It gets Mesa and `kmscube` from Alpine, whose `apk` checks the
+That takes about a minute, more the first time. (With real Docker instead of Podman,
+`build/gpu-root` will belong to root.) It gets Mesa and `kmscube` from Alpine, whose `apk` checks the
 signatures, and builds `src/gputest.c`. Then open a shell on the phone, with
 `nc -t 10.213.77.1 23`:
 

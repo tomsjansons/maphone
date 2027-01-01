@@ -19,8 +19,8 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 8 | SD card slot | done, needs a card to test |
 | 9 | Processor speed control and idle | done up to 1001 MHz |
 | 10 | Real screen driver: off, on, sleep | done |
-| 11 | Graphics chip (Mali-400, `lima`) | working |
-| 12 | Sound: speaker, microphone, headset | |
+| 11 | Graphics chip (Mali-400, `lima`) | done |
+| 12 | Sound: speaker, microphone, headset | working |
 | 13 | Wi-Fi, then Bluetooth, GPS and FM radio | |
 | 14 | USB host, for plugging in devices | |
 | 15 | Suspend | |
@@ -182,3 +182,7 @@ Steps that need hands on the phone. Nothing else waits for these.
 - **Power button and screen:** press Power briefly, then for about a second, a few times each:
   every press must switch the screen off or on once. With the screen off, the volume buttons
   must not wake it. Look for flicker when it comes on, which the webcam can't show.
+- **USB cable:** with our system running, pull the cable out, wait 10 seconds and put it back.
+  The shell and the network must come back within a few seconds. If not, hold Power until the
+  phone restarts.
+- **Graphics:** run `scripts/gpu_test.sh` and then the cube from [gpu.md](gpu.md), to see it move.

@@ -52,6 +52,11 @@ if [ -d $usb ]; then
 	sleep 1; buzz; sleep 1; buzz
 elif mount -t configfs configfs /sys/kernel/config 2>/dev/null; then
 	# Newer kernels: describe the same device through configfs.
+	# Never let the controller sleep. It would when the cable is out, and nobody has
+	# checked that it wakes up again. It saves nothing, as its clocks stay on.
+	for control in /sys/bus/platform/devices/musb-hdrc*/power/control; do
+		put "$control" on
+	done
 	g=/sys/kernel/config/usb_gadget/maphone
 	mkdir -p $g/strings/0x409 $g/configs/c.1 $g/functions/acm.0
 	put $g/idVendor 0x0e8d
