@@ -110,7 +110,7 @@ def build_ramdisk():
         name = str(path.relative_to(source))
         mode = program if name == "init" or name.startswith("bin/") else plain
         entries.append((name, mode, (0, 0), path.read_bytes()))
-    for name in ("tap", "usb_login"):  # from src/; init starts them if they are there
+    for name in ("tap", "usb_login", "sound"):  # from src/; init starts the first two
         if (BUILD / name).exists():
             entries.append((f"bin/{name}", program, (0, 0), (BUILD / name).read_bytes()))
     return gzip.compress(cpio(entries), 9, mtime=0)
