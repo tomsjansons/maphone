@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 09:47:01 +0200
+Subject: [PATCH] dt-bindings: clock: mediatek: add the display clocks of
+ MT6580
+
+---
+ .../dt-bindings/clock/mediatek,mt6580-clk.h   | 21 ++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+index 92e06d5..c36e223 100644
+--- a/include/dt-bindings/clock/mediatek,mt6580-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -10,7 +10,8 @@
+ #define CLK_APMIXED_UNIVPLL_D26		3
+ #define CLK_APMIXED_UNIV48M		4
+ #define CLK_APMIXED_USB48M		5
+-#define CLK_APMIXED_NR_CLK		6
++#define CLK_APMIXED_MIPI26M		6
++#define CLK_APMIXED_NR_CLK		7
+ 
+ /* TOPCKGEN */
+ #define CLK_TOP_CLK_NULL		0
+@@ -59,9 +60,27 @@
+ #define CLK_TOP_AXI_D2			43
+ #define CLK_TOP_MSDC1_SEL		44
+ #define CLK_TOP_MSDC1			45
++#define CLK_TOP_MAINPLL_D5		46
++#define CLK_TOP_MAINPLL_D14		47
++#define CLK_TOP_SMI_SEL			48
++#define CLK_TOP_SMI_MM			49
++#define CLK_TOP_MIPI_26M		50
+ 
+ /* INFRACFG */
+ #define CLK_INFRA_CPU			0
+ #define CLK_INFRA_NR_CLK		1
+ 
++/* MMSYS */
++#define CLK_MM_SMI_COMMON		0
++#define CLK_MM_SMI_LARB0		1
++#define CLK_MM_DISP_OVL0		2
++#define CLK_MM_DISP_RDMA0		3
++#define CLK_MM_DISP_WDMA0		4
++#define CLK_MM_DISP_COLOR		5
++#define CLK_MM_DISP_AAL			6
++#define CLK_MM_DISP_GAMMA		7
++#define CLK_MM_DISP_DITHER		8
++#define CLK_MM_DSI_ENGINE		9
++#define CLK_MM_DSI_DIGITAL		10
++
+ #endif

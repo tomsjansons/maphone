@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 09:47:48 +0200
+Subject: [PATCH] drm/mediatek: rdma: say that alpha is ignored
+
+Without this, DRM warns at every start about a format with alpha and no blend mode.
+---
+ drivers/gpu/drm/mediatek/mtk_ddp_comp.c  | 1 +
+ drivers/gpu/drm/mediatek/mtk_disp_drv.h  | 1 +
+ drivers/gpu/drm/mediatek/mtk_disp_rdma.c | 7 +++++++
+ 3 files changed, 9 insertions(+)
+
+diff --git a/drivers/gpu/drm/mediatek/mtk_ddp_comp.c b/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
+index 2826145..3a7e3c5 100644
+--- a/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
++++ b/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
+@@ -391,6 +391,7 @@ static const struct mtk_ddp_comp_funcs ddp_rdma = {
+ 	.layer_config = mtk_rdma_layer_config,
+ 	.get_formats = mtk_rdma_get_formats,
+ 	.get_num_formats = mtk_rdma_get_num_formats,
++	.get_blend_modes = mtk_rdma_get_blend_modes,
+ };
+ 
+ static const struct mtk_ddp_comp_funcs ddp_ufoe = {
+diff --git a/drivers/gpu/drm/mediatek/mtk_disp_drv.h b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+index 679d413..a3af2e5 100644
+--- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h
++++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+@@ -160,6 +160,7 @@ void mtk_rdma_enable_vblank(struct device *dev);
+ void mtk_rdma_disable_vblank(struct device *dev);
+ const u32 *mtk_rdma_get_formats(struct device *dev);
+ size_t mtk_rdma_get_num_formats(struct device *dev);
++u32 mtk_rdma_get_blend_modes(struct device *dev);
+ 
+ int mtk_mdp_rdma_power_on(struct device *dev);
+ void mtk_mdp_rdma_power_off(struct device *dev);
+diff --git a/drivers/gpu/drm/mediatek/mtk_disp_rdma.c b/drivers/gpu/drm/mediatek/mtk_disp_rdma.c
+index 67bd9e1..156b376 100644
+--- a/drivers/gpu/drm/mediatek/mtk_disp_rdma.c
++++ b/drivers/gpu/drm/mediatek/mtk_disp_rdma.c
+@@ -3,6 +3,7 @@
+  * Copyright (c) 2015 MediaTek Inc.
+  */
+ 
++#include <drm/drm_blend.h>
+ #include <drm/drm_fourcc.h>
+ 
+ #include <linux/clk.h>
+@@ -149,6 +150,12 @@ const u32 *mtk_rdma_get_formats(struct device *dev)
+ 	return rdma->data->formats;
+ }
+ 
++/* There is nothing behind its picture, so it ignores alpha. */
++u32 mtk_rdma_get_blend_modes(struct device *dev)
++{
++	return BIT(DRM_MODE_BLEND_PIXEL_NONE);
++}
++
+ size_t mtk_rdma_get_num_formats(struct device *dev)
+ {
+ 	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);

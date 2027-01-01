@@ -8,7 +8,7 @@
 		clock-names = "main", "mm";
 	};
 
-	backlight {
+	backlight: backlight {
 		compatible = "pwm-backlight";
 		pwms = <&backlight_pwm 0 39385>;	/* 1024 steps, as the bootloader */
 		brightness-levels = <0 1023>;

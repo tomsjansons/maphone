@@ -1,0 +1,169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 09:47:01 +0200
+Subject: [PATCH] clk: mediatek: mt6580: add the display's clocks
+
+The bootloader leaves a picture on the screen, so nothing is switched until a driver
+uses it. smi_mm stays on, because without it the MMSYS registers hang the processor.
+---
+ drivers/clk/mediatek/clk-mt6580.c | 91 ++++++++++++++++++++++++++++++-
+ 1 file changed, 90 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index 2963e40..cf4f275 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -3,7 +3,7 @@
+  * Clocks of the MediaTek MT6580, limited to what a small phone system needs.
+  * Register details are from MediaTek's 3.18 kernel (mt_clkmgr.c).
+  *
+- * Clocks missing from the tables (memory, CPU, display pipeline, GPU, modem...)
++ * Clocks missing from the tables (memory, CPU, camera, GPU, modem...)
+  * keep whatever state the bootloader chose: Linux doesn't know them, so it can't
+  * turn them off as "unused". Clocks that are listed but have to stay on, are
+  * marked CLK_IS_CRITICAL.
+@@ -67,11 +67,21 @@ static const struct mtk_gate_regs apmixed_cg_regs = {
+ 	.sta_ofs = 0x140,
+ };
+ 
++/* AP_PLL_CON0 is the same: a set bit means on. */
++static const struct mtk_gate_regs apmixed0_cg_regs = {
++	.set_ofs = 0x0,
++	.clr_ofs = 0x0,
++	.sta_ofs = 0x0,
++};
++
+ static const struct mtk_gate apmixed_gates[] = {
+ 	GATE_MTK(CLK_APMIXED_UNIV48M, "univ48m", "univpll_d26", &apmixed_cg_regs,
+ 		 29, &mtk_clk_gate_ops_no_setclr_inv),
+ 	GATE_MTK(CLK_APMIXED_USB48M, "usb48m", "univpll_d26", &apmixed_cg_regs,
+ 		 28, &mtk_clk_gate_ops_no_setclr_inv),
++	/* Feeds the display's PLL. mipi_26m is a second switch in the same line. */
++	GATE_MTK_FLAGS(CLK_APMIXED_MIPI26M, "mipi26m", "mipi_26m", &apmixed0_cg_regs,
++		       5, &mtk_clk_gate_ops_no_setclr_inv, CLK_IGNORE_UNUSED),
+ };
+ 
+ static int clk_mt6580_apmixed_probe(struct platform_device *pdev)
+@@ -132,11 +142,13 @@ static const struct mtk_fixed_clk top_fixed_clks[] = {
+ #define UPLL_DIVIDERS		0x0307070f
+ 
+ static const struct mtk_fixed_factor top_divs[] = {
++	FIXED_DIV(CLK_TOP_MAINPLL_D5, "mainpll_d5", "mainpll", 5),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D7, "mainpll_d7", "mainpll", 7),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D8, "mainpll_d8", "mainpll", 8),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D10, "mainpll_d10", "mainpll", 10),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D11, "mainpll_d11", "mainpll", 11),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D12, "mainpll_d12", "mainpll", 12),
++	FIXED_DIV(CLK_TOP_MAINPLL_D14, "mainpll_d14", "mainpll", 14),
+ 	FIXED_DIV(CLK_TOP_MAINPLL_D20, "mainpll_d20", "mainpll", 20),
+ 	FIXED_DIV(CLK_TOP_UNIVPLL_D6, "univpll_d6", "univpll", 6),
+ 	FIXED_DIV(CLK_TOP_UNIVPLL_D7, "univpll_d7", "univpll", 7),
+@@ -166,6 +178,11 @@ static const char * const pmicspi_parents[] = {
+ 	"univpll_d20", "usb48m", "univpll_d16", "clk26m",
+ };
+ 
++static const char * const smi_parents[] = {
++	"clk26m", "clk26m", "clk26m", "clk26m", "clk26m", "clk26m", "clk26m", "clk26m",
++	"clk_null", "mainpll_d5", "mainpll_d7", "clk_null", "mainpll_d14",
++};
++
+ static const char * const usb_parents[] = {
+ 	"clk_null", "clk26m", "univpll_d16", "clk_null", "mainpll_d20",
+ };
+@@ -178,6 +195,7 @@ static const struct mtk_composite top_muxes[] = {
+ 	FIXED_MUX(CLK_TOP_UART1_SEL, "uart1_sel", uart_parents, 0x0, 19, 1),
+ 	FIXED_MUX(CLK_TOP_MSDC1_SEL, "msdc1_sel", msdc_parents, 0x0, 20, 3),
+ 	FIXED_MUX(CLK_TOP_PMICSPI_SEL, "pmicspi_sel", pmicspi_parents, 0x0, 24, 2),
++	FIXED_MUX(CLK_TOP_SMI_SEL, "smi_sel", smi_parents, 0x4, 16, 4),
+ 	FIXED_MUX(CLK_TOP_USB_SEL, "usb_sel", usb_parents, 0x4, 20, 3),
+ };
+ 
+@@ -214,6 +232,18 @@ static const struct mtk_gate top_gates[] = {
+ 	/* The backlight, which the bootloader leaves on. */
+ 	GATE_MTK_FLAGS(CLK_TOP_PWM_MM, "pwm_mm", "pwm_mm_sel", &top0_cg_regs, 0,
+ 		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL),
++	/*
++	 * The display's 26 MHz. Here a set bit means on. Left alone until a driver
++	 * uses it, like the MMSYS gates below.
++	 */
++	GATE_MTK_FLAGS(CLK_TOP_MIPI_26M, "mipi_26m", "clk26m", &top0_cg_regs, 4,
++		       &mtk_clk_gate_ops_setclr_inv, CLK_IGNORE_UNUSED),
++	/*
++	 * Everything in MMSYS, also its registers: reading one of them without this
++	 * clock hangs the processor. So it stays on.
++	 */
++	GATE_MTK_FLAGS(CLK_TOP_SMI_MM, "smi_mm", "smi_sel", &top0_cg_regs, 9,
++		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL),
+ 
+ 	GATE_TOP1(CLK_TOP_THERM, "therm", "clk26m", 1),
+ 	GATE_TOP1(CLK_TOP_APDMA, "apdma", "axi_sel", 2),
+@@ -274,6 +304,49 @@ static int clk_mt6580_topck_probe(struct platform_device *pdev)
+ 	return mtk_clk_simple_probe(pdev);
+ }
+ 
++/*
++ * The display's gates. The bootloader leaves a picture on the screen, which has to
++ * survive until the display driver takes over. So leave its gates alone until then.
++ */
++static const struct mtk_gate_regs mm0_cg_regs = {
++	.set_ofs = 0x104,
++	.clr_ofs = 0x108,
++	.sta_ofs = 0x100,
++};
++
++static const struct mtk_gate_regs mm1_cg_regs = {
++	.set_ofs = 0x114,
++	.clr_ofs = 0x118,
++	.sta_ofs = 0x110,
++};
++
++#define GATE_MM0(_id, _name, _parent, _shift) \
++	GATE_MTK_FLAGS(_id, _name, _parent, &mm0_cg_regs, _shift, \
++		       &mtk_clk_gate_ops_setclr, CLK_IGNORE_UNUSED)
++#define GATE_MM1(_id, _name, _parent, _shift) \
++	GATE_MTK_FLAGS(_id, _name, _parent, &mm1_cg_regs, _shift, \
++		       &mtk_clk_gate_ops_setclr, CLK_IGNORE_UNUSED)
++
++static const struct mtk_gate mm_gates[] = {
++	/* The way to memory. What reads or writes memory has larb0 as its parent. */
++	GATE_MM0(CLK_MM_SMI_COMMON, "mm_smi_common", "smi_mm", 0),
++	GATE_MM0(CLK_MM_SMI_LARB0, "mm_smi_larb0", "mm_smi_common", 1),
++	GATE_MM0(CLK_MM_DISP_OVL0, "mm_disp_ovl0", "mm_smi_larb0", 10),
++	GATE_MM0(CLK_MM_DISP_RDMA0, "mm_disp_rdma0", "mm_smi_larb0", 11),
++	GATE_MM0(CLK_MM_DISP_WDMA0, "mm_disp_wdma0", "mm_smi_larb0", 13),
++	GATE_MM0(CLK_MM_DISP_COLOR, "mm_disp_color", "smi_mm", 14),
++	GATE_MM0(CLK_MM_DISP_AAL, "mm_disp_aal", "smi_mm", 16),
++	GATE_MM0(CLK_MM_DISP_GAMMA, "mm_disp_gamma", "smi_mm", 17),
++	GATE_MM0(CLK_MM_DISP_DITHER, "mm_disp_dither", "smi_mm", 18),
++	GATE_MM1(CLK_MM_DSI_ENGINE, "mm_dsi_engine", "smi_mm", 2),
++	GATE_MM1(CLK_MM_DSI_DIGITAL, "mm_dsi_digital", "smi_mm", 3),
++};
++
++static const struct mtk_clk_desc mm_desc = {
++	.clks = mm_gates,
++	.num_clks = ARRAY_SIZE(mm_gates),
++};
++
+ /*
+  * The processor's clock: a mux, and behind it a divider that all four cores share. The
+  * PLL's own rate stays as the bootloader set it. It is the highest the vendor allows at
+@@ -489,3 +562,19 @@ static struct platform_driver clk_mt6580_infracfg_drv = {
+ 	},
+ };
+ builtin_platform_driver(clk_mt6580_infracfg_drv);
++
++/* Made by drivers/soc/mediatek/mtk-mmsys.c */
++static const struct platform_device_id clk_mt6580_mm_id_table[] = {
++	{ .name = "clk-mt6580-mm", .driver_data = (kernel_ulong_t)&mm_desc },
++	{ /* sentinel */ }
++};
++
++static struct platform_driver clk_mt6580_mm_drv = {
++	.probe = mtk_clk_pdev_probe,
++	.driver = {
++		.name = "clk-mt6580-mm",
++		.suppress_bind_attrs = true,
++	},
++	.id_table = clk_mt6580_mm_id_table,
++};
++builtin_platform_driver(clk_mt6580_mm_drv);

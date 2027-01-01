@@ -1,0 +1,288 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 09:47:49 +0200
+Subject: [PATCH] drm/mediatek: add MT6580, taking over from the bootloader
+
+Its path is the shortest one: RDMA reads the picture and hands it to the DSI.
+
+The bootloader leaves a running picture through a longer path. Keep it until all parts
+of the driver are there, then stop it at the end of a frame and start afresh.
+---
+ drivers/gpu/drm/mediatek/mtk_ddp_comp.c  |  2 ++
+ drivers/gpu/drm/mediatek/mtk_ddp_comp.h  |  8 +++++
+ drivers/gpu/drm/mediatek/mtk_disp_drv.h  |  2 ++
+ drivers/gpu/drm/mediatek/mtk_disp_rdma.c | 29 ++++++++++++++++++
+ drivers/gpu/drm/mediatek/mtk_drm_drv.c   | 34 +++++++++++++++++++++
+ drivers/gpu/drm/mediatek/mtk_dsi.c       | 38 ++++++++++++++++++++++++
+ 6 files changed, 113 insertions(+)
+
+diff --git a/drivers/gpu/drm/mediatek/mtk_ddp_comp.c b/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
+index 3a7e3c5..f8eecd1 100644
+--- a/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
++++ b/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
+@@ -319,6 +319,7 @@ static const struct mtk_ddp_comp_funcs ddp_dsc = {
+ static const struct mtk_ddp_comp_funcs ddp_dsi = {
+ 	.start = mtk_dsi_ddp_start,
+ 	.stop = mtk_dsi_ddp_stop,
++	.stop_boot_display = mtk_dsi_stop_boot_display,
+ 	.encoder_index = mtk_dsi_encoder_index,
+ };
+ 
+@@ -383,6 +384,7 @@ static const struct mtk_ddp_comp_funcs ddp_rdma = {
+ 	.config = mtk_rdma_config,
+ 	.start = mtk_rdma_start,
+ 	.stop = mtk_rdma_stop,
++	.stop_boot_display = mtk_rdma_stop_boot_display,
+ 	.register_vblank_cb = mtk_rdma_register_vblank_cb,
+ 	.unregister_vblank_cb = mtk_rdma_unregister_vblank_cb,
+ 	.enable_vblank = mtk_rdma_enable_vblank,
+diff --git a/drivers/gpu/drm/mediatek/mtk_ddp_comp.h b/drivers/gpu/drm/mediatek/mtk_ddp_comp.h
+index 3f3d43f..0ebf67c 100644
+--- a/drivers/gpu/drm/mediatek/mtk_ddp_comp.h
++++ b/drivers/gpu/drm/mediatek/mtk_ddp_comp.h
+@@ -58,6 +58,7 @@ struct mtk_ddp_comp_funcs {
+ 		       unsigned int bpc, struct cmdq_pkt *cmdq_pkt);
+ 	void (*start)(struct device *dev);
+ 	void (*stop)(struct device *dev);
++	void (*stop_boot_display)(struct device *dev);
+ 	void (*register_vblank_cb)(struct device *dev,
+ 				   void (*vblank_cb)(void *),
+ 				   void *vblank_cb_data);
+@@ -117,6 +118,13 @@ static inline void mtk_ddp_comp_power_off(struct mtk_ddp_comp *comp)
+ 		pm_runtime_put(comp->dev);
+ }
+ 
++/* Stop a block that the bootloader left running. Called once, before all others. */
++static inline void mtk_ddp_comp_stop_boot_display(struct mtk_ddp_comp *comp)
++{
++	if (comp->funcs && comp->funcs->stop_boot_display)
++		comp->funcs->stop_boot_display(comp->dev);
++}
++
+ static inline int mtk_ddp_comp_clk_enable(struct mtk_ddp_comp *comp)
+ {
+ 	if (comp->funcs && comp->funcs->clk_enable)
+diff --git a/drivers/gpu/drm/mediatek/mtk_disp_drv.h b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+index a3af2e5..9b6e6d2 100644
+--- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h
++++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+@@ -49,6 +49,7 @@ unsigned int mtk_dpi_encoder_index(struct device *dev);
+ 
+ void mtk_dsi_ddp_start(struct device *dev);
+ void mtk_dsi_ddp_stop(struct device *dev);
++void mtk_dsi_stop_boot_display(struct device *dev);
+ unsigned int mtk_dsi_encoder_index(struct device *dev);
+ 
+ int mtk_gamma_clk_enable(struct device *dev);
+@@ -152,6 +153,7 @@ void mtk_rdma_layer_config(struct device *dev, unsigned int idx,
+ 			   struct cmdq_pkt *cmdq_pkt);
+ void mtk_rdma_start(struct device *dev);
+ void mtk_rdma_stop(struct device *dev);
++void mtk_rdma_stop_boot_display(struct device *dev);
+ void mtk_rdma_register_vblank_cb(struct device *dev,
+ 				 void (*vblank_cb)(void *),
+ 				 void *vblank_cb_data);
+diff --git a/drivers/gpu/drm/mediatek/mtk_disp_rdma.c b/drivers/gpu/drm/mediatek/mtk_disp_rdma.c
+index 156b376..f933f39 100644
+--- a/drivers/gpu/drm/mediatek/mtk_disp_rdma.c
++++ b/drivers/gpu/drm/mediatek/mtk_disp_rdma.c
+@@ -8,6 +8,7 @@
+ 
+ #include <linux/clk.h>
+ #include <linux/component.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -30,6 +31,9 @@
+ #define DISP_REG_RDMA_GLOBAL_CON		0x0010
+ #define RDMA_ENGINE_EN					BIT(0)
+ #define RDMA_MODE_MEMORY				BIT(1)
++#define RDMA_SOFT_RESET					BIT(4)
++#define RDMA_RESET_STATE				GENMASK(10, 8)
++#define RDMA_RESET_STATE_IDLE				BIT(8)
+ #define DISP_REG_RDMA_SIZE_CON_0		0x0014
+ #define RDMA_MATRIX_ENABLE				BIT(17)
+ #define RDMA_MATRIX_INT_MTX_SEL				GENMASK(23, 20)
+@@ -188,6 +192,31 @@ void mtk_rdma_stop(struct device *dev)
+ 	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_ENGINE_EN, 0);
+ }
+ 
++/* The bootloader feeds RDMA from OVL. Forget what is left of its last frame. */
++void mtk_rdma_stop_boot_display(struct device *dev)
++{
++	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
++	void __iomem *con = rdma->regs + DISP_REG_RDMA_GLOBAL_CON;
++	u32 val;
++
++	if (clk_prepare_enable(rdma->clk))
++		return;
++
++	mtk_rdma_stop(dev);
++
++	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_SOFT_RESET, RDMA_SOFT_RESET);
++	if (readl_poll_timeout(con, val, (val & RDMA_RESET_STATE) != RDMA_RESET_STATE_IDLE,
++			       10, 100000))
++		dev_warn(dev, "reset doesn't start: %#x\n", val);
++
++	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_SOFT_RESET, 0);
++	if (readl_poll_timeout(con, val, (val & RDMA_RESET_STATE) == RDMA_RESET_STATE_IDLE,
++			       10, 100000))
++		dev_warn(dev, "reset doesn't end: %#x\n", val);
++
++	clk_disable_unprepare(rdma->clk);
++}
++
+ void mtk_rdma_config(struct device *dev, unsigned int width,
+ 		     unsigned int height, unsigned int vrefresh,
+ 		     unsigned int bpc, struct cmdq_pkt *cmdq_pkt)
+diff --git a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+index a171cd7..e20c665 100644
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+@@ -72,6 +72,15 @@ static const unsigned int mt2701_mtk_ddp_ext[] = {
+ 	DDP_COMPONENT_DPI0,
+ };
+ 
++/*
++ * OVL0 and the picture quality blocks behind it are left out: with one picture that
++ * covers the whole screen, they would only cost power.
++ */
++static const unsigned int mt6580_mtk_ddp_main[] = {
++	DDP_COMPONENT_RDMA0,
++	DDP_COMPONENT_DSI0,
++};
++
+ static const unsigned int mt7623_mtk_ddp_main[] = {
+ 	DDP_COMPONENT_OVL0,
+ 	DDP_COMPONENT_RDMA0,
+@@ -259,6 +268,12 @@ static const struct mtk_mmsys_driver_data mt2712_mmsys_driver_data = {
+ 	.mmsys_dev_num = 1,
+ };
+ 
++static const struct mtk_mmsys_driver_data mt6580_mmsys_driver_data = {
++	.main_path = mt6580_mtk_ddp_main,
++	.main_len = ARRAY_SIZE(mt6580_mtk_ddp_main),
++	.mmsys_dev_num = 1,
++};
++
+ static const struct mtk_mmsys_driver_data mt8167_mmsys_driver_data = {
+ 	.main_path = mt8167_mtk_ddp_main,
+ 	.main_len = ARRAY_SIZE(mt8167_mtk_ddp_main),
+@@ -334,6 +349,8 @@ static const struct mtk_mmsys_driver_data mt8365_mmsys_driver_data = {
+ static const struct of_device_id mtk_drm_of_ids[] = {
+ 	{ .compatible = "mediatek,mt2701-mmsys",
+ 	  .data = &mt2701_mmsys_driver_data},
++	{ .compatible = "mediatek,mt6580-mmsys",
++	  .data = &mt6580_mmsys_driver_data},
+ 	{ .compatible = "mediatek,mt7623-mmsys",
+ 	  .data = &mt7623_mmsys_driver_data},
+ 	{ .compatible = "mediatek,mt2712-mmsys",
+@@ -619,6 +636,15 @@ static int compare_dev(struct device *dev, void *data)
+ 	return dev == (struct device *)data;
+ }
+ 
++/* From the end to the start: the DSI stops at the end of a frame, and so do the rest. */
++static void mtk_drm_stop_boot_display(struct mtk_drm_private *private)
++{
++	int i;
++
++	for (i = private->data->main_len - 1; i >= 0; i--)
++		mtk_ddp_comp_stop_boot_display(&private->ddp_comp[private->data->main_path[i]]);
++}
++
+ static int mtk_drm_bind(struct device *dev)
+ {
+ 	struct mtk_drm_private *private = dev_get_drvdata(dev);
+@@ -657,6 +683,12 @@ static int mtk_drm_bind(struct device *dev)
+ 	if (ret < 0)
+ 		goto err_free;
+ 
++	/*
++	 * All parts are there, so now stop what the bootloader left running. If
++	 * something is missing, this point isn't reached and its picture stays.
++	 */
++	mtk_drm_stop_boot_display(private);
++
+ 	ret = aperture_remove_all_conflicting_devices(DRIVER_NAME);
+ 	if (ret < 0)
+ 		dev_err(dev, "Error %d while removing conflicting aperture devices", ret);
+@@ -743,6 +775,8 @@ static const struct of_device_id mtk_ddp_comp_dt_ids[] = {
+ 	  .data = (void *)MTK_DISP_MUTEX },
+ 	{ .compatible = "mediatek,mt2712-disp-mutex",
+ 	  .data = (void *)MTK_DISP_MUTEX },
++	{ .compatible = "mediatek,mt6580-disp-mutex",
++	  .data = (void *)MTK_DISP_MUTEX },
+ 	{ .compatible = "mediatek,mt8167-disp-mutex",
+ 	  .data = (void *)MTK_DISP_MUTEX },
+ 	{ .compatible = "mediatek,mt8173-disp-mutex",
+diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_dsi.c
+index 7521b27..8ebb65f 100644
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -3,6 +3,7 @@
+  * Copyright (c) 2015 MediaTek Inc.
+  */
+ 
++#include <linux/backlight.h>
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/component.h>
+@@ -203,6 +204,7 @@ struct mtk_dsi_driver_data {
+ struct mtk_dsi {
+ 	struct device *dev;
+ 	struct mipi_dsi_host host;
++	struct drm_panel *panel;
+ 	struct drm_encoder encoder;
+ 	struct drm_bridge bridge;
+ 	struct drm_bridge *next_bridge;
+@@ -909,6 +911,39 @@ static const struct drm_bridge_funcs mtk_dsi_bridge_funcs = {
+ 	.mode_set = mtk_dsi_bridge_mode_set,
+ };
+ 
++/*
++ * The bootloader leaves the DSI sending pictures. Stop that at the end of a frame and
++ * let the lanes sleep, as in mtk_dsi_poweroff(). mtk_dsi_poweron() then starts afresh.
++ */
++void mtk_dsi_stop_boot_display(struct device *dev)
++{
++	struct mtk_dsi *dsi = dev_get_drvdata(dev);
++
++	if (clk_prepare_enable(dsi->engine_clk))
++		return;
++	if (clk_prepare_enable(dsi->digital_clk))
++		goto disable_engine_clk;
++
++	if (readl(dsi->regs + DSI_MODE_CTRL) & MODE) {
++		/* Without a picture the panel shows noise. */
++		if (dsi->panel)
++			backlight_disable(dsi->panel->backlight);
++
++		mtk_dsi_set_interrupt_enable(dsi);
++		mtk_dsi_stop(dsi);
++		mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
++		mtk_dsi_reset_engine(dsi);
++		mtk_dsi_lane0_ulp_mode_enter(dsi);
++		mtk_dsi_clk_ulp_mode_enter(dsi);
++		writel(0, dsi->regs + DSI_TXRX_CTRL);
++		mtk_dsi_disable(dsi);
++	}
++
++	clk_disable_unprepare(dsi->digital_clk);
++disable_engine_clk:
++	clk_disable_unprepare(dsi->engine_clk);
++}
++
+ void mtk_dsi_ddp_start(struct device *dev)
+ {
+ 	struct mtk_dsi *dsi = dev_get_drvdata(dev);
+@@ -1008,6 +1043,9 @@ static int mtk_dsi_host_attach(struct mipi_dsi_host *host,
+ 	dsi->lanes = device->lanes;
+ 	dsi->format = device->format;
+ 	dsi->mode_flags = device->mode_flags;
++	dsi->panel = of_drm_find_panel(device->dev.of_node);
++	if (IS_ERR(dsi->panel))
++		dsi->panel = NULL;	/* a bridge */
+ 	dsi->next_bridge = devm_drm_of_get_bridge(dev, dev->of_node, 1, 0);
+ 	if (IS_ERR(dsi->next_bridge)) {
+ 		ret = PTR_ERR(dsi->next_bridge);

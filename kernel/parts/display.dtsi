@@ -1,0 +1,108 @@
+/*
+ * The screen: panel, DSI, and the block that reads the picture from memory. Needs clocks
+ * and backlight, and pinctrl for the panel's pins. Without this part the bootloader's
+ * picture stays, which can be drawn on but not switched off.
+ */
+/ {
+	aliases {
+		dsi0 = &dsi0;
+		rdma0 = &rdma0;
+	};
+
+	chosen {
+		/* What the bootloader's picture needs. The display driver stops that
+		 * picture when it is sure to take over; then these clocks stop too. */
+		framebuffer@bf500000 {
+			clocks = <&mmsys CLK_MM_DISP_OVL0>, <&mmsys CLK_MM_DISP_RDMA0>,
+				 <&mmsys CLK_MM_DSI_ENGINE>, <&mmsys CLK_MM_DSI_DIGITAL>,
+				 <&apmixedsys CLK_APMIXED_MIPI26M>;
+		};
+	};
+
+	/* Two switches, not adjustable. Android never turns them off, so neither do we. */
+	lcd_1v8: regulator-lcd-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "lcd-1v8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&pio 15 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <10000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	lcd_2v8: regulator-lcd-2v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "lcd-2v8";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&pio 10 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <10000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	mmsys: syscon@14000000 {
+		compatible = "mediatek,mt6580-mmsys", "syscon";
+		reg = <0x14000000 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	rdma0: rdma@14009000 {
+		compatible = "mediatek,mt6580-disp-rdma", "mediatek,mt2701-disp-rdma";
+		reg = <0x14009000 0x1000>;
+		interrupts = <GIC_SPI 121 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&mmsys CLK_MM_DISP_RDMA0>;
+	};
+
+	dsi0: dsi@14012000 {
+		compatible = "mediatek,mt6580-dsi", "mediatek,mt8173-dsi";
+		reg = <0x14012000 0x1000>;
+		interrupts = <GIC_SPI 130 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&mmsys CLK_MM_DSI_ENGINE>, <&mmsys CLK_MM_DSI_DIGITAL>,
+			 <&mipi_tx>;
+		clock-names = "engine", "digital", "hs";
+		phys = <&mipi_tx>;
+		phy-names = "dphy";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		panel@0 {
+			compatible = "blackview,a30-panel";
+			reg = <0>;
+			reset-gpios = <&pio 70 GPIO_ACTIVE_LOW>;
+			iovcc-supply = <&lcd_1v8>;
+			vcc-supply = <&lcd_2v8>;
+			backlight = <&backlight>;
+
+			port {
+				panel_in: endpoint {
+					remote-endpoint = <&dsi_out>;
+				};
+			};
+		};
+
+		port {
+			dsi_out: endpoint {
+				remote-endpoint = <&panel_in>;
+			};
+		};
+	};
+
+	mutex@14015000 {
+		compatible = "mediatek,mt6580-disp-mutex";
+		reg = <0x14015000 0x1000>;
+		interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_LOW>;
+	};
+
+	mipi_tx: dsi-phy@14018000 {
+		compatible = "mediatek,mt6580-mipi-tx", "mediatek,mt8173-mipi-tx";
+		reg = <0x14018000 0x1000>;
+		clocks = <&apmixedsys CLK_APMIXED_MIPI26M>;
+		clock-output-names = "mipi_tx0_pll";
+		#clock-cells = <0>;
+		#phy-cells = <0>;
+	};
+};

@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 09:47:02 +0200
+Subject: [PATCH] dt-bindings: display: mediatek: add MT6580
+
+Its MMSYS and mutex are those of MT8167, its RDMA that of MT2701 and its DSI and MIPI TX
+those of MT8173.
+---
+ .../devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml         | 1 +
+ .../devicetree/bindings/display/mediatek/mediatek,dsi.yaml       | 1 +
+ .../devicetree/bindings/display/mediatek/mediatek,rdma.yaml      | 1 +
+ Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml      | 1 +
+ .../devicetree/bindings/soc/mediatek/mediatek,mutex.yaml         | 1 +
+ 5 files changed, 5 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml b/Documentation/devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml
+index 3f4262e..65c201a 100644
+--- a/Documentation/devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml
++++ b/Documentation/devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml
+@@ -23,6 +23,7 @@ properties:
+           - enum:
+               - mediatek,mt2701-mmsys
+               - mediatek,mt2712-mmsys
++              - mediatek,mt6580-mmsys
+               - mediatek,mt6765-mmsys
+               - mediatek,mt6779-mmsys
+               - mediatek,mt6795-mmsys
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,dsi.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,dsi.yaml
+index 27ffbcc..cb543c8 100644
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,dsi.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,dsi.yaml
+@@ -32,6 +32,7 @@ properties:
+           - mediatek,mt8188-dsi
+       - items:
+           - enum:
++              - mediatek,mt6580-dsi
+               - mediatek,mt6795-dsi
+           - const: mediatek,mt8173-dsi
+       - items:
+diff --git a/Documentation/devicetree/bindings/display/mediatek/mediatek,rdma.yaml b/Documentation/devicetree/bindings/display/mediatek/mediatek,rdma.yaml
+index d914c06..4d15462 100644
+--- a/Documentation/devicetree/bindings/display/mediatek/mediatek,rdma.yaml
++++ b/Documentation/devicetree/bindings/display/mediatek/mediatek,rdma.yaml
+@@ -34,6 +34,7 @@ properties:
+           - const: mediatek,mt8195-disp-rdma
+       - items:
+           - enum:
++              - mediatek,mt6580-disp-rdma
+               - mediatek,mt7623-disp-rdma
+               - mediatek,mt2712-disp-rdma
+               - mediatek,mt8167-disp-rdma
+diff --git a/Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml b/Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml
+index 9df1dbe..8791707 100644
+--- a/Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml
++++ b/Documentation/devicetree/bindings/phy/mediatek,dsi-phy.yaml
+@@ -27,6 +27,7 @@ properties:
+           - const: mediatek,mt2701-mipi-tx
+       - items:
+           - enum:
++              - mediatek,mt6580-mipi-tx
+               - mediatek,mt6795-mipi-tx
+           - const: mediatek,mt8173-mipi-tx
+       - items:
+diff --git a/Documentation/devicetree/bindings/soc/mediatek/mediatek,mutex.yaml b/Documentation/devicetree/bindings/soc/mediatek/mediatek,mutex.yaml
+index 1ba086a..4e98627 100644
+--- a/Documentation/devicetree/bindings/soc/mediatek/mediatek,mutex.yaml
++++ b/Documentation/devicetree/bindings/soc/mediatek/mediatek,mutex.yaml
+@@ -29,6 +29,7 @@ properties:
+     enum:
+       - mediatek,mt2701-disp-mutex
+       - mediatek,mt2712-disp-mutex
++      - mediatek,mt6580-disp-mutex
+       - mediatek,mt6795-disp-mutex
+       - mediatek,mt8167-disp-mutex
+       - mediatek,mt8173-disp-mutex

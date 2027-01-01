@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 09:47:48 +0200
+Subject: [PATCH] drm/mediatek: set the first picture before the hardware
+ starts
+
+The new picture is set in the first frame's interrupt. Until then, OVL shows its
+background. But with RDMA as the first block there is no background, and it reads from
+whatever address it had.
+---
+ drivers/gpu/drm/mediatek/mtk_crtc.c  |  2 ++
+ drivers/gpu/drm/mediatek/mtk_plane.c | 13 +++++++++++++
+ drivers/gpu/drm/mediatek/mtk_plane.h |  1 +
+ 3 files changed, 16 insertions(+)
+
+diff --git a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
+index 4ec74da..e7a25d4 100644
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
+@@ -425,6 +425,8 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
+ 
+ 		plane_state = to_mtk_plane_state(plane->state);
+ 
++		mtk_plane_prepare_first_frame(plane);
++
+ 		/* should not enable layer before crtc enabled */
+ 		plane_state->pending.enable = false;
+ 		comp = mtk_ddp_comp_for_plane(crtc, plane, &local_layer);
+diff --git a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_plane.c
+index 3fad7f2..b8f9e5b 100644
+--- a/drivers/gpu/drm/mediatek/mtk_plane.c
++++ b/drivers/gpu/drm/mediatek/mtk_plane.c
+@@ -187,6 +187,19 @@ static void mtk_plane_update_new_state(struct drm_plane_state *new_state,
+ 	mtk_plane_state->pending.color_encoding = new_state->color_encoding;
+ }
+ 
++/*
++ * While the screen turns on, the hardware runs for a frame or two before the new
++ * picture is set in an interrupt. OVL shows its background until then. RDMA has none, so
++ * it needs a valid address from the start.
++ */
++void mtk_plane_prepare_first_frame(struct drm_plane *plane)
++{
++	struct mtk_plane_state *state = to_mtk_plane_state(plane->state);
++
++	if (plane->state->fb && plane->state->visible)
++		mtk_plane_update_new_state(plane->state, state);
++}
++
+ static void mtk_plane_atomic_async_update(struct drm_plane *plane,
+ 					  struct drm_atomic_commit *state)
+ {
+diff --git a/drivers/gpu/drm/mediatek/mtk_plane.h b/drivers/gpu/drm/mediatek/mtk_plane.h
+index 95c5fa5..e7cf81b 100644
+--- a/drivers/gpu/drm/mediatek/mtk_plane.h
++++ b/drivers/gpu/drm/mediatek/mtk_plane.h
+@@ -46,6 +46,7 @@ to_mtk_plane_state(struct drm_plane_state *state)
+ 	return container_of(state, struct mtk_plane_state, base);
+ }
+ 
++void mtk_plane_prepare_first_frame(struct drm_plane *plane);
+ int mtk_plane_init(struct drm_device *dev, struct drm_plane *plane,
+ 		   unsigned long possible_crtcs, enum drm_plane_type type,
+ 		   unsigned int supported_rotations, const u32 blend_modes,
