@@ -821,3 +821,14 @@ With the user, on the images with suspend:
 - Mistake: a hash run was started at 3.72 V, and the battery fell to 3.68 V, below our limit of 3.7 V. `hash_storage.py`
   now looks at the battery first.
 - Not tried: sleep by itself without a cable, `poweroff`, a real power cut, and `reboot` with an SD card in.
+
+
+### Wi-Fi: voltage, and the vibrator's
+Work on the laptop only. The phone was in use for the suspend measurements.
+
+- The user approved 3.5 V for the radio and Android's voltage for the vibrator.
+- The regulator driver for the power chip can now set a voltage, on these two supplies only and to one
+  value each. Everything else is refused.
+- The radio driver sets what the fuse asks for, reads it back and stops if anything differs.
+- Found the vibrator's voltage in Android: 3.0 V. Evidence in [device.md](device.md#vibrator).
+- Compiled without warnings. Nothing tried on the phone.

@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:43:32 +0200
+Subject: [PATCH] regulator: mt6350: let VCN33 be set to 3.5 V
+
+The fuses of the radio block ask for that, and the stock driver sets it each time before it
+uses the radio. The driver refuses every other voltage, and every other rail.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/regulator/mt6350-regulator.c | 63 +++++++++++++++++++++++++---
+ 1 file changed, 57 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/regulator/mt6350-regulator.c b/drivers/regulator/mt6350-regulator.c
+index bcdf31e..392d3d0 100644
+--- a/drivers/regulator/mt6350-regulator.c
++++ b/drivers/regulator/mt6350-regulator.c
+@@ -2,7 +2,8 @@
+ /*
+  * Power rails of the MediaTek MT6350 PMIC: switch them on and off, and show
+  * their voltages. Voltages can't be changed, on purpose: the bootloader sets
+- * them, and a wrong one can damage the hardware.
++ * them, and a wrong one can damage the hardware. The exceptions are in
++ * mt6350_settable, and each of those takes a single value.
+  *
+  * Only a rail with a device tree node can be switched. The others are shown in
+  * /sys/class/regulator but never touched.
+@@ -44,6 +45,31 @@ static const struct regulator_ops mt6350_table_ops = {
+ 	.get_voltage_sel = regulator_get_voltage_sel_regmap,
+ };
+ 
++/* A rail that may be set to one voltage, and to nothing else. */
++struct mt6350_settable {
++	struct regulator_desc desc;
++	unsigned int sel;
++};
++
++static int mt6350_set_voltage_sel(struct regulator_dev *rdev, unsigned int sel)
++{
++	const struct mt6350_settable *rail =
++		container_of(rdev->desc, struct mt6350_settable, desc);
++
++	if (sel != rail->sel)
++		return -EPERM;
++	return regulator_set_voltage_sel_regmap(rdev, sel);
++}
++
++static const struct regulator_ops mt6350_settable_ops = {
++	.enable = regulator_enable_regmap,
++	.disable = regulator_disable_regmap,
++	.is_enabled = regulator_is_enabled_regmap,
++	.list_voltage = regulator_list_voltage_table,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.set_voltage_sel = mt6350_set_voltage_sel,
++};
++
+ static const struct regulator_ops mt6350_view_ops = {
+ 	.is_enabled = regulator_is_enabled_regmap,
+ 	.list_voltage = regulator_list_voltage_linear,
+@@ -68,16 +94,19 @@ static const struct regulator_ops mt6350_view_ops = {
+ 	.fixed_uV = _uV,						\
+ }
+ 
+-#define TABLE(_name, _en_reg, _en_bit, _volts, _sel_reg, _sel_mask)	\
++#define TABLE_OPS(_name, _en_reg, _en_bit, _volts, _sel_reg, _sel_mask, _ops) \
+ {									\
+ 	MT6350_LDO(_name, _en_reg, _en_bit),				\
+-	.ops = &mt6350_table_ops,					\
++	.ops = &(_ops),							\
+ 	.n_voltages = ARRAY_SIZE(_volts),				\
+ 	.volt_table = _volts,						\
+ 	.vsel_reg = _sel_reg,						\
+ 	.vsel_mask = _sel_mask,						\
+ }
+ 
++#define TABLE(_name, _en_reg, _en_bit, _volts, _sel_reg, _sel_mask)	\
++	TABLE_OPS(_name, _en_reg, _en_bit, _volts, _sel_reg, _sel_mask, mt6350_table_ops)
++
+ static const struct regulator_desc mt6350_regulators[] = {
+ 	{	/* the processor's supply */
+ 		.name = "vproc",
+@@ -96,8 +125,6 @@ static const struct regulator_desc mt6350_regulators[] = {
+ 	FIXED("vtcxo", 0x402, 10, 2200000),
+ 	TABLE("va", 0x404, 14, va_volts, 0x410, BIT(6)),
+ 	TABLE("vcama", 0x408, 15, vcama_volts, 0x412, GENMASK(6, 5)),
+-	TABLE("vcn33-bt", 0x416, 7, vcn33_volts, 0x416, GENMASK(3, 2)),
+-	TABLE("vcn33-wifi", 0x418, 12, vcn33_volts, 0x416, GENMASK(3, 2)),
+ 	FIXED("vio28", 0x500, 14, 2800000),
+ 	TABLE("vsim1", 0x516, 15, vsim_volts, 0x53c, BIT(5)),
+ 	TABLE("vsim2", 0x518, 15, vsim_volts, 0x53e, BIT(5)),
+@@ -119,6 +146,23 @@ static const struct regulator_desc mt6350_regulators[] = {
+ 	FIXED("vcn18", 0x512, 14, 1800000),
+ };
+ 
++static const struct mt6350_settable mt6350_settable[] = {
++	/*
++	 * Two switches for one voltage, which feeds the transmitters of Wi-Fi and
++	 * Bluetooth. The fuses of the Blackview A30's radio ask for 3.5 V, and the stock
++	 * driver sets that when it starts the radio.
++	 */
++	{
++		TABLE_OPS("vcn33-bt", 0x416, 7, vcn33_volts, 0x416, GENMASK(3, 2),
++			  mt6350_settable_ops),
++		.sel = 2,	/* 3.5 V */
++	}, {
++		TABLE_OPS("vcn33-wifi", 0x418, 12, vcn33_volts, 0x416, GENMASK(3, 2),
++			  mt6350_settable_ops),
++		.sel = 2,
++	},
++};
++
+ static int mt6350_regulator_probe(struct platform_device *pdev)
+ {
+ 	struct regulator_config config = {
+@@ -135,6 +179,13 @@ static int mt6350_regulator_probe(struct platform_device *pdev)
+ 			return dev_err_probe(&pdev->dev, PTR_ERR(rdev),
+ 					     "%s\n", mt6350_regulators[i].name);
+ 	}
++	for (i = 0; i < ARRAY_SIZE(mt6350_settable); i++) {
++		rdev = devm_regulator_register(&pdev->dev, &mt6350_settable[i].desc,
++					       &config);
++		if (IS_ERR(rdev))
++			return dev_err_probe(&pdev->dev, PTR_ERR(rdev),
++					     "%s\n", mt6350_settable[i].desc.name);
++	}
+ 
+ 	return 0;
+ }
+@@ -147,5 +198,5 @@ static struct platform_driver mt6350_regulator_driver = {
+ };
+ module_platform_driver(mt6350_regulator_driver);
+ 
+-MODULE_DESCRIPTION("MediaTek MT6350 PMIC power rails, without voltage control");
++MODULE_DESCRIPTION("MediaTek MT6350 PMIC power rails");
+ MODULE_LICENSE("GPL");

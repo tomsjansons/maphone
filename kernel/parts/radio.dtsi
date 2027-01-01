@@ -6,8 +6,15 @@
 &pmic_regulators {
 	vcn18: vcn18 { };
 	vcn28: vcn28 { };
-	vcn33_bt: vcn33-bt { };
-	vcn33_wifi: vcn33-wifi { };
+	/* One voltage for both. Starts at 3.6 V, and the radio driver sets 3.5. */
+	vcn33_bt: vcn33-bt {
+		regulator-min-microvolt = <3500000>;
+		regulator-max-microvolt = <3600000>;
+	};
+	vcn33_wifi: vcn33-wifi {
+		regulator-min-microvolt = <3500000>;
+		regulator-max-microvolt = <3600000>;
+	};
 };
 
 &spm {

@@ -9,7 +9,7 @@ itself is switched on. It stops there for a decision about a voltage.
 | Switch the block on, read its ID | Works: `0x6580` |
 | Talk to its processor, load both patches, restart it | Works: every answer is byte for byte what the stock driver expects |
 | Read from its fuses which voltage the transmitter needs | Works: 3.5 V |
-| Calibrate the radio | **Stopped here.** The supply is at 3.6 V |
+| Calibrate the radio | Written, never run |
 | Load the Wi-Fi firmware, scan, connect | Not written. See [what is left](#what-is-left) |
 
 ## The voltage
@@ -21,12 +21,12 @@ A fuse in the radio block says what this chip needs. On this phone it reads 2, i
 tries. The stock driver (`wmt_set_pmic_voltage` in `wmt_drv.ko`) turns that into 3.5 V, each time
 before it calibrates the radio. So Android never uses the radio at 3.6 V here.
 
-**Approved by the user on 2027-01-01:** 3.5 V on this supply, and no other value. Until then our
-rule forbade it, so the driver still compares the two and gives up. The
-change would be one field of one register, from 3 to 2, which is 0.1 V **lower**. Nothing else
-hangs on `VCN33` in the stock device tree.
+**Approved by the user on 2027-01-01:** 3.5 V on this supply, and no other value. Our regulator
+driver can't set another one. The radio driver reads the fuse, sets the voltage, reads the register back
+and only then goes on. It is one field of one register, from 3 to 2, and 0.1 V **lower**. Nothing else
+hangs on `VCN33` in the stock device tree. Written, not tried on the phone yet.
 
-Up to the comparison the supply is on at 3.6 V in its low power mode, for about 0.6 seconds. Stock
+Until then the supply is on at 3.6 V in its low power mode, for about 0.6 seconds. Stock
 does the same, from its start until the first time it reads the fuse.
 
 ## What we have

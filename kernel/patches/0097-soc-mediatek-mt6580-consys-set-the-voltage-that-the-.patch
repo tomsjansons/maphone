@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 18:45:30 +0200
+Subject: [PATCH] soc: mediatek: mt6580-consys: set the voltage that the fuse
+ asks for
+
+The transmitters need a voltage between 3.3 and 3.6 V, told by a fuse in the radio. Set it on
+both VCN33 switches, read it back from the power chip and only go on to the calibration when
+fuse, register and wish agree.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/soc/mediatek/mt6580-consys.c | 55 ++++++++++++++++++++--------
+ 1 file changed, 40 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/soc/mediatek/mt6580-consys.c b/drivers/soc/mediatek/mt6580-consys.c
+index f857a28..090b6da 100644
+--- a/drivers/soc/mediatek/mt6580-consys.c
++++ b/drivers/soc/mediatek/mt6580-consys.c
+@@ -68,6 +68,8 @@
+ #define XO_SEL_SHARED		BIT(7)	/* the crystal that the whole phone uses */
+ 
+ /* MT6350, the power chip */
++#define PMIC_VCN33_VOLTAGE	0x416
++#define   VCN33_VOLTAGE		GENMASK(3, 2)
+ #define PMIC_VCN28_CON		0x41c
+ #define   VCN28_ON_CTRL		BIT(14)
+ #define PMIC_VCN33_CON		0x420
+@@ -436,6 +438,43 @@ static int consys_load_patch(struct consys *cs, const char *name, u8 number)
+ 	return ret;
+ }
+ 
++/*
++ * A fuse tells which voltage the transmitter needs: 3.3, 3.4, 3.5 or 3.6 V, as 0 to 3. Set
++ * it, and make sure that the power chip has it. The regulator driver only takes the one
++ * that the phone it knows needs. With another one, nothing may use the radio.
++ */
++static int consys_set_voltage(struct consys *cs)
++{
++	unsigned int i;
++	int ret, want;
++	u32 have;
++
++	ret = wmt(cs, "fuses", BYTES(0x01, 0x12, 0x02, 0x00, 0x04, 0x00), 6, NULL, 0);
++	if (ret)
++		return ret;
++	if (cs->answer_len != 6 ||
++	    memcmp(cs->answer, BYTES(0x02, 0x12, 0x02, 0x00, 0x04), 5)) {
++		dev_err(cs->dev, "fuses: answer %*ph\n", cs->answer_len, cs->answer);
++		return -EPROTO;
++	}
++
++	want = 3300000 + 100000 * (cs->answer[5] & 3);
++	for (i = 0; i < ARRAY_SIZE(cs->vcn33) && !ret; i++)
++		ret = regulator_set_voltage(cs->vcn33[i].consumer, want, want);
++	ret = ret ?: regmap_read(cs->pmic, PMIC_VCN33_VOLTAGE, &have);
++	if (!ret && FIELD_GET(VCN33_VOLTAGE, have) != (cs->answer[5] & 3))
++		ret = -EIO;
++	for (i = 0; i < ARRAY_SIZE(cs->vcn33) && !ret; i++)
++		if (regulator_get_voltage(cs->vcn33[i].consumer) != want)
++			ret = -EIO;
++	if (ret) {
++		dev_err(cs->dev, "no %d uV for the transmitter: %pe\n", want, ERR_PTR(ret));
++		return ret;
++	}
++	usleep_range(1000, 2000);
++	return 0;
++}
++
+ /*
+  * The order, and every value, is that of the stock kernel.
+  */
+@@ -474,21 +513,7 @@ static int consys_setup(struct consys *cs)
+ 	ret = ret ?: wmt_write(cs, "clock 3", 0x8000010c, 0x00844d00, ~0);
+ 	ret = ret ?: wmt_write(cs, "clock 4", 0x80000334, 0, ~0);
+ 
+-	/*
+-	 * A fuse tells which voltage the transmitter needs: 3.3, 3.4, 3.5 or 3.6 V. The
+-	 * stock driver sets it here. This one doesn't set voltages: with another one,
+-	 * it stops before anything uses the radio.
+-	 */
+-	ret = ret ?: wmt(cs, "fuses", BYTES(0x01, 0x12, 0x02, 0x00, 0x04, 0x00), 6, NULL, 0);
+-	if (!ret) {
+-		int want = 3300000 + 100000 * (cs->answer[5] & 3);
+-		int have = regulator_get_voltage(cs->vcn33[1].consumer);
+-
+-		if (cs->answer_len < 6 || have != want) {
+-			dev_err(cs->dev, "radio needs %d uV but has %d\n", want, have);
+-			ret = -EINVAL;
+-		}
+-	}
++	ret = ret ?: consys_set_voltage(cs);
+ 	if (!ret) {
+ 		regmap_clear_bits(cs->pmic, PMIC_VCN33_CON, VCN33_LOW_POWER);
+ 		ret = WMT(cs, "calibration", BYTES(0x01, 0x14, 0x01, 0x00, 0x01),
