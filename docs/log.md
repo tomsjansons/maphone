@@ -598,3 +598,24 @@
 - Tried with a test image that switched the ADC's clock off for 70 seconds while charging:
   stopped after 22 seconds, with the status "Unknown", and went on charging within 1 second
   after the clock came back. No false alarm in the rounds before and after.
+
+### The radio block starts, Wi-Fi waits for a decision
+- New: a driver for the block that Wi-Fi, Bluetooth, GPS and FM share, in six patches with its clock,
+  power domain and reset, `kernel/parts/radio.dtsi`, and `scripts/extract_wifi.py`. How it works
+  and what is left is in [radio.md](radio.md). It is not in the normal image.
+- **On the phone:** the chip's ID is `0x6580`, its processor answers, takes both patches from the backup
+  and restarts. Each answer was the one that the stock driver expects.
+- **Stopped at the transmitters' supply.** A fuse asks for 3.5 V, and the stock driver sets that. Ours is
+  at 3.6 V, and we don't change voltages. So the radio was never calibrated or used, nothing was
+  sent or received, and there is no Wi-Fi driver yet.
+- The supply was on at 3.6 V for about 0.6 seconds at a time, in its low power mode, as stock has it
+  until it reads the fuse. In the first, slower try it was 8 seconds. **No voltage was changed.**
+- 50 times on and off: 0.64 to 0.68 seconds each, then all of it off again by its registers.
+- **Found on the way:** the first version kept the graphics chip's power domain on. Linux waited for
+  a driver for a device that never gets one. Seen in the registers, and fixed.
+- This phone's calibration passes the vendor's checksum. It was read from the backup and never
+  printed. The test images with it were only on this phone and in `build/`.
+- Four cores, screen, graphics, sound, sensors, charging, network and eMMC came up, and the drivers for
+  touch and buttons load. Nothing new in `dmesg`. The emulator test passes, no warnings with `W=1`.
+- For these tests only: a switch to start the block, and one to show registers.
+- Not done: measuring the current, and anything that needs Wi-Fi.

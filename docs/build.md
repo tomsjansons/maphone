@@ -47,6 +47,9 @@ zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra
 python3 scripts/build_image.py
 ```
 
+For work on the radios there is also `scripts/extract_wifi.py`, see [radio.md](radio.md). Images
+with its files identify the phone, so the normal image goes without.
+
 Without `build/tap` the system still works, but nothing draws on the screen.
 Without `build/usb_login` there is no login over the network, and without `build/sound`
 no program to play and record with. `build_image.py` downloads
@@ -115,6 +118,8 @@ tools/venv/bin/python scripts/run_on_phone.py 'cat /tmp/memtest.log'
 **The graphics chip.** See [gpu.md](gpu.md).
 
 **Sound.** See [sound.md](sound.md).
+
+**Wi-Fi and the other radios.** See [radio.md](radio.md).
 
 **The processor's speed.** Counts how fast one core really runs, here core 2, against the
 13 MHz timer. It shows 0.13% too little.

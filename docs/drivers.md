@@ -21,7 +21,7 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 10 | Real screen driver: off, on, sleep | done |
 | 11 | Graphics chip (Mali-400, `lima`) | done |
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
-| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: Wi-Fi |
+| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | hold: needs a decision. The radio block starts, see [radio.md](radio.md) |
 | 14 | USB host, for plugging in devices | |
 | 15 | Suspend | |
 | 16 | Cameras | |
@@ -176,6 +176,11 @@ Steps that need hands on the phone. Nothing else waits for these.
 - **Vibrator strength, a decision:** its supply is at 1.2 V and stock Android sets it higher.
   Our rule is never to change a voltage. May we set this one to exactly what Android uses?
   Nothing else hangs on that supply, as far as we know.
+- **Wi-Fi's voltage, a decision:** the transmitters' supply, `VCN33`, is at 3.6 V. A fuse in this
+  phone's chip asks for 3.5 V, and stock Android sets exactly that before it uses the radio.
+  May we set this one from 3.6 to 3.5 V, and no other value? Nothing else hangs on that supply in the
+  stock device tree. Without it there is no Wi-Fi and no Bluetooth. Recommended. See
+  [radio.md](radio.md#the-voltage).
 - **Faster processor, a decision:** 1300 MHz instead of 1001 needs 1.31 V instead of 1.15 V on a
   supply that the whole chip shares. Android does that. It means more heat and a good deal of
   work, see [device.md](device.md#more-than-1001-mhz). Not recommended for now.

@@ -214,8 +214,9 @@ system: 2016 MB in `free`; Android: 1969 MB.
   device tree it hands over, at `0x8e000000`. We read that on the phone. There are only two
   entries, the secure monitor and the pictures. The rest is from the stock device tree.
 - **Protection** is in the memory controller, from `0x10205160`. Area 0 is the secure
-  monitor's, and locked. Area 7 covers all memory and refuses two groups of hardware,
-  probably the modem's. Look there first when the modem or Wi-Fi can't reach its memory.
+  monitor's, and locked. Area 7 covers all memory and refuses two groups of hardware: the
+  radio block (group 2), and group 1, probably the modem. Lower areas win, so
+  the radio driver opens its memory with area 6, as stock does.
 - **Rest of the 2048 MB:** 16 MB for the kernel's list of pages, 9 MB reserved above, and
   6 MB for the kernel and its tables.
 - **The last 4 KB:** with memory up to exactly 4 GB, Linux 7.4 rounds an address up to 0,
@@ -640,8 +641,9 @@ writes 1 to `/sys/module/musb_hdrc/parameters/kernel_init_done` early on.
 | UART | `ttyMT0` (204:209), `ttyMT1`; default cmdline names `ttyMT3,921600n1` |
 | Wi-Fi / Bluetooth / GPS | `CONSYS_6580`, via `/dev/stpwmt`, `/dev/wmtdetect`, `/dev/wmtWifi` |
 
-Wi-Fi probably needs `/vendor/firmware/{ROMv2_lm_patch_1_*_hdr.bin,WIFI_RAM_CODE_6580,WMT_SOC.cfg}`
-and the vendor programs `wmt_loader` and `wmt_launcher`.
+Wi-Fi needs `/vendor/firmware/{ROMv2_lm_patch_1_*_hdr.bin,WIFI_RAM_CODE_6580}`. Its MAC address
+and calibration are in `nvdata`, `/APCFG/APRDEB/WIFI`. The transmitters need 3.5 V, says a
+fuse. See [radio.md](radio.md).
 
 ## Partitions
 eMMC `mmcblk0`, 15,267,840 KiB. By-name links are in
