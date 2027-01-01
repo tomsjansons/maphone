@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 18:07:20 +0200
+Date: Fri, 1 Jan 2027 20:13:34 +0200
 Subject: [PATCH] usb: musb: suspend as a gadget, and for MediaTek at all
 
 Suspend stopped the controller, but the gadget driver didn't learn about

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 18:07:21 +0200
+Date: Fri, 1 Jan 2027 20:13:34 +0200
 Subject: [PATCH] fbcon: don't switch a blanked display on in resume
 
 Redrawing the console sets the mode, which switches the display on, also if

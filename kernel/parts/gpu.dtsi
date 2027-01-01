@@ -24,6 +24,13 @@
 				clock-names = "mfg";
 				#power-domain-cells = <0>;
 			};
+
+			/* The modem. Listed without a user, so that Linux switches it off:
+			 * the bootloader leaves it on, which costs about 2 mA. */
+			power-domain@2 {
+				reg = <MT6580_POWER_DOMAIN_MD>;
+				#power-domain-cells = <0>;
+			};
 		};
 	};
 

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 18:07:19 +0200
+Date: Fri, 1 Jan 2027 20:13:32 +0200
 Subject: [PATCH] power: supply: mt6350-charger: stop for suspend, wake for the
  cable
 

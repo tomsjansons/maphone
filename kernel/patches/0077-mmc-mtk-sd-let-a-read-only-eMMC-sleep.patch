@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: maphone <maphone@localhost>
-Date: Fri, 1 Jan 2027 18:07:19 +0200
+Date: Fri, 1 Jan 2027 20:13:33 +0200
 Subject: [PATCH] mmc: mtk-sd: let a read-only eMMC sleep
 
 CMD5 puts the eMMC to sleep and wakes it. It doesn't write anything.
