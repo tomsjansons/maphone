@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 12:42:08 +0200
+Subject: [PATCH] ASoC: codecs: aw8738: count right, and be quiet after a crash
+
+An interrupt between two pulses could leave the amplifier in a louder mode. And it
+went on with the last piece of sound after a panic, and after a restart.
+---
+ sound/soc/codecs/aw8738.c | 73 +++++++++++++++++++++++++++++++++++----
+ 1 file changed, 66 insertions(+), 7 deletions(-)
+
+diff --git a/sound/soc/codecs/aw8738.c b/sound/soc/codecs/aw8738.c
+index 5f931d3..6e5ab3b 100644
+--- a/sound/soc/codecs/aw8738.c
++++ b/sound/soc/codecs/aw8738.c
+@@ -1,30 +1,58 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ 
+ #include <linux/gpio/consumer.h>
++#include <linux/irqflags.h>
+ #include <linux/module.h>
++#include <linux/panic_notifier.h>
+ #include <linux/regulator/consumer.h>
+ #include <sound/soc.h>
+ 
+ struct aw8738_priv {
+ 	struct gpio_desc *gpiod_mode;
+ 	unsigned int mode;
++	struct notifier_block panic_nb;
+ };
+ 
++/*
++ * The amplifier counts pulses. It takes a pause that is too long for the end of them, and
++ * starts in the mode it has counted so far, which can be a louder one. So don't let an
++ * interrupt get in between, unless the GPIO itself has to sleep.
++ */
++static void aw8738_set_mode(struct aw8738_priv *aw)
++{
++	bool can_sleep = gpiod_cansleep(aw->gpiod_mode);
++	unsigned long flags = 0;
++	int i;
++
++	if (!can_sleep)
++		local_irq_save(flags);
++
++	for (i = 0; i < aw->mode; i++) {
++		if (can_sleep)
++			gpiod_set_value_cansleep(aw->gpiod_mode, 0);
++		else
++			gpiod_set_value(aw->gpiod_mode, 0);
++		udelay(2);
++		if (can_sleep)
++			gpiod_set_value_cansleep(aw->gpiod_mode, 1);
++		else
++			gpiod_set_value(aw->gpiod_mode, 1);
++		udelay(2);
++	}
++
++	if (!can_sleep)
++		local_irq_restore(flags);
++}
++
+ static int aw8738_drv_event(struct snd_soc_dapm_widget *w,
+ 			    struct snd_kcontrol *kcontrol, int event)
+ {
+ 	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
+ 	struct aw8738_priv *aw = snd_soc_component_get_drvdata(c);
+-	int i;
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_POST_PMU:
+-		for (i = 0; i < aw->mode; i++) {
+-			gpiod_set_value_cansleep(aw->gpiod_mode, 0);
+-			udelay(2);
+-			gpiod_set_value_cansleep(aw->gpiod_mode, 1);
+-			udelay(2);
+-		}
++		aw8738_set_mode(aw);
+ 		msleep(40);
+ 		break;
+ 	case SND_SOC_DAPM_PRE_PMD:
+@@ -58,6 +86,28 @@ static const struct snd_soc_component_driver aw8738_component_driver = {
+ 	.num_dapm_routes = ARRAY_SIZE(aw8738_dapm_routes),
+ };
+ 
++/* After a crash the last sound would go on, over and over, until the restart */
++static int aw8738_panic(struct notifier_block *nb, unsigned long event, void *data)
++{
++	struct aw8738_priv *aw = container_of(nb, struct aw8738_priv, panic_nb);
++
++	gpiod_set_value(aw->gpiod_mode, 0);
++
++	return NOTIFY_DONE;
++}
++
++static void aw8738_unregister_panic(void *nb)
++{
++	atomic_notifier_chain_unregister(&panic_notifier_list, nb);
++}
++
++static void aw8738_shutdown(struct platform_device *pdev)
++{
++	struct aw8738_priv *aw = platform_get_drvdata(pdev);
++
++	gpiod_set_value_cansleep(aw->gpiod_mode, 0);
++}
++
+ static int aw8738_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -78,6 +128,14 @@ static int aw8738_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return -EINVAL;
+ 
++	if (!gpiod_cansleep(aw->gpiod_mode)) {
++		aw->panic_nb.notifier_call = aw8738_panic;
++		atomic_notifier_chain_register(&panic_notifier_list, &aw->panic_nb);
++		ret = devm_add_action_or_reset(dev, aw8738_unregister_panic, &aw->panic_nb);
++		if (ret)
++			return ret;
++	}
++
+ 	return devm_snd_soc_register_component(&pdev->dev,
+ 					       &aw8738_component_driver,
+ 					       NULL, 0);
+@@ -93,6 +151,7 @@ MODULE_DEVICE_TABLE(of, aw8738_of_match);
+ 
+ static struct platform_driver aw8738_driver = {
+ 	.probe	= aw8738_probe,
++	.shutdown = aw8738_shutdown,
+ 	.driver = {
+ 		.name = "aw8738",
+ 		.of_match_table = of_match_ptr(aw8738_of_match),

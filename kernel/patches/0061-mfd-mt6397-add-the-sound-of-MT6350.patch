@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 12:42:08 +0200
+Subject: [PATCH] mfd: mt6397: add the sound of MT6350
+
+---
+ drivers/mfd/mt6397-core.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/drivers/mfd/mt6397-core.c b/drivers/mfd/mt6397-core.c
+index 8ef6090..b1ec176 100644
+--- a/drivers/mfd/mt6397-core.c
++++ b/drivers/mfd/mt6397-core.c
+@@ -168,6 +168,10 @@ static const struct mfd_cell mt6328_devs[] = {
+ 	},
+ };
+ 
++static const struct resource mt6350_sound_resources[] = {
++	DEFINE_RES_IRQ_NAMED(MT6323_IRQ_STATUS_ACCDET, "accdet"),
++};
++
+ /* A close relative of MT6323; the registers used here are all the same. */
+ static const struct mfd_cell mt6350_devs[] = {
+ 	{
+@@ -188,6 +192,11 @@ static const struct mfd_cell mt6350_devs[] = {
+ 		.num_resources = ARRAY_SIZE(mt6323_keys_resources),
+ 		.resources = mt6323_keys_resources,
+ 		.of_compatible = "mediatek,mt6350-keys"
++	}, {
++		.name = "mt6350-sound",
++		.num_resources = ARRAY_SIZE(mt6350_sound_resources),
++		.resources = mt6350_sound_resources,
++		.of_compatible = "mediatek,mt6350-sound"
+ 	}, {
+ 		.name = "mt6350-pwrc",
+ 		.num_resources = ARRAY_SIZE(mt6323_pwrc_resources),

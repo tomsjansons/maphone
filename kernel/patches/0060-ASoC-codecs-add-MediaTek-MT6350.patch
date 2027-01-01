@@ -1,0 +1,986 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 12:42:08 +0200
+Subject: [PATCH] ASoC: codecs: add MediaTek MT6350
+
+Converters, headphone and earpiece amplifiers and headset detection of this power
+chip, with the register values of MediaTek's 3.18 kernel.
+---
+ sound/soc/codecs/Kconfig  |   8 +
+ sound/soc/codecs/Makefile |   2 +
+ sound/soc/codecs/mt6350.c | 920 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 930 insertions(+)
+ create mode 100644 sound/soc/codecs/mt6350.c
+
+diff --git a/sound/soc/codecs/Kconfig b/sound/soc/codecs/Kconfig
+index ba59dab..9929f52 100644
+--- a/sound/soc/codecs/Kconfig
++++ b/sound/soc/codecs/Kconfig
+@@ -167,6 +167,7 @@ config SND_SOC_ALL_CODECS
+ 	imply SND_SOC_MAX9877
+ 	imply SND_SOC_MC13783
+ 	imply SND_SOC_ML26124
++	imply SND_SOC_MT6350
+ 	imply SND_SOC_MT6351
+ 	imply SND_SOC_MT6357
+ 	imply SND_SOC_MT6358
+@@ -2870,6 +2871,13 @@ config SND_SOC_ML26124
+ 	tristate
+ 	depends on I2C
+ 
++config SND_SOC_MT6350
++	tristate "MediaTek MT6350 Codec"
++	depends on MFD_MT6397 && IIO
++	help
++	  Support for the audio converters, the headphone and earpiece amplifiers and
++	  the headset detection in MediaTek's MT6350 power chip.
++
+ config SND_SOC_MT6351
+ 	tristate "MediaTek MT6351 Codec"
+ 
+diff --git a/sound/soc/codecs/Makefile b/sound/soc/codecs/Makefile
+index 3826f9e..c72d212 100644
+--- a/sound/soc/codecs/Makefile
++++ b/sound/soc/codecs/Makefile
+@@ -191,6 +191,7 @@ snd-soc-mc13783-y := mc13783.o
+ snd-soc-ml26124-y := ml26124.o
+ snd-soc-msm8916-analog-y := msm8916-wcd-analog.o
+ snd-soc-msm8916-digital-y := msm8916-wcd-digital.o
++snd-soc-mt6350-y := mt6350.o
+ snd-soc-mt6351-y := mt6351.o
+ snd-soc-mt6357-y := mt6357.o
+ snd-soc-mt6358-y := mt6358.o
+@@ -634,6 +635,7 @@ obj-$(CONFIG_SND_SOC_MC13783)	+= snd-soc-mc13783.o
+ obj-$(CONFIG_SND_SOC_ML26124)	+= snd-soc-ml26124.o
+ obj-$(CONFIG_SND_SOC_MSM8916_WCD_ANALOG) +=snd-soc-msm8916-analog.o
+ obj-$(CONFIG_SND_SOC_MSM8916_WCD_DIGITAL) +=snd-soc-msm8916-digital.o
++obj-$(CONFIG_SND_SOC_MT6350)	+= snd-soc-mt6350.o
+ obj-$(CONFIG_SND_SOC_MT6351)	+= snd-soc-mt6351.o
+ obj-$(CONFIG_SND_SOC_MT6357)	+= snd-soc-mt6357.o
+ obj-$(CONFIG_SND_SOC_MT6358)	+= snd-soc-mt6358.o
+diff --git a/sound/soc/codecs/mt6350.c b/sound/soc/codecs/mt6350.c
+new file mode 100644
+index 0000000..0d61a63
+--- /dev/null
++++ b/sound/soc/codecs/mt6350.c
+@@ -0,0 +1,920 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Audio converters, amplifiers and headset detection of the MediaTek MT6350 power chip.
++ * Registers, values and their order are from MediaTek's 3.18 kernel, which says little
++ * about what the bits mean.
++ *
++ * There is one stereo DAC. It feeds either the headphone amplifier or the earpiece's.
++ *
++ * The chip gets 26 MHz from the processor chip, in RF_CK_BUF of its power controller.
++ * MediaTek's kernel switches that on for each sound. Don't: the ADC that measures the
++ * battery needs it as well, and without it returns the same old value for ever. Left
++ * alone, it is always on.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/iio/consumer.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/workqueue.h>
++#include <sound/jack.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++#include <sound/tlv.h>
++
++#define MT6350_TOP_CKPDN1		0x0108
++#define  CKPDN1_AUDIO			BIT(8)
++#define  CKPDN1_ACCDET			BIT(9)
++#define MT6350_TOP_RST_SET		0x0116
++#define MT6350_TOP_RST_CLR		0x0118
++#define  TOP_RST_AUDIO			BIT(2)
++#define  TOP_RST_ACCDET			BIT(4)
++
++/* Analogue part */
++#define MT6350_AUDTOP_CON0		0x0700
++#define  CON0_INPUT_L			GENMASK(3, 0)
++#define  CON0_PGA_L			GENMASK(6, 4)
++#define  CON0_ADC_L			GENMASK(8, 7)
++#define  CON0_ADC_BIAS			GENMASK(11, 7)
++#define  CON0_ADC_BIAS_ON		BIT(11)
++#define  CON0_BIAS			GENMASK(15, 12)
++#define  CON0_BIAS_ON			0x7
++#define  CON0_BIAS_IDLE			0x6
++#define MT6350_AUDTOP_CON1		0x0702
++#define  CON1_INPUT_R			GENMASK(7, 4)
++#define  CON1_PGA_R			GENMASK(10, 8)
++#define MT6350_AUDTOP_CON2		0x0704
++#define  CON2_ADC_R			GENMASK(7, 0)
++#define  CON2_ADC_R_OFF			0xc0
++#define  CON2_ADC_R_BIAS		0xf0
++#define  CON2_ADC_R_ON			0xf3
++#define MT6350_AUDTOP_CON3		0x0706
++#define  CON3_REF_TO_L			BIT(8)
++#define  CON3_MAIN_TO_R			BIT(9)
++#define MT6350_AUDTOP_CON4		0x0708
++#define MT6350_AUDTOP_CON5		0x070a
++#define  CON5_HP_GAIN_R			GENMASK(10, 8)
++#define  CON5_HP_GAIN_L			GENMASK(14, 12)
++#define MT6350_AUDTOP_CON6		0x070c
++#define MT6350_AUDTOP_CON7		0x070e
++#define  CON7_RCV_GAIN			GENMASK(7, 4)
++#define MT6350_AUDTOP_CON8		0x0710
++#define  CON8_MICBIAS			BIT(3)
++
++/* Headset detection */
++#define MT6350_ACCDET_RSV		0x077a
++#define  ACCDET_RSV_ADC_OFF		0x1a10
++#define  ACCDET_RSV_ADC_ON		0x1e10
++#define MT6350_ACCDET_CTRL		0x077c
++#define  ACCDET_CTRL_ON			BIT(0)
++#define MT6350_ACCDET_STATE_SWCTRL	0x077e
++#define  ACCDET_SWCTRL_ON		0x77
++#define MT6350_ACCDET_PWM_WIDTH		0x0780
++#define MT6350_ACCDET_PWM_THRESH	0x0782
++#define MT6350_ACCDET_EN_DELAY		0x0784
++#define MT6350_ACCDET_DEBOUNCE0		0x0786
++#define MT6350_ACCDET_DEBOUNCE1		0x0788
++#define MT6350_ACCDET_DEBOUNCE3		0x078c
++#define MT6350_ACCDET_IRQ_STS		0x0790
++#define  ACCDET_IRQ_STS_PENDING		BIT(0)
++#define  ACCDET_IRQ_STS_CLEAR		BIT(8)
++#define MT6350_ACCDET_STATE		0x0794
++#define  ACCDET_STATE_AB		GENMASK(7, 6)
++
++/* Digital part */
++#define MT6350_AFE_CON0			0x4000
++#define  AFE_CON0_DL_ON			BIT(0)
++#define  AFE_CON0_UL_ON			BIT(1)
++#define MT6350_AFE_CON1			0x4002
++#define  AFE_CON1_DL_RATE		GENMASK(3, 0)
++#define  AFE_CON1_UL_48K		BIT(4)
++#define  AFE_CON1_INIT			GENMASK(7, 4)
++#define MT6350_AFE_CON2			0x4004
++#define  AFE_CON2_LOOPBACK_SHIFT	3
++#define MT6350_AFE_CON5			0x400a
++#define MT6350_AFE_CON6			0x400c
++#define MT6350_AFE_CON11		0x4016
++#define  AFE_CON11_TOP_DONE		BIT(0)
++#define  AFE_CON11_TOP_TRIGGER		BIT(8)
++#define MT6350_AFE_NEWIF_CFG0		0x4024
++#define MT6350_AFE_NEWIF_CFG2		0x4028
++#define MT6350_GPIO_DINV1		0xc060
++#define  GPIO_DINV1_AUDIO_CLK		BIT(7)
++
++#define HP_GAIN_MAX			7
++#define PGA_GAIN_MAX			5	/* +24 dB */
++#define PGA_GAIN_DEFAULT		3	/* +12 dB, MediaTek's default */
++#define RCV_GAIN_MAX			15
++#define RCV_GAIN_START			3
++
++/*
++ * A pulse every 32 kHz * 0x500, as the stock kernel does on the only phone this was
++ * tried on. Debounce times count the same clock.
++ */
++#define ACCDET_PWM_WIDTH		0x500
++#define ACCDET_PWM_THRESH		0x200
++#define ACCDET_RISE_DELAY		0x1f0
++#define ACCDET_FALL_DELAY		BIT(15)
++#define ACCDET_DEBOUNCE			0x800
++#define ACCDET_DEBOUNCE_BUTTON		0x400
++#define ACCDET_DEBOUNCE_OPEN		0x20
++
++/* Comparator results: bit 1 for the upper and bit 0 for the lower threshold */
++#define ACCDET_SHORT			0	/* no microphone, or a pressed button */
++#define ACCDET_MIC			1
++#define ACCDET_OPEN			3
++
++#define JACK_BUTTONS			(SND_JACK_BTN_0 | SND_JACK_BTN_1 | SND_JACK_BTN_2)
++
++struct mt6350_codec {
++	struct device *dev;
++	struct regmap *regmap;
++	unsigned int dl_rate, ul_rate;
++	unsigned int hp_gain[2], rcv_gain;
++	bool hp_on, rcv_on;
++	struct mutex gain_lock;		/* the gains above, against switching on and off */
++
++	struct gpio_desc *detect;
++	struct iio_channel *adc;
++	struct delayed_work detect_work, giveup_work;
++	struct mutex jack_lock;		/* all below, and the detection's registers */
++	struct snd_soc_jack *jack;
++	int jack_type;
++	bool plugged, accdet_on;
++};
++
++/* Say that the settings changed: a bit has to differ from what came back last time */
++static void mt6350_trigger(struct mt6350_codec *codec)
++{
++	u32 val;
++
++	regmap_read(codec->regmap, MT6350_AFE_CON11, &val);
++	regmap_update_bits(codec->regmap, MT6350_AFE_CON11, AFE_CON11_TOP_TRIGGER,
++			   val & AFE_CON11_TOP_DONE ? 0 : AFE_CON11_TOP_TRIGGER);
++}
++
++static void mt6350_set_dl_rate(struct mt6350_codec *codec)
++{
++	static const struct {
++		unsigned int rate;
++		u8 newif, dl;
++	} rates[] = {
++		{ 8000, 0, 0 }, { 11025, 1, 1 }, { 12000, 2, 2 }, { 16000, 3, 4 },
++		{ 22050, 4, 5 }, { 24000, 5, 6 }, { 32000, 6, 8 }, { 44100, 7, 9 },
++		{ 48000, 8, 10 },
++	};
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(rates) - 1; i++)
++		if (rates[i].rate == codec->dl_rate)
++			break;
++
++	regmap_write(codec->regmap, MT6350_AFE_NEWIF_CFG0, rates[i].newif << 12 | 0x330);
++	regmap_update_bits(codec->regmap, MT6350_AFE_CON1, AFE_CON1_DL_RATE,
++			   rates[i].dl);
++	mt6350_trigger(codec);
++}
++
++static void mt6350_set_ul_rate(struct mt6350_codec *codec)
++{
++	bool is_48k = codec->ul_rate == 48000;
++
++	regmap_write(codec->regmap, MT6350_AFE_NEWIF_CFG2, 0x302f | (is_48k ? 3 : 1) << 10);
++	regmap_update_bits(codec->regmap, MT6350_AFE_CON1, AFE_CON1_UL_48K,
++			   is_48k ? AFE_CON1_UL_48K : 0);
++	mt6350_trigger(codec);
++}
++
++static int mt6350_dl_event(struct snd_soc_dapm_widget *w,
++			   struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++
++	if (event == SND_SOC_DAPM_PRE_PMU)
++		mt6350_set_dl_rate(codec);
++	else
++		mt6350_trigger(codec);
++
++	return 0;
++}
++
++static int mt6350_ul_event(struct snd_soc_dapm_widget *w,
++			   struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++
++	mt6350_set_ul_rate(snd_soc_component_get_drvdata(c));
++
++	return 0;
++}
++
++static void mt6350_write_hp_gain(struct mt6350_codec *codec, unsigned int l,
++				 unsigned int r)
++{
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON5,
++			   CON5_HP_GAIN_L | CON5_HP_GAIN_R,
++			   FIELD_PREP(CON5_HP_GAIN_L, l) | FIELD_PREP(CON5_HP_GAIN_R, r));
++}
++
++static int mt6350_hp_event(struct snd_soc_dapm_widget *w,
++			   struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++	struct regmap *map = codec->regmap;
++	unsigned int i;
++
++	guard(mutex)(&codec->gain_lock);
++
++	if (event == SND_SOC_DAPM_POST_PMU) {
++		regmap_write(map, MT6350_AUDTOP_CON6, 0xf7f2);
++		regmap_write(map, MT6350_AUDTOP_CON5, 0x0014);	/* lowest gain */
++		regmap_write(map, MT6350_AUDTOP_CON4, 0x007c);	/* both DACs and buffers */
++		usleep_range(10000, 11000);
++		regmap_write(map, MT6350_AUDTOP_CON6, 0xf5ba);
++		for (i = 1; i <= max(codec->hp_gain[0], codec->hp_gain[1]); i++) {
++			usleep_range(1000, 1500);
++			mt6350_write_hp_gain(codec, min(i, codec->hp_gain[0]),
++					     min(i, codec->hp_gain[1]));
++		}
++		codec->hp_on = true;
++	} else {
++		codec->hp_on = false;
++		regmap_write(map, MT6350_AUDTOP_CON5, 0x0014);
++		regmap_write(map, MT6350_AUDTOP_CON6, 0xf7f2);
++		regmap_write(map, MT6350_AUDTOP_CON4, 0);
++		regmap_write(map, MT6350_AUDTOP_CON6, 0x37e2);
++	}
++
++	return 0;
++}
++
++static int mt6350_rcv_event(struct snd_soc_dapm_widget *w,
++			    struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++	struct regmap *map = codec->regmap;
++	int i;
++
++	guard(mutex)(&codec->gain_lock);
++
++	if (event == SND_SOC_DAPM_POST_PMU) {
++		regmap_write(map, MT6350_AUDTOP_CON7, 0x2430);
++		regmap_write(map, MT6350_AUDTOP_CON6, 0xb7f6);
++		regmap_write(map, MT6350_AUDTOP_CON4, 0x0014);	/* one DAC */
++		i = min_t(int, RCV_GAIN_START, codec->rcv_gain);
++		for (; i <= codec->rcv_gain; i++) {
++			usleep_range(5000, 5500);
++			regmap_write(map, MT6350_AUDTOP_CON7,
++				     0x2500 | FIELD_PREP(CON7_RCV_GAIN, i));
++		}
++		codec->rcv_on = true;
++	} else {
++		codec->rcv_on = false;
++		for (i = codec->rcv_gain; i > RCV_GAIN_START; i--) {
++			regmap_write(map, MT6350_AUDTOP_CON7,
++				     0x2500 | FIELD_PREP(CON7_RCV_GAIN, i - 1));
++			usleep_range(5000, 5500);
++		}
++		regmap_write(map, MT6350_AUDTOP_CON7, 0x2500);
++		regmap_write(map, MT6350_AUDTOP_CON7, 0x2400);
++		regmap_write(map, MT6350_AUDTOP_CON4, 0);
++		regmap_write(map, MT6350_AUDTOP_CON6, 0x37e2);
++	}
++
++	return 0;
++}
++
++/* Both channels get the same microphone */
++static int mt6350_main_mic_event(struct snd_soc_dapm_widget *w,
++				 struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++	bool on = event == SND_SOC_DAPM_PRE_PMU;
++
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON3,
++			   CON3_REF_TO_L | CON3_MAIN_TO_R, on ? CON3_MAIN_TO_R : 0);
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON0, CON0_INPUT_L,
++			   FIELD_PREP(CON0_INPUT_L, on ? 0 : 3));
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON1, CON1_INPUT_R,
++			   FIELD_PREP(CON1_INPUT_R, on ? 4 : 2));
++
++	return 0;
++}
++
++static int mt6350_headset_mic_event(struct snd_soc_dapm_widget *w,
++				    struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++	bool on = event == SND_SOC_DAPM_PRE_PMU;
++
++	regmap_clear_bits(codec->regmap, MT6350_AUDTOP_CON3,
++			  CON3_REF_TO_L | CON3_MAIN_TO_R);
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON0, CON0_INPUT_L,
++			   FIELD_PREP(CON0_INPUT_L, on ? 1 : 3));
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON1, CON1_INPUT_R,
++			   FIELD_PREP(CON1_INPUT_R, on ? 1 : 2));
++
++	return 0;
++}
++
++static int mt6350_adc_bias_event(struct snd_soc_dapm_widget *w,
++				 struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++	bool on = event == SND_SOC_DAPM_PRE_PMU;
++
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON0, CON0_ADC_BIAS,
++			   on ? CON0_ADC_BIAS_ON : 0);
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON2, CON2_ADC_R,
++			   on ? CON2_ADC_R_BIAS : CON2_ADC_R_OFF);
++
++	return 0;
++}
++
++static int mt6350_adc_event(struct snd_soc_dapm_widget *w,
++			    struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++	bool on = event == SND_SOC_DAPM_POST_PMU;
++
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON0, CON0_ADC_L,
++			   on ? CON0_ADC_L : 0);
++	regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON2, CON2_ADC_R,
++			   on ? CON2_ADC_R_ON : CON2_ADC_R_BIAS);
++
++	/* It starts at the limit and settles with a time constant of 15 ms */
++	if (on)
++		msleep(100);
++
++	return 0;
++}
++
++static const char * const mt6350_dac_routes[] = { "Headphone", "Earpiece" };
++static SOC_ENUM_SINGLE_VIRT_DECL(mt6350_dac_enum, mt6350_dac_routes);
++static const struct snd_kcontrol_new mt6350_dac_demux =
++	SOC_DAPM_ENUM("Playback Route", mt6350_dac_enum);
++
++static const char * const mt6350_mic_routes[] = { "Main Mic", "Headset Mic" };
++static SOC_ENUM_SINGLE_VIRT_DECL(mt6350_mic_enum, mt6350_mic_routes);
++static const struct snd_kcontrol_new mt6350_mic_mux =
++	SOC_DAPM_ENUM("Capture Source", mt6350_mic_enum);
++
++enum {
++	SUPPLY_SEQ_CLK = 1,
++	SUPPLY_SEQ_DIGITAL,
++	SUPPLY_SEQ_BIAS,
++	SUPPLY_SEQ_ADC_BIAS,
++};
++
++static const struct snd_soc_dapm_widget mt6350_widgets[] = {
++	SND_SOC_DAPM_SUPPLY_S("Audio Clock", SUPPLY_SEQ_CLK, MT6350_TOP_CKPDN1,
++			      __bf_shf(CKPDN1_AUDIO), 1, NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S("DAC Digital", SUPPLY_SEQ_DIGITAL, MT6350_AFE_CON0,
++			      __bf_shf(AFE_CON0_DL_ON), 0, mt6350_dl_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S("ADC Digital", SUPPLY_SEQ_DIGITAL, MT6350_AFE_CON0,
++			      __bf_shf(AFE_CON0_UL_ON), 0, mt6350_ul_event,
++			      SND_SOC_DAPM_PRE_PMU),
++	SND_SOC_DAPM_SUPPLY_S("Bias", SUPPLY_SEQ_BIAS, MT6350_AUDTOP_CON0,
++			      __bf_shf(CON0_BIAS), 0, NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S("ADC Bias", SUPPLY_SEQ_ADC_BIAS, SND_SOC_NOPM, 0, 0,
++			      mt6350_adc_bias_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S("Mic Bias", SUPPLY_SEQ_ADC_BIAS, MT6350_AUDTOP_CON8,
++			      __bf_shf(CON8_MICBIAS), 0, NULL, 0),
++
++	SND_SOC_DAPM_DAC("DAC", NULL, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_DEMUX("Playback Route", SND_SOC_NOPM, 0, 0, &mt6350_dac_demux),
++	SND_SOC_DAPM_PGA_E("Headphone Amp", SND_SOC_NOPM, 0, 0, NULL, 0,
++			   mt6350_hp_event, SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD),
++	SND_SOC_DAPM_PGA_E("Earpiece Amp", SND_SOC_NOPM, 0, 0, NULL, 0,
++			   mt6350_rcv_event, SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD),
++	SND_SOC_DAPM_OUTPUT("HPOUT"),
++	SND_SOC_DAPM_OUTPUT("RCVOUT"),
++
++	SND_SOC_DAPM_INPUT("MIC1"),
++	SND_SOC_DAPM_INPUT("MIC2"),
++	SND_SOC_DAPM_PGA_E("Main Mic Input", SND_SOC_NOPM, 0, 0, NULL, 0,
++			   mt6350_main_mic_event,
++			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_PGA_E("Headset Mic Input", SND_SOC_NOPM, 0, 0, NULL, 0,
++			   mt6350_headset_mic_event,
++			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_MUX("Capture Source", SND_SOC_NOPM, 0, 0, &mt6350_mic_mux),
++	SND_SOC_DAPM_ADC_E("ADC", NULL, SND_SOC_NOPM, 0, 0, mt6350_adc_event,
++			   SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD),
++};
++
++static const struct snd_soc_dapm_route mt6350_routes[] = {
++	{ "DAC", NULL, "MT6350 Playback" },
++	{ "DAC", NULL, "Audio Clock" },
++	{ "DAC", NULL, "DAC Digital" },
++	{ "DAC", NULL, "Bias" },
++	{ "Playback Route", NULL, "DAC" },
++	{ "Headphone Amp", "Headphone", "Playback Route" },
++	{ "Earpiece Amp", "Earpiece", "Playback Route" },
++	{ "HPOUT", NULL, "Headphone Amp" },
++	{ "RCVOUT", NULL, "Earpiece Amp" },
++
++	{ "Main Mic Input", NULL, "MIC1" },
++	{ "Main Mic Input", NULL, "Mic Bias" },
++	{ "Headset Mic Input", NULL, "MIC2" },
++	{ "Headset Mic Input", NULL, "Mic Bias" },
++	{ "Capture Source", "Main Mic", "Main Mic Input" },
++	{ "Capture Source", "Headset Mic", "Headset Mic Input" },
++	{ "ADC", NULL, "Capture Source" },
++	{ "ADC", NULL, "Audio Clock" },
++	{ "ADC", NULL, "ADC Digital" },
++	{ "ADC", NULL, "Bias" },
++	{ "ADC", NULL, "ADC Bias" },
++	{ "MT6350 Capture", NULL, "ADC" },
++};
++
++/*
++ * The gains of both amplifiers. They are kept here and not in the registers, because
++ * those have to start at the lowest gain each time, or it clicks.
++ */
++static int mt6350_gain_get(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++	struct soc_mixer_control *mc = (void *)kcontrol->private_value;
++	long *value = ucontrol->value.integer.value;
++
++	guard(mutex)(&codec->gain_lock);
++
++	if (mc->reg == MT6350_AUDTOP_CON5) {
++		value[0] = codec->hp_gain[0];
++		value[1] = codec->hp_gain[1];
++	} else {
++		value[0] = codec->rcv_gain;
++	}
++
++	return 0;
++}
++
++static int mt6350_gain_put(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++	struct soc_mixer_control *mc = (void *)kcontrol->private_value;
++	int i, max = mc->platform_max ?: mc->max;
++	long *value = ucontrol->value.integer.value;
++	bool changed;
++
++	for (i = 0; i < (mc->reg == MT6350_AUDTOP_CON5 ? 2 : 1); i++)
++		if (value[i] < 0 || value[i] > max)
++			return -EINVAL;
++
++	guard(mutex)(&codec->gain_lock);
++
++	if (mc->reg == MT6350_AUDTOP_CON5) {
++		changed = codec->hp_gain[0] != value[0] || codec->hp_gain[1] != value[1];
++		codec->hp_gain[0] = value[0];
++		codec->hp_gain[1] = value[1];
++		if (codec->hp_on)
++			mt6350_write_hp_gain(codec, value[0], value[1]);
++	} else {
++		changed = codec->rcv_gain != value[0];
++		codec->rcv_gain = value[0];
++		if (codec->rcv_on)
++			regmap_update_bits(codec->regmap, MT6350_AUDTOP_CON7,
++					   CON7_RCV_GAIN,
++					   FIELD_PREP(CON7_RCV_GAIN, value[0]));
++	}
++
++	return changed;
++}
++
++/* One gain for both channels, as they record the same microphone */
++static int mt6350_mic_put(struct snd_kcontrol *kcontrol,
++			  struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	int ret = snd_soc_put_volsw(kcontrol, ucontrol);
++
++	if (ret > 0)
++		snd_soc_component_update_bits(c, MT6350_AUDTOP_CON1, CON1_PGA_R,
++					      FIELD_PREP(CON1_PGA_R,
++							 ucontrol->value.integer.value[0]));
++
++	return ret;
++}
++
++static const DECLARE_TLV_DB_SCALE(mt6350_hp_tlv, -500, 200, 0);
++static const DECLARE_TLV_DB_SCALE(mt6350_rcv_tlv, -2100, 200, 0);
++static const DECLARE_TLV_DB_SCALE(mt6350_mic_tlv, -600, 600, 0);
++
++static const struct snd_kcontrol_new mt6350_controls[] = {
++	SOC_DOUBLE_EXT_TLV("Headphone Playback Volume", MT6350_AUDTOP_CON5,
++			   __bf_shf(CON5_HP_GAIN_L), __bf_shf(CON5_HP_GAIN_R), HP_GAIN_MAX, 0,
++			   mt6350_gain_get, mt6350_gain_put, mt6350_hp_tlv),
++	SOC_SINGLE_EXT_TLV("Earpiece Playback Volume", MT6350_AUDTOP_CON7,
++			   __bf_shf(CON7_RCV_GAIN), RCV_GAIN_MAX, 0,
++			   mt6350_gain_get, mt6350_gain_put, mt6350_rcv_tlv),
++	SOC_SINGLE_EXT_TLV("Mic Capture Volume", MT6350_AUDTOP_CON0, __bf_shf(CON0_PGA_L),
++			   PGA_GAIN_MAX, 0, snd_soc_get_volsw, mt6350_mic_put,
++			   mt6350_mic_tlv),
++	/* What is played comes back as what is recorded, without the analogue part */
++	SOC_SINGLE("Digital Loopback Switch", MT6350_AFE_CON2, AFE_CON2_LOOPBACK_SHIFT,
++		   1, 0),
++};
++
++static int mt6350_hw_params(struct snd_pcm_substream *substream,
++			    struct snd_pcm_hw_params *params,
++			    struct snd_soc_dai *dai)
++{
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(dai->component);
++
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++		codec->dl_rate = params_rate(params);
++		if (regmap_test_bits(codec->regmap, MT6350_AFE_CON0, AFE_CON0_DL_ON) > 0)
++			mt6350_set_dl_rate(codec);
++	} else {
++		codec->ul_rate = params_rate(params);
++		if (regmap_test_bits(codec->regmap, MT6350_AFE_CON0, AFE_CON0_UL_ON) > 0)
++			mt6350_set_ul_rate(codec);
++	}
++
++	return 0;
++}
++
++static const struct snd_soc_dai_ops mt6350_dai_ops = {
++	.hw_params = mt6350_hw_params,
++};
++
++static struct snd_soc_dai_driver mt6350_dais[] = {
++	{
++		.name = "mt6350-playback",
++		.playback = {
++			.stream_name = "MT6350 Playback",
++			.channels_min = 1,
++			.channels_max = 2,
++			.rates = SNDRV_PCM_RATE_8000_48000 | SNDRV_PCM_RATE_12000 |
++				 SNDRV_PCM_RATE_24000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,
++		},
++		.ops = &mt6350_dai_ops,
++	}, {
++		.name = "mt6350-capture",
++		.capture = {
++			.stream_name = "MT6350 Capture",
++			.channels_min = 1,
++			.channels_max = 2,
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++				 SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_48000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,
++		},
++		.ops = &mt6350_dai_ops,
++	},
++};
++
++/*
++ * The headset. A GPIO tells that a plug is in. Then ACCDET, "accessory detection", puts
++ * short pulses on the microphone's wire and compares its voltage with two thresholds.
++ * Without a plug it is off.
++ */
++static void mt6350_accdet_off(struct mt6350_codec *codec)
++{
++	struct regmap *map = codec->regmap;
++
++	if (!codec->accdet_on)
++		return;
++
++	codec->accdet_on = false;
++	regmap_write(map, MT6350_ACCDET_RSV, ACCDET_RSV_ADC_OFF);
++	regmap_write(map, MT6350_ACCDET_STATE_SWCTRL, 0);
++	regmap_write(map, MT6350_ACCDET_CTRL, 0);
++	regmap_set_bits(map, MT6350_TOP_CKPDN1, CKPDN1_ACCDET);
++}
++
++/* Continuous, to measure which button it is, or in pulses */
++static void mt6350_accdet_pulses(struct mt6350_codec *codec, bool pulses)
++{
++	regmap_write(codec->regmap, MT6350_ACCDET_PWM_WIDTH, ACCDET_PWM_WIDTH - 1);
++	regmap_write(codec->regmap, MT6350_ACCDET_PWM_THRESH,
++		     (pulses ? ACCDET_PWM_THRESH : ACCDET_PWM_WIDTH) - 1);
++}
++
++static void mt6350_accdet_start(struct mt6350_codec *codec)
++{
++	struct regmap *map = codec->regmap;
++
++	regmap_clear_bits(map, MT6350_TOP_CKPDN1, CKPDN1_ACCDET);
++	regmap_write(map, MT6350_TOP_RST_SET, TOP_RST_ACCDET);
++	regmap_write(map, MT6350_TOP_RST_CLR, TOP_RST_ACCDET);
++	regmap_write(map, MT6350_ACCDET_RSV, ACCDET_RSV_ADC_OFF);
++	mt6350_accdet_pulses(codec, true);
++	regmap_write(map, MT6350_ACCDET_EN_DELAY, ACCDET_FALL_DELAY | ACCDET_RISE_DELAY);
++	regmap_write(map, MT6350_ACCDET_DEBOUNCE0, ACCDET_DEBOUNCE);
++	regmap_write(map, MT6350_ACCDET_DEBOUNCE1, ACCDET_DEBOUNCE);
++	regmap_write(map, MT6350_ACCDET_DEBOUNCE3, ACCDET_DEBOUNCE_OPEN);
++	regmap_clear_bits(map, MT6350_ACCDET_IRQ_STS, ACCDET_IRQ_STS_CLEAR);
++	regmap_write(map, MT6350_ACCDET_STATE_SWCTRL, ACCDET_SWCTRL_ON);
++	regmap_write(map, MT6350_ACCDET_CTRL, ACCDET_CTRL_ON);
++	codec->accdet_on = true;
++}
++
++static void mt6350_detect_work(struct work_struct *work)
++{
++	struct mt6350_codec *codec = container_of(work, struct mt6350_codec,
++						  detect_work.work);
++	bool plugged = gpiod_get_value_cansleep(codec->detect) > 0;
++
++	guard(mutex)(&codec->jack_lock);
++
++	if (!codec->jack || plugged == codec->plugged)
++		return;
++
++	codec->plugged = plugged;
++	if (plugged) {
++		mt6350_accdet_start(codec);
++		mod_delayed_work(system_power_efficient_wq, &codec->giveup_work, 6 * HZ);
++	} else {
++		mt6350_accdet_off(codec);
++		codec->jack_type = 0;
++		snd_soc_jack_report(codec->jack, 0, SND_JACK_HEADSET | JACK_BUTTONS);
++	}
++}
++
++/* Headphones have no buttons to wait for, so stop the pulses. */
++static void mt6350_giveup_work(struct work_struct *work)
++{
++	struct mt6350_codec *codec = container_of(work, struct mt6350_codec,
++						  giveup_work.work);
++
++	guard(mutex)(&codec->jack_lock);
++
++	if (!codec->plugged || codec->jack_type == SND_JACK_HEADSET)
++		return;
++
++	mt6350_accdet_off(codec);
++	/* A plug without an answer: something without a microphone, so play to it */
++	if (!codec->jack_type) {
++		codec->jack_type = SND_JACK_HEADPHONE;
++		snd_soc_jack_report(codec->jack, codec->jack_type, SND_JACK_HEADSET);
++	}
++}
++
++static irqreturn_t mt6350_detect_irq(int irq, void *data)
++{
++	struct mt6350_codec *codec = data;
++
++	/* Let the plug settle */
++	mod_delayed_work(system_power_efficient_wq, &codec->detect_work,
++			 msecs_to_jiffies(250));
++
++	return IRQ_HANDLED;
++}
++
++/* The thresholds are the stock kernel's */
++static int mt6350_button(struct mt6350_codec *codec)
++{
++	int mv, ret;
++
++	/* A plug on its way out looks like a button */
++	msleep(30);
++	if (gpiod_get_value_cansleep(codec->detect) <= 0)
++		return 0;
++
++	regmap_write(codec->regmap, MT6350_ACCDET_RSV, ACCDET_RSV_ADC_ON);
++	mt6350_accdet_pulses(codec, false);
++	usleep_range(1000, 2000);
++	ret = iio_read_channel_processed(codec->adc, &mv);
++	regmap_write(codec->regmap, MT6350_ACCDET_RSV, ACCDET_RSV_ADC_OFF);
++	mt6350_accdet_pulses(codec, true);
++
++	if (ret < 0) {
++		dev_err(codec->dev, "can't measure the headset's button: %d\n", ret);
++		return 0;
++	}
++	dev_dbg(codec->dev, "button at %d mV\n", mv);
++
++	return mv < 90 ? SND_JACK_BTN_0 : mv < 240 ? SND_JACK_BTN_1 :
++	       mv < 500 ? SND_JACK_BTN_2 : 0;
++}
++
++static irqreturn_t mt6350_accdet_irq(int irq, void *data)
++{
++	struct mt6350_codec *codec = data;
++	struct regmap *map = codec->regmap;
++	u32 state, val;
++
++	guard(mutex)(&codec->jack_lock);
++
++	regmap_set_bits(map, MT6350_ACCDET_IRQ_STS, ACCDET_IRQ_STS_CLEAR);
++	if (regmap_read_poll_timeout(map, MT6350_ACCDET_IRQ_STS, val,
++				     !(val & ACCDET_IRQ_STS_PENDING), 100, 60000))
++		dev_warn_ratelimited(codec->dev, "the headset's interrupt stays on\n");
++	regmap_clear_bits(map, MT6350_ACCDET_IRQ_STS, ACCDET_IRQ_STS_CLEAR);
++
++	if (!codec->accdet_on || !codec->jack)
++		return IRQ_HANDLED;
++
++	regmap_read(map, MT6350_ACCDET_STATE, &state);
++	state = FIELD_GET(ACCDET_STATE_AB, state);
++	dev_dbg(codec->dev, "headset state %u\n", state);
++
++	if (state == ACCDET_MIC && codec->jack_type != SND_JACK_HEADSET) {
++		codec->jack_type = SND_JACK_HEADSET;
++		snd_soc_jack_report(codec->jack, SND_JACK_HEADSET, SND_JACK_HEADSET);
++		regmap_write(map, MT6350_ACCDET_DEBOUNCE0, ACCDET_DEBOUNCE_BUTTON);
++		regmap_write(map, MT6350_ACCDET_DEBOUNCE3, ACCDET_DEBOUNCE_OPEN * 30);
++	} else if (state == ACCDET_MIC) {
++		snd_soc_jack_report(codec->jack, 0, JACK_BUTTONS);
++	} else if (state == ACCDET_SHORT && codec->jack_type == SND_JACK_HEADSET) {
++		snd_soc_jack_report(codec->jack, mt6350_button(codec), JACK_BUTTONS);
++	} else if (state == ACCDET_SHORT) {
++		codec->jack_type = SND_JACK_HEADPHONE;
++		snd_soc_jack_report(codec->jack, SND_JACK_HEADPHONE, SND_JACK_HEADSET);
++	}
++
++	return IRQ_HANDLED;
++}
++
++static int mt6350_set_jack(struct snd_soc_component *c, struct snd_soc_jack *jack,
++			   void *data)
++{
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++
++	if (!codec->detect)
++		return -EOPNOTSUPP;
++
++	scoped_guard(mutex, &codec->jack_lock) {
++		codec->jack = jack;
++		if (!jack) {
++			mt6350_accdet_off(codec);
++			codec->plugged = false;
++			codec->jack_type = 0;
++		}
++	}
++
++	if (jack)
++		mod_delayed_work(system_power_efficient_wq, &codec->detect_work, 0);
++
++	return 0;
++}
++
++static int mt6350_component_probe(struct snd_soc_component *c)
++{
++	struct mt6350_codec *codec = snd_soc_component_get_drvdata(c);
++
++	snd_soc_component_init_regmap(c, codec->regmap);
++
++	return 0;
++}
++
++static const struct snd_soc_component_driver mt6350_component = {
++	.probe = mt6350_component_probe,
++	.set_jack = mt6350_set_jack,
++	.controls = mt6350_controls,
++	.num_controls = ARRAY_SIZE(mt6350_controls),
++	.dapm_widgets = mt6350_widgets,
++	.num_dapm_widgets = ARRAY_SIZE(mt6350_widgets),
++	.dapm_routes = mt6350_routes,
++	.num_dapm_routes = ARRAY_SIZE(mt6350_routes),
++	.endianness = 1,
++};
++
++static int mt6350_init(struct mt6350_codec *codec)
++{
++	struct regmap *map = codec->regmap;
++
++	/* A restart of the phone doesn't reach this chip, so it may still be playing */
++	regmap_write(map, MT6350_AUDTOP_CON4, 0);
++	regmap_write(map, MT6350_AUDTOP_CON7, 0x2400);
++	regmap_write(map, MT6350_AUDTOP_CON5, 0x0014);
++	regmap_write(map, MT6350_AUDTOP_CON6, 0x37e2);
++	regmap_write(map, MT6350_TOP_RST_SET, TOP_RST_AUDIO);
++	regmap_write(map, MT6350_TOP_RST_CLR, TOP_RST_AUDIO);
++
++	regmap_write(map, MT6350_AUDTOP_CON5, 0x1114);
++	regmap_write(map, MT6350_AUDTOP_CON6, 0x37a2);
++	regmap_write(map, MT6350_AUDTOP_CON6, 0x37e2);
++	regmap_update_bits(map, MT6350_AUDTOP_CON0, CON0_INPUT_L | CON0_PGA_L,
++			   FIELD_PREP(CON0_INPUT_L, 3) |
++			   FIELD_PREP(CON0_PGA_L, PGA_GAIN_DEFAULT));
++	regmap_update_bits(map, MT6350_AUDTOP_CON1, CON1_INPUT_R | CON1_PGA_R,
++			   FIELD_PREP(CON1_INPUT_R, 2) |
++			   FIELD_PREP(CON1_PGA_R, PGA_GAIN_DEFAULT));
++	regmap_update_bits(map, MT6350_AUDTOP_CON0, CON0_BIAS,
++			   FIELD_PREP(CON0_BIAS, CON0_BIAS_IDLE));
++	regmap_set_bits(map, MT6350_GPIO_DINV1, GPIO_DINV1_AUDIO_CLK);
++
++	return regmap_set_bits(map, MT6350_TOP_CKPDN1, CKPDN1_AUDIO);
++}
++
++static void mt6350_stop_work(void *data)
++{
++	struct mt6350_codec *codec = data;
++
++	cancel_delayed_work_sync(&codec->detect_work);
++	cancel_delayed_work_sync(&codec->giveup_work);
++}
++
++static int mt6350_jack_init(struct platform_device *pdev, struct mt6350_codec *codec)
++{
++	struct device *dev = &pdev->dev;
++	int irq, ret;
++
++	codec->detect = devm_gpiod_get_optional(dev, "headset-detect", GPIOD_IN);
++	if (!codec->detect)
++		return 0;
++	if (IS_ERR(codec->detect))
++		return dev_err_probe(dev, PTR_ERR(codec->detect), "no headset GPIO\n");
++
++	codec->adc = devm_iio_channel_get(dev, "headset");
++	if (IS_ERR(codec->adc))
++		return dev_err_probe(dev, PTR_ERR(codec->adc), "no ADC\n");
++
++	INIT_DELAYED_WORK(&codec->detect_work, mt6350_detect_work);
++	INIT_DELAYED_WORK(&codec->giveup_work, mt6350_giveup_work);
++	ret = devm_add_action_or_reset(dev, mt6350_stop_work, codec);
++	if (ret)
++		return ret;
++
++	irq = platform_get_irq_byname(pdev, "accdet");
++	if (irq < 0)
++		return irq;
++	ret = devm_request_threaded_irq(dev, irq, NULL, mt6350_accdet_irq, IRQF_ONESHOT,
++					"mt6350-accdet", codec);
++	if (ret)
++		return dev_err_probe(dev, ret, "no headset interrupt\n");
++
++	irq = gpiod_to_irq(codec->detect);
++	if (irq < 0)
++		return dev_err_probe(dev, irq, "the headset's GPIO has no interrupt\n");
++
++	return devm_request_irq(dev, irq, mt6350_detect_irq,
++				IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
++				"headset-detect", codec);
++}
++
++static int mt6350_codec_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mt6350_codec *codec;
++	int ret;
++
++	codec = devm_kzalloc_obj(dev, *codec);
++	if (!codec)
++		return -ENOMEM;
++
++	platform_set_drvdata(pdev, codec);
++	codec->dev = dev;
++	codec->regmap = dev_get_regmap(dev->parent->parent, NULL);
++	if (!codec->regmap)
++		return -ENODEV;
++
++	/* Quiet, until told otherwise */
++	codec->dl_rate = 48000;
++	codec->ul_rate = 48000;
++	codec->hp_gain[0] = 0;
++	codec->hp_gain[1] = 0;
++	codec->rcv_gain = RCV_GAIN_START;
++	mutex_init(&codec->gain_lock);
++	mutex_init(&codec->jack_lock);
++
++	ret = mt6350_init(codec);
++	if (ret)
++		return ret;
++
++	ret = mt6350_jack_init(pdev, codec);
++	if (ret)
++		return ret;
++
++	return devm_snd_soc_register_component(dev, &mt6350_component, mt6350_dais,
++					       ARRAY_SIZE(mt6350_dais));
++}
++
++static const struct of_device_id mt6350_codec_match[] = {
++	{ .compatible = "mediatek,mt6350-sound" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, mt6350_codec_match);
++
++static struct platform_driver mt6350_codec_driver = {
++	.driver = {
++		.name = "mt6350-sound",
++		.of_match_table = mt6350_codec_match,
++	},
++	.probe = mt6350_codec_probe,
++};
++module_platform_driver(mt6350_codec_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6350 audio codec");
++MODULE_LICENSE("GPL");

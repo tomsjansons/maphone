@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 12:42:08 +0200
+Subject: [PATCH] dt-bindings: clock: mediatek: add the audio clocks of MT6580
+
+---
+ include/dt-bindings/clock/mediatek,mt6580-clk.h | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+index 7d9d1a1..9b8207a 100644
+--- a/include/dt-bindings/clock/mediatek,mt6580-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -69,6 +69,8 @@
+ #define CLK_TOP_UNIVPLL_D3		52
+ #define CLK_TOP_MFG_SEL			53
+ #define CLK_TOP_MFG_MM			54
++#define CLK_TOP_AUD_INTBUS_SEL		55
++#define CLK_TOP_AUDIO			56
+ 
+ /* INFRACFG */
+ #define CLK_INFRA_CPU			0

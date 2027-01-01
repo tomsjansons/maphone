@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 12:42:08 +0200
+Subject: [PATCH] clk: mediatek: mt6580: add the audio clocks
+
+The audio front end's gate, and the clock that it gets.
+---
+ drivers/clk/mediatek/clk-mt6580.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index 482da18..c6c85a1 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -209,6 +209,11 @@ static const char * const usb_parents[] = {
+ 	"clk_null", "clk26m", "univpll_d16", "clk_null", "mainpll_d20",
+ };
+ 
++/* For the audio front end's registers and its way to memory. One bit for each. */
++static const char * const aud_intbus_parents[] = {
++	"clk_null", "clk26m", "mainpll_d24", "clk_null", "mainpll_d12",
++};
++
+ static const struct mtk_composite top_muxes[] = {
+ 	FIXED_MUX(CLK_TOP_UART0_SEL, "uart0_sel", uart_parents, 0x0, 0, 1),
+ 	FIXED_MUX(CLK_TOP_AXI_SEL, "axi_sel", axi_parents, 0x0, 4, 4),
+@@ -216,6 +221,7 @@ static const struct mtk_composite top_muxes[] = {
+ 	FIXED_MUX(CLK_TOP_PWM_MM_SEL, "pwm_mm_sel", pwm_mm_parents, 0x0, 18, 1),
+ 	FIXED_MUX(CLK_TOP_UART1_SEL, "uart1_sel", uart_parents, 0x0, 19, 1),
+ 	FIXED_MUX(CLK_TOP_MSDC1_SEL, "msdc1_sel", msdc_parents, 0x0, 20, 3),
++	FIXED_MUX(CLK_TOP_AUD_INTBUS_SEL, "aud_intbus_sel", aud_intbus_parents, 0x0, 27, 3),
+ 	FIXED_MUX(CLK_TOP_PMICSPI_SEL, "pmicspi_sel", pmicspi_parents, 0x0, 24, 2),
+ 	/* The only one that changes. Its parents are all running, so at any time. */
+ 	MUX_FLAGS(CLK_TOP_MFG_SEL, "mfg_sel", mfg_parents, 0x4, 8, 6, 0),
+@@ -282,6 +288,7 @@ static const struct mtk_gate top_gates[] = {
+ 	GATE_TOP1(CLK_TOP_I2C2, "i2c2", "axi_sel", 16),
+ 	GATE_TOP1(CLK_TOP_MSDC0, "msdc0", "msdc0_sel", 17),
+ 	GATE_TOP1(CLK_TOP_MSDC1, "msdc1", "msdc1_sel", 18),
++	GATE_TOP1(CLK_TOP_AUDIO, "audio", "aud_intbus_sel", 25),
+ 
+ 	GATE_TOP2(CLK_TOP_PWM_B, "pwm_b", "axi_sel", 8),
+ 	GATE_TOP2(CLK_TOP_PWM1_FB, "pwm1_fb", "axi_d2", 9),
