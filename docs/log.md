@@ -750,3 +750,11 @@ With the user, on the images with suspend:
 - Tried on the laptop for it: Alpine in a container, and the small model Needle with Latvian commands. Results are in
   [the master plan](../roadmap/masterplan.md#what-we-measured).
 - Licence changed by the user's decision: GPL-3.0-only for our own code. `kernel/` stays GPL-2.0-only.
+
+### maphOS: the container, building and checking
+- Steps 1 and 2 of [task 00](../roadmap/00-dev-environment.md): `maphos/sim`, `maphos/check`, and the modules `fuzz` and
+  `container-test`. How to use them is in [maphos/README.md](../maphos/README.md#building-and-checking).
+- libFuzzer works on Alpine with ordinary Rust 1.91.1, and sees which code runs. It found a planted bug behind six
+  certain bytes in about a second, twice with the same input.
+- Landlock works inside the container, tested with each check.
+- A window can be shown from inside without any network: Wayland and X11 both answered. No window of ours exists yet.
