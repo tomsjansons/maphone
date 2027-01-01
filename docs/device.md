@@ -220,6 +220,32 @@ more than 1 GB, look for `VMSPLIT_2G_OPT` (1.75 GB for programs, all memory): pr
 ARM, not in Linux 7.4. Plans for `HIGHMEM`:
 [slides from 2025](https://lpc.events/event/19/contributions/2261/attachments/1823/3963/Highmem%20deprecation%20planning-1.pdf).
 
+## SD card slot
+The second storage controller (MSDC1, `0x11130000`, interrupt SPI 39). The eMMC is on the
+first (MSDC0, `0x11120000`).
+
+| | |
+|---|---|
+| Pins | GPIO 52 clock, 53 command, 54 to 57 data 3 to 0, all function 1. Drive level 3 of 7 |
+| Supplies | `vmch` for the card, `vmc` for the signals. Both are at 3.3 V and on when the bootloader is done. Android uses 3.3 V too, and 1.8 V on `vmc` for fast cards |
+| Clock | Gate bit 18 at `0x10000024`, source in bits 22:20 of `0x10000000`. The bootloader leaves it on, at 26 MHz; Android and we use 188 MHz |
+| Detect switch | GPIO 3, low with a card, says the device tree. **Maybe not connected** |
+
+- **The bootloader leaves the pins cut off:** while bits 5:0 of `0x1001709c` are set, the
+  controller can read the pins, but its clock and commands never come out. Cleared by writing
+  `0x3f` to `0x100170a4`, as the stock driver does. The eMMC has the same register at
+  `0x100150a8`, already cleared.
+- **Detection:** the stock overlay marks the slot "non-removable", so Android looks for a card
+  only at start and ignores the switch. With an empty slot GPIO 3 follows whichever pull
+  resistor is on, so either the switch is open or nothing is connected. Until someone looks
+  with a card in, we ask for a card every second instead. That switches the supplies on for
+  about a quarter of the time and takes 20 interrupts a second. To use the switch, see the
+  comment in `kernel/parts/sdcard.dtsi`; its interrupt works.
+- **Use:** the card is always `mmcblk1`, the eMMC always `mmcblk0`.
+  `mkdir -p /mnt; mount /dev/mmcblk1p1 /mnt`, and `umount /mnt` before taking it out.
+- **Writing** is allowed if the controller is at `0x11130000` and its device tree node has
+  `no-mmc` and no `non-removable`. Anything else only reads; `dmesg` shows which is which.
+
 ## Temperature
 | | |
 |---|---|

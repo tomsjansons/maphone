@@ -148,6 +148,30 @@ Steps that need hands on the phone. Nothing else waits for these.
     before, and steady.
   - Leave `torch 3` on for 5 minutes with a finger near the LED now and then. Warm is fine;
     if it gets too hot to touch, stop and lower `max-brightness` in `kernel/parts/torch.dtsi`.
+- **SD card:** needs a card whose contents don't matter. Writing and reading a card was never
+  tried. On the laptop, for step 1 and 2:
+
+  ```sh
+  zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -o build/readpin src/readpin.c
+  tools/venv/bin/python scripts/push_to_phone.py build/readpin /tmp/readpin
+  ```
+
+  Then open a shell on the phone as above. If a card only fits in with the phone off, put it
+  in first, and skip the steps without a card.
+  1. Without a card, run `chmod +x /tmp/readpin; /tmp/readpin 3`. It should say 1.
+  2. Put the card in and run it again. **0 means that the detect switch is connected**; then
+     `kernel/parts/sdcard.dtsi` can use it. 1 means that it isn't, and nothing is wrong.
+  3. Run `dmesg | tail`. Within 2 seconds there must be a line with `mmcblk1` and the card's
+     size. `ls /dev/mmcblk1*` shows its partitions.
+  4. Write a file: `mkdir -p /mnt; mount /dev/mmcblk1p1 /mnt`, then
+     `dd if=/dev/urandom of=/tmp/a bs=1M count=100` and `time sh -c 'cp /tmp/a /mnt/a; sync'`.
+     If there is no `mmcblk1p1`, use `mmcblk1`.
+  5. Read it back: `umount /mnt; mount /dev/mmcblk1p1 /mnt; time sha1sum /tmp/a /mnt/a`. Both
+     sums must be equal. Expect 10 to 20 MB/s. Repeat this step twice.
+  6. Run `umount /mnt`, take the card out and run `ls /dev/mmcblk1*`: nothing may be left after
+     2 seconds. Put it in again: step 3 and 5 must work as before.
+  7. Run `dmesg | grep mmc1`. If there are errors with `-84`, set `max-frequency` in
+     `kernel/parts/sdcard.dtsi` to 25000000 and build again.
 - **Vibrator strength, a decision:** its supply is at 1.2 V and stock Android sets it higher.
   Our rule is never to change a voltage. May we set this one to exactly what Android uses?
   Nothing else hangs on that supply, as far as we know.

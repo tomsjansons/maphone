@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 07:35:49 +0200
+Subject: [PATCH] mmc: mtk-sd: MT6580: allow writing in the SD card slot
+
+The eMMC stays read only. Writing needs the second controller, by its address, and a
+device tree node that is for removable cards and excludes eMMC. Everything else gets the
+command filter and read-only block devices as before.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/mmc/host/mtk-sd.c | 35 +++++++++++++++++++++++++++++------
+ 1 file changed, 29 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
+index 2b69a43..9231756 100644
+--- a/drivers/mmc/host/mtk-sd.c
++++ b/drivers/mmc/host/mtk-sd.c
+@@ -451,7 +451,8 @@ struct mtk_mmc_compatible {
+ 	bool support_new_tx;
+ 	bool support_new_rx;
+ 	bool support_spm_res_release;
+-	bool read_only; /* refuse any command that could change the card */
++	bool read_only; /* refuse any command that could change the card... */
++	resource_size_t card_slot; /* ...except for SD cards on this controller */
+ };
+ 
+ struct msdc_tune_para {
+@@ -521,6 +522,7 @@ struct msdc_host {
+ 	bool internal_cd;	/* Use internal card-detect logic */
+ 	bool cqhci;		/* support eMMC hw cmdq */
+ 	bool hsq_en;		/* Host Software Queue is enabled */
++	bool read_only;		/* Refuse any command that could change the card */
+ 	struct msdc_save_para save_para; /* used when gate HCLK */
+ 	struct msdc_tune_para def_tune_para; /* default tune setting */
+ 	struct msdc_tune_para saved_tune_para; /* tune result of CMD21/CMD19 */
+@@ -557,12 +559,14 @@ static const struct mtk_mmc_compatible mt2712_compat = {
+ 
+ /*
+  * Used in phones, where the eMMC holds data that can't be replaced, such as
+- * radio calibration. So this one only reads.
++ * radio calibration. So this one only reads, but for the second controller: the chip
++ * always starts from an eMMC on the first. See msdc_may_write().
+  */
+ static const struct mtk_mmc_compatible mt6580_compat = {
+ 	.clk_div_bits = 12,
+ 	.pad_tune_reg = MSDC_PAD_TUNE0,
+ 	.read_only = true,
++	.card_slot = 0x11130000,
+ };
+ 
+ static const struct mtk_mmc_compatible mt6779_compat = {
+@@ -1574,7 +1578,7 @@ static void msdc_ops_request(struct mmc_host *mmc, struct mmc_request *mrq)
+ {
+ 	struct msdc_host *host = mmc_priv(mmc);
+ 
+-	if (host->dev_comp->read_only && !msdc_request_only_reads(mrq)) {
++	if (host->read_only && !msdc_request_only_reads(mrq)) {
+ 		dev_info_ratelimited(host->dev, "read only: refused CMD%u 0x%08x\n",
+ 				     mrq->cmd->opcode, mrq->cmd->arg);
+ 		/* The MMC core takes this as "the card can't do that" */
+@@ -2941,7 +2945,7 @@ static void msdc_init_card(struct mmc_host *mmc, struct mmc_card *card)
+ {
+ 	struct msdc_host *host = mmc_priv(mmc);
+ 
+-	if (host->dev_comp->read_only)
++	if (host->read_only)
+ 		mmc_card_set_readonly(card);
+ }
+ 
+@@ -3065,10 +3069,26 @@ static int msdc_of_clock_parse(struct platform_device *pdev,
+ 	return 0;
+ }
+ 
++/*
++ * On a chip that only reads, writing takes all of this: the controller is the one for
++ * the card slot, and its device tree node is for removable cards and excludes eMMC.
++ */
++static bool msdc_may_write(struct msdc_host *host, const struct resource *res)
++{
++	struct mmc_host *mmc = mmc_from_priv(host);
++
++	if (!host->dev_comp->read_only)
++		return true;
++
++	return host->dev_comp->card_slot && res->start == host->dev_comp->card_slot &&
++	       !(mmc->caps & MMC_CAP_NONREMOVABLE) && (mmc->caps2 & MMC_CAP2_NO_MMC);
++}
++
+ static int msdc_drv_probe(struct platform_device *pdev)
+ {
+ 	struct mmc_host *mmc;
+ 	struct msdc_host *host;
++	struct resource *res;
+ 	int ret;
+ 
+ 	if (!pdev->dev.of_node) {
+@@ -3086,11 +3106,14 @@ static int msdc_drv_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
+-	host->base = devm_platform_ioremap_resource(pdev, 0);
++	host->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
+ 	if (IS_ERR(host->base))
+ 		return PTR_ERR(host->base);
+ 
+ 	host->dev_comp = of_device_get_match_data(&pdev->dev);
++	host->read_only = !msdc_may_write(host, res);
++	if (host->dev_comp->read_only)
++		dev_info(&pdev->dev, "%s\n", host->read_only ? "read only" : "SD card slot");
+ 
+ 	if (host->dev_comp->needs_top_base) {
+ 		host->top_base = devm_platform_ioremap_resource(pdev, 1);
+@@ -3157,7 +3180,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
+ 
+ 	msdc_of_property_parse(pdev, host);
+ 
+-	if (host->dev_comp->read_only) {
++	if (host->read_only) {
+ 		/* The hardware queue would bypass msdc_ops_request() */
+ 		host->cqhci = false;
+ 		mmc->caps2 &= ~MMC_CAP2_NO_WRITE_PROTECT;

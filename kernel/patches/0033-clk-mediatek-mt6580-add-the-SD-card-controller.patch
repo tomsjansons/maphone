@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 07:35:48 +0200
+Subject: [PATCH] clk: mediatek: mt6580: add the SD card controller
+
+The stock kernel runs it from mainpll_d8 as well, 188 MHz.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/clk/mediatek/clk-mt6580.c               | 2 ++
+ include/dt-bindings/clock/mediatek,mt6580-clk.h | 2 ++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/drivers/clk/mediatek/clk-mt6580.c b/drivers/clk/mediatek/clk-mt6580.c
+index c8fb89f..14f399f 100644
+--- a/drivers/clk/mediatek/clk-mt6580.c
++++ b/drivers/clk/mediatek/clk-mt6580.c
+@@ -173,6 +173,7 @@ static const struct mtk_composite top_muxes[] = {
+ 	FIXED_MUX(CLK_TOP_MSDC0_SEL, "msdc0_sel", msdc_parents, 0x0, 11, 3),
+ 	FIXED_MUX(CLK_TOP_PWM_MM_SEL, "pwm_mm_sel", pwm_mm_parents, 0x0, 18, 1),
+ 	FIXED_MUX(CLK_TOP_UART1_SEL, "uart1_sel", uart_parents, 0x0, 19, 1),
++	FIXED_MUX(CLK_TOP_MSDC1_SEL, "msdc1_sel", msdc_parents, 0x0, 20, 3),
+ 	FIXED_MUX(CLK_TOP_PMICSPI_SEL, "pmicspi_sel", pmicspi_parents, 0x0, 24, 2),
+ 	FIXED_MUX(CLK_TOP_USB_SEL, "usb_sel", usb_parents, 0x4, 20, 3),
+ };
+@@ -221,6 +222,7 @@ static const struct mtk_gate top_gates[] = {
+ 	GATE_TOP1(CLK_TOP_USB, "usb", "usb_sel", 13),
+ 	GATE_TOP1(CLK_TOP_I2C2, "i2c2", "axi_sel", 16),
+ 	GATE_TOP1(CLK_TOP_MSDC0, "msdc0", "msdc0_sel", 17),
++	GATE_TOP1(CLK_TOP_MSDC1, "msdc1", "msdc1_sel", 18),
+ 
+ 	GATE_TOP2(CLK_TOP_PWM_B, "pwm_b", "axi_sel", 8),
+ 	GATE_TOP2(CLK_TOP_PWM1_FB, "pwm1_fb", "axi_d2", 9),
+diff --git a/include/dt-bindings/clock/mediatek,mt6580-clk.h b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+index 777d6c3..f68c6ea 100644
+--- a/include/dt-bindings/clock/mediatek,mt6580-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6580-clk.h
+@@ -57,5 +57,7 @@
+ #define CLK_TOP_PWM4_FB			41
+ #define CLK_TOP_PWM5_FB			42
+ #define CLK_TOP_AXI_D2			43
++#define CLK_TOP_MSDC1_SEL		44
++#define CLK_TOP_MSDC1			45
+ 
+ #endif

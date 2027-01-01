@@ -1,0 +1,65 @@
+/* SD card slot. Needs clocks.dtsi, pinctrl.dtsi and pmic.dtsi.
+ *
+ * Pins, clock and supplies are what the stock overlay in odmdtbo and the stock driver use.
+ * The kernel allows writing on this controller only, and only with the properties
+ * "no-mmc" and without "non-removable": see msdc_may_write() in drivers/mmc/host/mtk-sd.c. */
+&pio {
+	sdcard_pins: sdcard-pins {
+		pins-clk {
+			pinmux = <(MTK_PIN_NO(52) | 1)>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+			drive-strength = <3>;		/* a level, not mA */
+			input-schmitt-enable;
+			mediatek,tdsel = <0xa>;		/* this and rdsel: for all six pins */
+			mediatek,rdsel = <0xc>;
+		};
+		pins-cmd-dat {
+			pinmux = <(MTK_PIN_NO(53) | 1)>, <(MTK_PIN_NO(54) | 1)>,
+				 <(MTK_PIN_NO(55) | 1)>, <(MTK_PIN_NO(56) | 1)>,
+				 <(MTK_PIN_NO(57) | 1)>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+			drive-strength = <3>;
+			input-schmitt-enable;
+		};
+	};
+};
+
+&pmic_regulators {
+	/* The bootloader leaves both at 3.3 V, which is right. We never set them, only
+	 * switch them. */
+	card_supply: vmch {
+	};
+	card_io_supply: vmc {
+	};
+};
+
+/ {
+	aliases {
+		mmc1 = &sdcard;
+	};
+
+	sdcard: mmc@11130000 {
+		compatible = "mediatek,mt6580-mmc";
+		reg = <0x11130000 0x1000>;
+		interrupts = <GIC_SPI 39 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&topckgen CLK_TOP_MSDC1>, <&topckgen CLK_TOP_AXI_SEL>;
+		clock-names = "source", "hclk";
+		assigned-clocks = <&topckgen CLK_TOP_MSDC1_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_MAINPLL_D8>;	/* 188 MHz */
+		pinctrl-names = "default", "state_uhs";
+		pinctrl-0 = <&sdcard_pins>;
+		pinctrl-1 = <&sdcard_pins>;
+		vmmc-supply = <&card_supply>;
+		vqmmc-supply = <&card_io_supply>;
+		bus-width = <4>;
+		max-frequency = <50000000>;	/* the faster modes need 1.8 V */
+		cap-sd-highspeed;
+		/* Ask for a card every second. The detect switch belongs on GPIO 3, low with a
+		 * card, but stock Android ignores it and it may not be connected. If it is:
+		 * cd-gpios = <&pio 3 GPIO_ACTIVE_LOW>; */
+		broken-cd;
+		disable-wp;			/* microSD has no such switch */
+		no-mmc;
+		no-sdio;
+	};
+};

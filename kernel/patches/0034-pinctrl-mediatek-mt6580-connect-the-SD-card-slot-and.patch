@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Fri, 1 Jan 2027 07:35:48 +0200
+Subject: [PATCH] pinctrl: mediatek: mt6580: connect the SD card slot and set
+ its pins
+
+The bootloader leaves the slot's pins cut off from the controller: it could read them, but
+its clock and commands never came out. Also add their drive strength and the delays that
+the stock kernel sets for 3.3 V.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/pinctrl/mediatek/pinctrl-mt6580.c | 45 +++++++++++++++++++++--
+ 1 file changed, 42 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/pinctrl/mediatek/pinctrl-mt6580.c b/drivers/pinctrl/mediatek/pinctrl-mt6580.c
+index 96c66ff..865912c 100644
+--- a/drivers/pinctrl/mediatek/pinctrl-mt6580.c
++++ b/drivers/pinctrl/mediatek/pinctrl-mt6580.c
+@@ -3,11 +3,13 @@
+  * MediaTek MT6580 pin controller
+  *
+  * Register layout from MediaTek's 3.18 kernel, checked against the pin table in
+- * the bootloader of a Blackview A30. Drive strength is not known, so it can't be
+- * changed.
++ * the bootloader of a Blackview A30. Drive strength is only known for the pins of
++ * the SD card slot, as a level from 0 to 7 and not in mA.
+  */
+ 
++#include <linux/bits.h>
+ #include <linux/init.h>
++#include <linux/io.h>
+ #include <linux/platform_device.h>
+ 
+ #include "pinctrl-mtk-mt6580.h"
+@@ -109,6 +111,12 @@ enum { GPIO, T, B, L, R };	/* same order */
+ 	CFG(67, 67, T, (_reg), 2),					\
+ 	CFG(69, 69, T, (_reg), 3)
+ 
++/* The SD card slot. Its pins share one delay for sending and one for receiving. */
++#define SLOT_FIRST	52
++#define SLOT_LAST	57
++#define SLOT_DELAY(_reg, _bits)	\
++	PIN_FIELD_CALC(SLOT_FIRST, SLOT_LAST, R, (_reg), 0, 0, (_bits), 32, 1)
++
+ static const struct mtk_pin_field_calc mt6580_mode[] = { PIN_FIELD(0, 92, 0x54, 0x10, 0, 4) };
+ static const struct mtk_pin_field_calc mt6580_dir[] = { PIN_FIELD(0, 92, 0x00, 0xc, 0, 1) };
+ static const struct mtk_pin_field_calc mt6580_do[] = { PIN_FIELD(0, 92, 0x24, 0xc, 0, 1) };
+@@ -120,6 +128,11 @@ static const struct mtk_pin_field_calc mt6580_pullsel[] = { PULL_BITS(0x0c) };
+ static const struct mtk_pin_field_calc mt6580_pupd[] = { PUPD_BITS(0x18) };
+ static const struct mtk_pin_field_calc mt6580_r0[] = { PUPD_BITS(0x24) };
+ static const struct mtk_pin_field_calc mt6580_r1[] = { PUPD_BITS(0x30) };
++static const struct mtk_pin_field_calc mt6580_rdsel[] = { SLOT_DELAY(0x84, 6) };
++static const struct mtk_pin_field_calc mt6580_tdsel[] = { SLOT_DELAY(0x90, 4) };
++static const struct mtk_pin_field_calc mt6580_drv[] = {
++	PIN_FIELD_CALC(SLOT_FIRST, SLOT_LAST, R, 0x6c, 0, 0, 3, 32, 0),
++};
+ 
+ static const struct mtk_pin_reg_calc mt6580_reg_cals[PINCTRL_PIN_REG_MAX] = {
+ 	[PINCTRL_PIN_REG_MODE] = MTK_RANGE(mt6580_mode),
+@@ -133,6 +146,9 @@ static const struct mtk_pin_reg_calc mt6580_reg_cals[PINCTRL_PIN_REG_MAX] = {
+ 	[PINCTRL_PIN_REG_PUPD] = MTK_RANGE(mt6580_pupd),
+ 	[PINCTRL_PIN_REG_R0] = MTK_RANGE(mt6580_r0),
+ 	[PINCTRL_PIN_REG_R1] = MTK_RANGE(mt6580_r1),
++	[PINCTRL_PIN_REG_RDSEL] = MTK_RANGE(mt6580_rdsel),
++	[PINCTRL_PIN_REG_TDSEL] = MTK_RANGE(mt6580_tdsel),
++	[PINCTRL_PIN_REG_DRV] = MTK_RANGE(mt6580_drv),
+ };
+ 
+ static const struct mtk_eint_hw mt6580_eint_hw = {
+@@ -153,6 +169,8 @@ static const struct mtk_pin_soc mt6580_data = {
+ 	.nbase_names = ARRAY_SIZE(mt6580_base_names),
+ 	.bias_set_combo = mtk_pinconf_bias_set_combo,
+ 	.bias_get_combo = mtk_pinconf_bias_get_combo,
++	.drive_set = mtk_pinconf_drive_set_raw,
++	.drive_get = mtk_pinconf_drive_get_raw,
+ };
+ 
+ static const struct of_device_id mt6580_pinctrl_match[] = {
+@@ -160,8 +178,29 @@ static const struct of_device_id mt6580_pinctrl_match[] = {
+ 	{ }
+ };
+ 
++/*
++ * While a bit here is set, the storage controller can read its pin but not drive it,
++ * whatever the pin's function. The bootloader clears it for the eMMC only.
++ */
++#define SLOT_DISCONNECT_CLR	0xa4
++
++static int mt6580_pinctrl_probe(struct platform_device *pdev)
++{
++	struct mtk_pinctrl *hw;
++	int ret;
++
++	ret = mtk_paris_pinctrl_probe(pdev);
++	if (ret)
++		return ret;
++
++	hw = platform_get_drvdata(pdev);
++	writel(GENMASK(SLOT_LAST - SLOT_FIRST, 0), hw->base[R] + SLOT_DISCONNECT_CLR);
++
++	return 0;
++}
++
+ static struct platform_driver mt6580_pinctrl_driver = {
+-	.probe = mtk_paris_pinctrl_probe,
++	.probe = mt6580_pinctrl_probe,
+ 	.driver = {
+ 		.name = "mt6580-pinctrl",
+ 		.of_match_table = mt6580_pinctrl_match,

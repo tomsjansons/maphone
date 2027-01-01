@@ -409,3 +409,41 @@
 - Both emulator tests pass. Four cores, sensors, charging, network and backlight work, and the
   touch and button drivers load. No new errors in `dmesg`. The kernel grew by 2 KB to 1685 KB.
 - The finished image is on the phone.
+
+### SD card slot on Linux 7.4
+- **No card was in the slot.** With the supplies on and the pins driving, nothing answered
+  the start commands of SD, MMC or SDIO cards, and no line was held up by a card. So reading,
+  writing and speed are untested.
+- Found by moving the clock at 1.6 kHz and watching the pins: nothing came out until the bits
+  that cut the pins off were cleared. The facts are in [device.md](device.md#sd-card-slot).
+- `vmch` and `vmc` were at 3.3 V, so they are only switched. From reading the code, not
+  tried: if `vmch` is ever left at another voltage, the kernel refuses to switch the card on.
+  `vmc` would also be accepted at 1.8 V, which is too low for a card's start.
+- The same command took 7.25 times as long at 26 MHz as with the new clock source; 188 MHz
+  should give 7.22.
+- **The eMMC is still read only.** The driver used to protect everything; now each controller
+  decides, and only the slot may write. Tried on the phone, as root:
+
+  | | |
+  |---|---|
+  | Open `mmcblk0`, `mmcblk0p12` (`expdb`) and `mmcblk0boot0` for writing | "Read-only file system" |
+  | The same after `BLKROSET`, which is what `blockdev --setrw` does | The same. The call reports success, but the devices stay read only |
+  | Write command sent past the block device, to `expdb`, carrying the block's own content | "refused CMD24", block unchanged |
+
+  All of it again with a device tree that calls the eMMC a removable slot: the same. With every
+  property of the slot, `no-mmc` too, the controller still said "read only", by its address.
+  That one finds no eMMC at all, so there was nothing to write to.
+- Card detect interrupt: switching the pull resistor of GPIO 3 to down and up, as a card would.
+  One interrupt each, one search for a card after the first, nothing in between.
+- Asking for a card every second filled the log with warnings. Timeouts in an empty slot are
+  now silent. In 15 idle seconds the processor spent one hundredth of a second on everything,
+  by the kernel's own rough count.
+- FAT32 and exFAT: a partition with a 40 MB file and a name with Latvian and Japanese letters,
+  written, mounted again and read back, on images in the phone's memory. The laptop's `fsck`
+  found no fault.
+- `/dev` now keeps itself up to date, so a card's device files appear and go with it.
+- `vendor` read completely, same checksum as the backup. Four cores, sensors, torch, charging,
+  network and backlight work, and the touch and button drivers load. No new errors in `dmesg`.
+  Both emulator tests pass.
+- The kernel grew by 70 KB to 1755 KB: exFAT 33, FAT32 with its name tables 35, the slot 2.
+- The finished image is on the phone.

@@ -56,10 +56,10 @@ on the stock kernel.
 Again after changing `kernel/` or the RAM disk.
 
 ```sh
-NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc backlight torch touch thermal sensors smp
+NAME=final SMP=1 FINAL=1 scripts/build_kernel.sh phone clocks pinctrl pmic emmc sdcard backlight torch touch thermal sensors smp
 ```
 
-The result is `build/k/final.img`, about 2.8 MB. The words after `phone` are files in
+The result is `build/k/final.img`, about 2.9 MB. The words after `phone` are files in
 `kernel/parts`, so a driver can be left out while looking for a fault. Leave out
 `FINAL=1` for a test build, which restarts by itself after a minute unless the laptop
 reaches it. The other settings are at the top of `scripts/build_kernel.sh`.

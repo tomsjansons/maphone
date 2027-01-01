@@ -17,8 +17,9 @@ log() { echo "maphone: $*" >/dev/kmsg; }
 put() { if [ -e "$1" ]; then echo "$2" >"$1" || log "could not set $1"; else log "missing $1"; fi; }
 buzz() { [ -e /sys/class/timed_output/vibrator/enable ] && echo 150 >/sys/class/timed_output/vibrator/enable; }
 
-# The kernel has no devtmpfs, so create the device nodes ourselves.
-mdev -s
+# Our kernel keeps /dev up to date, also when an SD card comes or goes. The stock one
+# can't, so create the nodes ourselves there.
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || mdev -s
 mkdir -p /dev/pts
 mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /tmp
