@@ -36,6 +36,12 @@ if ! ls /sys/bus/platform/devices/*.mmc/write_guard >/dev/null 2>&1; then
 	done
 fi
 
+# Linux answers for all its addresses on every network. What arrives by Wi-Fi for the
+# address of the USB cable is dropped, so no server meant for the laptop is ever open there.
+ip rule add pref 10 table local 2>/dev/null &&
+	ip rule add pref 5 iif wlan0 to 10.213.77.0/30 type blackhole &&
+	ip rule del pref 0
+
 # USB serial, set up the way MediaTek's factory mode does it (meta_init.rc).
 usb=/sys/class/android_usb/android0
 put /sys/module/musb_hdrc/parameters/kernel_init_done 1

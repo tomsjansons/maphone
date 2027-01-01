@@ -1,0 +1,30 @@
+#!/bin/sh
+# Called by wpa_cli when Wi-Fi connects or disconnects, and by udhcpc with an address.
+# See "wifi".
+dir=/tmp/wifi
+case $2 in
+CONNECTED)
+	# Ask again each time: it may be another network, or the address was given away.
+	[ ! -e $dir/dhcp.pid ] || kill "$(cat $dir/dhcp.pid)" 2>/dev/null
+	udhcpc -b -S -i wlan0 -p $dir/dhcp.pid -s "$0" -x hostname:phone </dev/null >/dev/null 2>&1 &
+	exit
+	;;
+DISCONNECTED) exit ;;
+esac
+case $1 in
+deconfig)
+	rm -f $dir/address
+	ip addr flush dev wlan0
+	;;
+bound | renew)
+	[ -e $dir/config ] || exit
+	ip addr flush dev wlan0
+	ip addr add "$ip/$mask" ${broadcast:+broadcast "$broadcast"} dev wlan0
+	for gateway in $router; do
+		ip route add default via "$gateway" dev wlan0
+		break
+	done
+	for server in $dns; do echo "nameserver $server"; done >/etc/resolv.conf
+	echo "$ip" >$dir/address
+	;;
+esac

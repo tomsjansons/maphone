@@ -129,7 +129,8 @@ def build_ramdisk():
         name = str(path.relative_to(source))
         mode = program if name == "init" or name.startswith("bin/") else plain
         entries.append((name, mode, (0, 0), path.read_bytes()))
-    for name in ("tap", "usb_login", "sound"):  # from src/; init starts the first two
+    # From src/, where init starts the first two, and from build_wpa.sh for the command "wifi"
+    for name in ("tap", "usb_login", "sound", "wpa_supplicant", "wpa_cli"):
         if (BUILD / name).exists():
             entries.append((f"bin/{name}", program, (0, 0), (BUILD / name).read_bytes()))
     # Radio firmware and this phone's calibration, from extract_wifi.py

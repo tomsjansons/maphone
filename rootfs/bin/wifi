@@ -1,0 +1,162 @@
+#!/bin/sh
+# Wi-Fi. The radio is off until the first "wifi scan" or "wifi join".
+# Usage: wifi scan    list the networks around
+#        wifi join    ask for a name and a password, and stay connected from then on
+#        wifi status  say how it goes
+#        wifi off     disconnect, forget the login, switch the radio off
+#
+# "join" reads two lines, name and password, so a program can pipe them in. An empty
+# password is for open networks. The login stays in memory and is gone after a restart.
+# When the network is lost, or the phone slept, it connects again by itself.
+dir=/tmp/wifi
+card=/sys/class/net/wlan0
+umask 077
+
+say() { echo "$*" >&2; }
+fail() { say "$*"; exit 1; }
+cli() { wpa_cli -p $dir/control -i wlan0 "$@" 2>/dev/null; }
+state() { cli status | sed -n 's/^wpa_state=//p'; }
+hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
+
+# Keeps everything running: the supplicant, and the radio after its firmware crashed.
+keep_on() {
+	while [ -e $dir/config ]; do
+		ip link set wlan0 up 2>/dev/null
+		if ! cli ping >/dev/null; then
+			[ ! -e $dir/event.pid ] || kill -9 "$(cat $dir/event.pid)" 2>/dev/null
+			wpa_supplicant -B -q -i wlan0 -D nl80211 -c $dir/config -P $dir/pid
+			wpa_cli -B -p $dir/control -i wlan0 -a /bin/wifi-event -P $dir/event.pid >/dev/null
+		fi
+		sleep 60 &
+		echo $! >$dir/sleep.pid
+		wait
+	done
+}
+
+switch_on() {
+	[ -e $card ] || fail "there is no Wi-Fi: firmware missing? See dmesg."
+	mkdir -p $dir
+	if [ ! -e $dir/config ]; then
+		config >$dir/config
+		# Nobody in the Wi-Fi may use the address of the USB cable.
+		echo 1 >/proc/sys/net/ipv4/conf/wlan0/rp_filter
+		echo 2 >/proc/sys/net/ipv4/conf/wlan0/arp_ignore
+		echo 2 >/proc/sys/net/ipv4/conf/wlan0/arp_announce
+	fi
+	if [ ! -e $dir/keeper.pid ] || ! kill -0 "$(cat $dir/keeper.pid)" 2>/dev/null; then
+		keep_on </dev/null >/dev/null 2>&1 &
+		echo $! >$dir/keeper.pid
+	fi
+	for try in $(seq 50); do
+		cli ping >/dev/null && return
+		sleep 0.2
+	done
+	switch_off
+	fail "could not switch Wi-Fi on, see dmesg"
+}
+
+switch_off() {
+	[ ! -e $dir/keeper.pid ] || kill "$(cat $dir/keeper.pid)" "$(cat $dir/sleep.pid)" 2>/dev/null
+	# wpa_cli first: without a supplicant it only waits for a new one, and ignores signals.
+	for file in $dir/event.pid $dir/dhcp.pid $dir/pid; do
+		[ ! -e $file ] || kill "$(cat $file)" 2>/dev/null
+	done
+	rm -rf $dir
+	: >/etc/resolv.conf
+	[ ! -e $card ] || { ip addr flush dev wlan0; ip link set wlan0 down; }
+}
+
+# Seldom looks for a lost network after a while, to save the battery.
+config() {
+	echo "ctrl_interface=$dir/control"
+	echo "autoscan=exponential:2:120"
+	echo "sae_pwe=2"
+}
+
+scan() {
+	was_off=; [ -e $dir/config ] || was_off=1
+	switch_on
+	# The list is in the order of what was heard last, with a number for each round.
+	before=$(cli bss LAST | grep ^update_idx=)
+	cli scan >/dev/null
+	for try in $(seq 48); do
+		sleep 0.25
+		now=$(cli bss LAST | grep ^update_idx=)
+		[ "$now" = "$before" ] || break
+	done
+	cli scan_results | awk -F '\t' 'NR > 1 {
+		channel = $2 == 2484 ? 14 : ($2 - 2407) / 5
+		lock = $4 ~ /SAE/ ? ($4 ~ /PSK/ ? "WPA2/3" : "WPA3") : $4 ~ /WPA2-PSK/ ? "WPA2" : \
+		       $4 ~ /WPA/ ? "other" : $4 ~ /WEP/ ? "WEP" : "open"
+		printf "%4d dBm  channel %2d  %-6s  %s\n", $3, channel, lock, $5 == "" ? "(hidden)" : $5
+	}' | sort -rn
+	[ -z "$was_off" ] || switch_off
+}
+
+join() {
+	[ ! -t 0 ] || printf "Network: " >&2
+	IFS= read -r name || [ -n "$name" ] || fail "no name given"
+	if [ -t 0 ]; then
+		printf "Password: " >&2
+		stty -echo; trap 'stty echo; exit 1' INT
+		IFS= read -r password
+		stty echo; trap - INT; say
+	else
+		IFS= read -r password
+	fi
+	[ -n "$name" ] && [ ${#name} -le 32 ] || fail "a name has 1 to 32 letters"
+	[ -z "$password" ] || { [ ${#password} -ge 8 ] && [ ${#password} -le 63 ]; } ||
+		fail "a password has 8 to 63 letters"
+	switch_on
+	{
+		config
+		echo "network={"
+		echo "ssid=$(hex "$name")"
+		echo "scan_ssid=1"
+		if [ -n "$password" ]; then
+			echo "key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE"
+			echo "ieee80211w=1"
+			echo "pairwise=CCMP"
+			echo "group=CCMP TKIP"
+			printf 'psk="%s"\n' "$password"
+		else
+			echo "key_mgmt=NONE"
+		fi
+		echo "}"
+	} >$dir/config.new
+	mv $dir/config.new $dir/config
+	password=
+	rm -f $dir/address
+	cli reconfigure >/dev/null
+	for try in $(seq 120); do
+		sleep 0.25
+		if [ -s $dir/address ]; then say "connected, address $(cat $dir/address)"; return; fi
+		# It stops trying for a while after a wrong password.
+		if cli list_networks | grep -q TEMP-DISABLED; then
+			switch_off
+			fail "refused, most likely a wrong password. Wi-Fi is off again."
+		fi
+	done
+	case $(state) in
+	COMPLETED) say "connected, but still without an address" ;;
+	*) say "not connected yet. It keeps trying, \"wifi off\" stops it." ;;
+	esac
+	return 1
+}
+
+status() {
+	[ -e $dir/config ] || { echo off; return; }
+	case $(state) in
+	COMPLETED)
+		echo "connected, address $(cat $dir/address 2>/dev/null || echo "not there yet")"
+		cli signal_poll | sed -n 's/^RSSI=\(.*\)/signal \1 dBm/p; s/^LINKSPEED=\(.*\)/speed \1 Mbit\/s/p'
+		;;
+	*) echo "on, not connected" ;;
+	esac
+}
+
+case $1 in
+scan | join | status) "$1" ;;
+off) switch_off ;;
+*) sed -n '3,6s/^# //p' "$0" >&2; exit 1 ;;
+esac
