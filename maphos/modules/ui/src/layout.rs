@@ -7,6 +7,7 @@ use crate::rules::FINGER;
 use crate::text::{Block, Fonts, LONGEST, Words, line_height};
 use crate::theme::Tone;
 use alloc::collections::BTreeSet;
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -16,6 +17,9 @@ use sim_api::{Role, Tree};
 const ENDLESS: i32 = 1 << 24;
 /// Corners aren't rounder than this, so that drawing stays in numbers that tiny-skia can handle.
 const ROUNDEST: i32 = 2_000;
+/// Text isn't larger than this. Far larger letters are too much for what draws them, and each takes its size
+/// squared of memory.
+const LARGEST_TEXT: i32 = 2_000;
 
 fn endless(length: i32) -> bool {
     length > ENDLESS / 2
@@ -87,6 +91,8 @@ pub(crate) struct Item<A> {
     pub area: Area,
     /// Without what the elements around it cut off.
     pub visible: Option<Area>,
+    /// Without its border. Cuts off what is inside it.
+    pub inside: Area,
     pub fill: Option<Tone>,
     pub border: Option<(i32, Tone)>,
     pub radius: i32,
@@ -106,6 +112,20 @@ pub(crate) struct Item<A> {
 impl<A> Item<A> {
     pub fn reacts(&self) -> bool {
         !matches!(self.reacts, Reacts::No) && self.opacity > 0
+    }
+
+    /// Its label, or else its role.
+    pub fn called(&self) -> String {
+        if self.label.is_empty() {
+            format!("{:?}", self.role).to_lowercase()
+        } else {
+            self.label.clone()
+        }
+    }
+
+    /// Whether a finger can't go through it to what is below.
+    pub fn stops(&self) -> bool {
+        self.opacity > 0 && (self.fill.is_some() || self.reacts())
     }
 }
 
@@ -174,7 +194,8 @@ impl<A: Clone> Layout<'_, A> {
     }
 
     fn size(&self, element: &Element<A>) -> u32 {
-        self.px(element.text_size).max(1).unsigned_abs()
+        let size = self.px(element.text_size);
+        size.clamp(1, LARGEST_TEXT).unsigned_abs()
     }
 
     /// Border and padding.
@@ -426,6 +447,8 @@ impl<A: Clone> Layout<'_, A> {
             },
             focused,
         );
+        let edge = border.map_or(0, |(width, _)| width);
+        let within = area.without([edge; 4]);
         self.items.push(Item {
             id,
             parent: around.parent,
@@ -447,6 +470,7 @@ impl<A: Clone> Layout<'_, A> {
             focused,
             area,
             visible: around.clip.and_then(|clip| clip.meet(area)),
+            inside: within,
             fill,
             border: shown_border.filter(|(width, _)| *width > 0),
             radius: self
@@ -463,14 +487,11 @@ impl<A: Clone> Layout<'_, A> {
             squeezed,
             too_deep: false,
         });
-        let edge = border.map_or(0, |(width, _)| width);
         let mut inside = Around {
             parent: Some(index),
             depth: around.depth + 1,
             id,
-            clip: around
-                .clip
-                .and_then(|clip| clip.meet(area.without([edge; 4]))),
+            clip: around.clip.and_then(|clip| clip.meet(within)),
             opacity,
             on,
             in_list: around.in_list,

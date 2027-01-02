@@ -1,24 +1,28 @@
 //! What must hold for any tree, any screen and any input.
 use crate::area::Area;
 use crate::draw::{blend, faded};
+use crate::layout::{Item, Reacts};
 use crate::rules::contrast;
 use crate::*;
 use alloc::string::String;
 use alloc::vec::Vec;
-use sim_api::{Node, ScreenProblem, Style, Target, Tree};
+use sim_api::{Node, Rect, Role, ScreenProblem, Style, Target, Tree};
 use wire::chance::Bytes;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Action {
-    Tapped,
-    Submitted,
+    /// The number of a button or field in its tree.
+    Tapped(u32),
+    Submitted(u32),
     Changed(String),
 }
 
 /// Random trees, sizes and inputs. Asserted after each of them:
 /// - no element lies outside of its parent, unless that scrolls, and nothing that can be seen lies outside the screen
 /// - the described tree has the same elements
-/// - a tap by label does what it says, or says why not
+/// - a tap by label does what it says, or says why not, and then nothing has changed
+/// - a finger and keys only get to what nothing lies on top of. Worked out from the described tree alone
+/// - the focus is lost only when it should be
 ///
 /// And at the end:
 /// - every pixel tried has the colour that the described tree says, and text that should be there is there
@@ -33,15 +37,33 @@ pub fn fuzz_with(ui: &mut Ui, data: &[u8]) {
     let mut bytes = Bytes::new(data);
     let bytes = &mut bytes;
     let screen = choose_screen(bytes);
-    let mut frame = ui.show(&screen, choose_root(bytes));
+    let mut layers = Layers {
+        root: choose_root(bytes),
+        stays: bytes.yes(),
+        top: None,
+    };
+    let mut frame = ui.show(&screen, layers.all());
     check(&frame);
+    // Whether the last finger was put down next to everything.
+    let mut beside = false;
     while !bytes.is_empty() {
-        match bytes.below(8) {
-            0 => frame = ui.show(&screen, choose_root(bytes)),
+        match bytes.below(10) {
+            0 => {
+                layers.root = choose_root(bytes);
+                frame = ui.show(&screen, layers.all());
+            }
+            9 => {
+                layers.top = bytes.yes().then(|| choose_top(bytes));
+                frame = ui.show(&screen, layers.all());
+            }
             1 | 2 => tap(ui, &mut frame, bytes),
+            3 => tap_at(ui, &mut frame, bytes),
             _ => {
                 let input = choose_input(bytes, &screen);
-                ui.input(&mut frame, input);
+                if let Input::Down { x, y } = input {
+                    beside = tapped_at(&frame, &frame.tree(true), x, y).is_none();
+                }
+                give(ui, &mut frame, input, beside);
             }
         }
         check(&frame);
@@ -57,6 +79,39 @@ pub fn fuzz_with(ui: &mut Ui, data: &[u8]) {
     let picture = ui.draw(&frame);
     assert!(picture == ui.draw(&again), "the same pixels again");
     agree(&frame.tree(true), &picture, data);
+}
+
+/// What is shown: a tree, and maybe something on top that comes and goes while the rest stays the same.
+struct Layers {
+    root: Element<Action>,
+    /// Whether there is a field that is in every tree, so that the focus can outlive the others.
+    stays: bool,
+    top: Option<Element<Action>>,
+}
+
+impl Layers {
+    fn all(&self) -> Element<Action> {
+        let field = field("stays", "a", Action::Changed).submit(Action::Submitted(u32::MAX));
+        let below = [self.root.clone()].into_iter();
+        let below = below.chain(self.stays.then_some(field)).collect();
+        let layers = [column(below)].into_iter().chain(self.top.clone());
+        stack(layers.collect())
+    }
+}
+
+/// A dialog, a bar or the like.
+fn choose_top(bytes: &mut Bytes<'_>) -> Element<Action> {
+    let tone = *bytes.pick(&Tone::ALL).unwrap_or(&Tone::Scrim);
+    let inside = button(choose_text(bytes), Action::Tapped(u32::MAX));
+    let inside = bytes.yes().then_some(inside);
+    let top = column(inside.into_iter().collect()).fill(tone);
+    let height = match bytes.below(3) {
+        0 => Size::Fixed(u16::from(bytes.byte())),
+        _ => Size::Fill(1),
+    };
+    let space = bytes.yes().then(spacer);
+    let bar = [top.height(height)];
+    column(space.into_iter().chain(bar).collect())
 }
 
 fn choose_screen(bytes: &mut Bytes<'_>) -> Screen {
@@ -82,7 +137,8 @@ fn choose_screen(bytes: &mut Bytes<'_>) -> Screen {
     }
 }
 
-const TEXTS: [&str; 14] = [
+const TEXTS: [&str; 15] = [
+    "stays",
     "Answer",
     "Hang up",
     "Ķēniņš ģībst",
@@ -127,6 +183,7 @@ fn choose_root(bytes: &mut Bytes<'_>) -> Element<Action> {
 
 /// `left` is how many more there may be.
 fn choose(bytes: &mut Bytes<'_>, left: &mut u32, depth: u8) -> Element<Action> {
+    let number = *left;
     let kind = bytes.below(if depth > 6 { 6 } else { 12 });
     let mut children = Vec::new();
     if kind >= 5 {
@@ -139,12 +196,11 @@ fn choose(bytes: &mut Bytes<'_>, left: &mut u32, depth: u8) -> Element<Action> {
     }
     let mut element = match kind {
         0 | 1 => text(choose_text(bytes)),
-        2 => button(choose_text(bytes), Action::Tapped),
-        3 => {
-            field(choose_text(bytes), choose_text(bytes), Action::Changed).submit(Action::Submitted)
-        }
+        2 => button(choose_text(bytes), Action::Tapped(number)),
+        3 => field(choose_text(bytes), choose_text(bytes), Action::Changed)
+            .submit(Action::Submitted(number)),
         4 => spacer(),
-        5 => button_with(choose_text(bytes), row(children), Action::Tapped),
+        5 => button_with(choose_text(bytes), row(children), Action::Tapped(number)),
         6 | 7 => list(children),
         8 => stack(children),
         9 => row(children),
@@ -179,6 +235,7 @@ fn change(bytes: &mut Bytes<'_>, element: Element<Action>) -> Element<Action> {
         9 => element.border(small / 4, tone),
         10 => element.radius(small * small),
         11 => element.opacity(bytes.byte()),
+        12 if small == 31 => element.text_size(u16::MAX),
         12 => element.text_size(small * 2).weight(small * 40),
         13 => element.text_align(if bytes.yes() {
             TextAlign::Center
@@ -219,35 +276,222 @@ fn choose_input(bytes: &mut Bytes<'_>, screen: &Screen) -> Input {
     }
 }
 
+/// Whether a finger can't go through it.
+fn stops(node: &Node) -> bool {
+    let style = node.style.as_ref().expect("it was asked for");
+    style.opacity > 0 && (style.background.is_some() || reacts(node))
+}
+
+/// No role is changed here, so it says what something is.
+fn reacts(node: &Node) -> bool {
+    let style = node.style.as_ref().expect("it was asked for");
+    style.opacity > 0 && matches!(node.role, Role::Button | Role::TextField)
+}
+
+fn visible(node: &Node) -> Option<Rect> {
+    node.style.as_ref()?.visible
+}
+
+/// The number of what a tap here goes to, whether enabled or not. Only from the described tree.
+fn hit(tree: &Tree, x: i32, y: i32) -> Option<usize> {
+    let nodes = tree.nodes();
+    let at = nodes.iter().rposition(|(_, node)| {
+        stops(node) && visible(node).is_some_and(|visible| visible.contains(x, y))
+    })?;
+    // Up through what is around it.
+    let mut depth = usize::MAX;
+    for (index, (its, node)) in nodes.iter().enumerate().take(at + 1).rev() {
+        if *its < depth {
+            depth = *its;
+            if reacts(node) {
+                return Some(index);
+            }
+        }
+    }
+    None
+}
+
+/// The same, if it is enabled.
+fn tapped_at(frame: &Frame<Action>, tree: &Tree, x: i32, y: i32) -> Option<usize> {
+    hit(tree, x, y).filter(|index| frame.items[*index].enabled)
+}
+
+/// Whether one single thing that isn't inside it lies over all of it.
+fn buried(tree: &Tree, index: usize) -> bool {
+    let nodes = tree.nodes();
+    let (depth, node) = nodes[index];
+    let Some(seen) = visible(node).map(Area::from) else {
+        return false;
+    };
+    let later = nodes.iter().skip(index + 1);
+    later
+        .skip_while(|(its, _)| *its > depth)
+        .filter(|(_, other)| stops(other))
+        .filter_map(|(_, other)| visible(other))
+        .any(|other| Area::from(other).holds(seen))
+}
+
+/// One input, and what must hold for it.
+fn give(ui: &mut Ui, frame: &mut Frame<Action>, input: Input, beside: bool) {
+    let tree = frame.tree(true);
+    let before = frame.focus();
+    let hidden = before.is_some_and(|index| buried(&tree, index));
+    let named = |node: &(usize, &Node)| node.1.focused;
+    let ready = tree.nodes().iter().position(named);
+    assert!(ready.is_none() || ready == before);
+    assert!(ready.is_none() || !hidden, "covered, and still ready");
+    if let Some(index) = before {
+        // Keys get to it at least if its middle is free.
+        let middle = visible(tree.nodes()[index].1).map(|visible| visible.middle());
+        let free = middle.is_some_and(|(x, y)| hit(&tree, x, y) == Some(index));
+        assert!(!free || ready == before, "free, and not ready");
+    }
+    let action = ui.input(frame, input.clone());
+    let after = frame.focus();
+    match input {
+        Input::Up { x, y } => {
+            let on = tapped_at(frame, &tree, x, y);
+            if action.is_some() {
+                let on = on.expect("something was tapped");
+                assert_eq!(action.as_ref(), action_of(frame, on), "the one on top");
+            }
+            if after != before {
+                let lost = after.is_none() && beside && !hidden;
+                assert!(lost || (after.is_some() && after == on), "the focus moved");
+            }
+        }
+        Input::Text(text) => {
+            assert_eq!(
+                action.is_some(),
+                ready.is_some_and(|at| is_field(frame, at))
+            );
+            if let Some(Action::Changed(value)) = &action {
+                let old = tree.nodes()[before.expect("it was ready")].1;
+                assert!(value.starts_with(old.value.as_deref().unwrap_or("")));
+                assert!(text.len() >= value.len() - old.value.as_ref().map_or(0, String::len));
+            }
+            assert_eq!(after, before);
+        }
+        Input::Key(Key::Enter) => {
+            assert_eq!(action.as_ref(), ready.and_then(|at| action_of(frame, at)));
+            assert_eq!(after, before);
+        }
+        Input::Key(Key::Backspace) => {
+            assert!(action.is_none() || ready.is_some_and(|at| is_field(frame, at)));
+            assert_eq!(after, before);
+        }
+        Input::Key(Key::Escape) => {
+            assert_eq!(action, None);
+            assert_eq!(after, before.filter(|_| ready.is_none()));
+        }
+        Input::Key(Key::Tab | Key::BackTab) => {
+            assert_eq!(action, None);
+            assert!(after == before || frame.ready() == after, "Tab shows it");
+        }
+        _ => {
+            assert_eq!(action, None);
+            assert_eq!(after, before);
+        }
+    }
+}
+
+fn is_field(frame: &Frame<Action>, index: usize) -> bool {
+    matches!(frame.items[index].reacts, Reacts::Field { .. })
+}
+
+/// What the owner hears when it is tapped, or for a field when it is submitted.
+fn action_of(frame: &Frame<Action>, index: usize) -> Option<&Action> {
+    match &frame.items[index].reacts {
+        Reacts::Button(action) => Some(action),
+        Reacts::Field { submit, .. } => submit.as_ref(),
+        Reacts::No => None,
+    }
+}
+
+/// A tap at a position gets what is on top there, or nothing.
+fn tap_at(ui: &mut Ui, frame: &mut Frame<Action>, bytes: &mut Bytes<'_>) {
+    let x = frame.screen.wide() * i32::from(bytes.byte()) / 256;
+    let y = frame.screen.high() * i32::from(bytes.byte()) / 256;
+    let on = tapped_at(frame, &frame.tree(true), x, y);
+    let tapped = ui.tap(frame, &Target::At { x, y }).expect("on the screen");
+    assert_eq!((tapped.x, tapped.y), (x, y));
+    assert_eq!(tapped.label.as_ref(), on.map(|on| &frame.items[on].label));
+    match on {
+        Some(on) if is_field(frame, on) => {
+            assert_eq!((tapped.action, frame.focus()), (None, Some(on)))
+        }
+        Some(on) => assert_eq!(tapped.action.as_ref(), action_of(frame, on)),
+        None => assert_eq!(tapped.action, None),
+    }
+}
+
 fn tap(ui: &mut Ui, frame: &mut Frame<Action>, bytes: &mut Bytes<'_>) {
     let label = choose_text(bytes);
-    let found = frame.search(&label);
+    let found = frame.search_to_tap(&label);
+    let before = frame.tree(true);
     let result = ui.tap(frame, &Target::Label(label.clone()));
+    if result.is_err() {
+        assert_eq!(before, frame.tree(true), "nothing has changed");
+    }
     match (found, result) {
-        (Err(why), Err(same)) => assert_eq!(why, same),
+        (Err(why), Err(same)) => {
+            let only_text = || {
+                let mut items = frame.items.iter().enumerate();
+                let named = |item: &Item<Action>| item.label == label && item.opacity > 0;
+                items.all(|(at, item)| !named(item) || frame.reacting(at).is_none())
+            };
+            if let ScreenProblem::NotTappable { .. } = why {
+                assert!(only_text());
+            }
+            assert_eq!(why, same);
+        }
         (Err(why), Ok(_)) => panic!("tapped, although {why}"),
         (Ok(index), Ok(tapped)) => {
-            assert!(screen_area(frame).has(tapped.x, tapped.y));
             let item = &frame.items[index];
-            // Text alone lets the tap through to what is below.
-            if item.reacts() {
-                assert!(item.enabled);
-                assert_eq!(tapped.label.as_ref(), Some(&item.label));
-                assert!(
-                    tapped.action.is_some() || item.focused,
-                    "a tap does something"
-                );
+            assert!(item.enabled);
+            assert_eq!(hit(&frame.tree(true), tapped.x, tapped.y), Some(index));
+            assert_eq!(tapped.label.as_ref(), Some(&item.label));
+            if is_field(frame, index) {
+                assert!(tapped.action.is_none() && item.focused);
+            } else {
+                assert_eq!(tapped.action.as_ref(), action_of(frame, index));
             }
         }
-        (Ok(index), Err(why)) => {
-            let item = &frame.items[index];
-            match why {
-                ScreenProblem::Disabled { .. } => assert!(!item.enabled),
-                ScreenProblem::Covered { .. } => assert!(item.visible.is_some()),
-                ScreenProblem::Outside { .. } => assert!(item.visible.is_none()),
-                other => panic!("{label:?} was found, and then: {other}"),
+        (Ok(index), Err(why)) => match why {
+            ScreenProblem::Disabled { .. } => assert!(!frame.items[index].enabled),
+            ScreenProblem::Covered { .. } | ScreenProblem::Outside { .. } => {
+                assert!(frame.items[index].enabled);
+                nowhere(ui, frame, index, bytes);
             }
-        }
+            other => panic!("{label:?} was found, and then: {other}"),
+        },
+    }
+}
+
+/// It was said that this can't be tapped. So its middle isn't free at some random place either.
+fn nowhere(ui: &mut Ui, frame: &mut Frame<Action>, index: usize, bytes: &mut Bytes<'_>) {
+    let lists = frame.around(index).skip(1);
+    let lists: Vec<usize> = lists
+        .filter(|at| frame.items[*at].scroll.is_some())
+        .collect();
+    // With lists inside each other not every combination is tried.
+    if let [list] = lists[..] {
+        let range = frame.items[list].scroll.map_or(0, |scroll| scroll.range);
+        let part = i64::from(range) * i64::from(bytes.byte()) / 255;
+        ui.scroll_to(frame, list, i32::try_from(part).unwrap_or(0));
+        *frame = ui.show(
+            &frame.screen.clone(),
+            frame.root.children.first().cloned().unwrap_or_else(spacer),
+        );
+    }
+    let tree = frame.tree(true);
+    if let Some(visible) = visible(tree.nodes()[index].1) {
+        let (x, y) = visible.middle();
+        assert_ne!(
+            hit(&tree, x, y),
+            Some(index),
+            "it could be tapped at {x},{y}"
+        );
     }
 }
 

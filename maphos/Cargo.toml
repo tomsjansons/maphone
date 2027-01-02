@@ -17,7 +17,7 @@ serde_json = { version = "1", default-features = false, features = ["alloc"] }
 libfuzzer-sys = "0.4"
 landlock = "0.4"
 
-# Drawing and text, for `ui`. All without std. Licences: BSD-3-Clause, and MIT or Apache-2.0 for the rest
+# Drawing and text, for `ui`. All without std. Licences: modules/ui/README.md
 tiny-skia = { version = "0.12", default-features = false, features = ["no-std-float", "simd"] }
 cosmic-text = { version = "0.19", default-features = false, features = ["no_std", "swash"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }

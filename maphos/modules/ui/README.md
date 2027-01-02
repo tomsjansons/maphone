@@ -19,7 +19,9 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
 - **Layout** in whole pixels for any size and scale. Lengths are for 100 %. The A30 has 150 %, 1080x2400 has 300 %.
 - **Themes:** colours by what they are for, such as `accept` and `danger`. Light and dark.
 - **Input:** finger, wheel, text, keys. At most one action of the owner comes out of each.
-- **Tap by label:** scrolls there first. Or says why not: nothing or several with this label, disabled, covered, off the screen.
+- **Tap by label:** scrolls there first, also out from under something that floats over the list. Or says why not, and changes nothing: nothing
+  or several with this label, only text, disabled, covered, off the screen.
+- **Finding** an element to look at, by label and if needed by role.
 - **Description** of the tree in the types of [sim-api](../sim-api/README.md), and **comparing** an element with what is expected.
 - **Rules** for every screen, see below.
 - **Drawing:** a list of things to draw, pixels, and PNG as bytes.
@@ -38,18 +40,26 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
 - **Identity:** focus, scrolling and a finger that is down belong to an element, not to a place. A button and a field are known by their
   label, everything else by its place among its siblings. Use `key` for what comes and goes. What isn't in the tree is forgotten.
 - **Covering:** what has a fill, and what can be tapped, stops a tap. Text alone lets it through.
-- **Label twice:** if only one of them can be tapped, that one is meant. Text inside a button means the button.
-- **Tapping text that is no button** is no error. The answer has the label `None`, and callers should look at it.
+- **Keys only get to where a finger would.** What is covered takes no text, Enter or Backspace, and isn't `focused` in the described tree. But it
+  keeps the focus, and has it back when what lies on top is gone. Escape and a tap next to everything don't change that, while Tab
+  and a tap on another field do. What is only scrolled away still takes keys.
+- **Label twice:** `find` and `tap` first take those that a finger can get at, maybe after scrolling. Text inside a button means the button.
+  If several are left, both say so. For a tap only what can be tapped counts, even if it is covered and text with the same label isn't. So a screen that
+  reports taps asks `find_to_tap` whether the label is enough. With a role, `find` can also mean the text inside a button.
+- **Tapping text that is no button** is an error by label. By position it isn't: the answer has the label `None`, and callers
+  should look at it.
+- **Text is at most 2000 pixels high.** Larger sizes are taken as that.
 - **Opacity** counts for each element on its own, not for a group as one picture.
 - **Pressed** is shown by opacity, so its colour keeps its name.
 - `Part::Whole` is what `expect "Answer" color = theme.accept` means: the fill, or the text if there is none. In a `Style`, `color` is
   only the text.
-- **Lengths in a described tree are pixels of the screen**, also in `compare`. So 48 on the A30 is 72 there.
+- **Lengths in a described tree are pixels of the screen**, but those that `compare` is given are for 100 %. So 48 means 72 pixels on the A30,
+  rounded as in layout.
 
 ## Rules
 | Rule | Holds when |
 |---|---|
-| `Contrast` | Text has 4.5 to 1 against what is behind it, from size 24 on 3 to 1. As in WCAG 2. Not if something lies on top |
+| `Contrast` | Text has 4.5 to 1 against what is behind it, from size 24 on 3 to 1. As in WCAG 2. Five points of the text are tried, without those that have something on top. In a list, also where it is after scrolling there |
 | `Finger` | What can be tapped is at least 48x48, for a scale of 100 % |
 | `CutOff` | No text is cut off. `shorten` allows "…" after a number of lines. A value may be longer than its field |
 | `Outside` | Everything is on the screen, or can be scrolled there. Layout sees to that, and fuzzing checks it |
@@ -91,12 +101,26 @@ Looked at: accesskit 0.24, kittest 0.1 to 0.5.
 In milliseconds, on the laptop, for a screen full of texts. The first picture takes a few more, as the letters
 aren't known yet. Measure with `cargo run -p ui --example speed`. In debug builds this crate and those that draw are optimised all the same, see the end of `Cargo.toml` of the workspace. Without that a picture takes 30 and 194 ms.
 
+### Licences
+Of everything `ui` needs, with what comes along. Where there is a choice, MIT is one of them, except as named here:
+
+| Licence | Crates |
+|---|---|
+| MIT, or a choice with it | All others |
+| Apache-2.0 | `unicode-linebreak`. `self_cell` too, or else GPL-2.0 |
+| BSD-3-Clause | `tiny-skia`, `tiny-skia-path` |
+| BSD-2-Clause | `arrayref` |
+| Zlib | `slotmap`. For tests only, `zlib-rs` |
+| Unicode-3.0 | `yoke`, `zerofrom` and their `-derive`. `unicode-ident` too, besides MIT, only while building |
+
+All of them can go into a program under GPL-3.0. They want their text to be passed on with it. This is a task for whoever makes an image.
+
 ## Tests
-`cargo test -p ui`, about 6 seconds.
+`cargo test -p ui`, about 6 seconds. `maphos/check fuzz ui` fuzzes for long.
 
 - `tests/screen.rs`: layout, tapping, typing, comparing, rules.
 - `tests/pictures.rs`: two stored pictures. When one has changed, the test says where the new one is. To store new ones, run this and
   look at them before the commit:
   `RENEW_PICTURES=1 cargo test -p ui --test pictures`
-- `tests/fuzzing.rs`: 3000 random trees, screens and inputs. More with `RUNS=40000`. The target works out pixels from the described tree
-  alone and looks for them in the picture, so the two can't disagree.
+- `tests/fuzzing.rs`: 3000 random trees, screens and inputs. More with `RUNS=40000`. From the described tree alone, the target works out
+  pixels and looks for them in the picture, and works out what a tap or a key may reach. So the two can't disagree.

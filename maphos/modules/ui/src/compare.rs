@@ -2,7 +2,7 @@
 use crate::theme::Tone;
 use alloc::format;
 use alloc::string::{String, ToString};
-use sim_api::{Node, Paint, Style};
+use sim_api::{Node, Paint, Style, Tree};
 
 /// What is expected of an element.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Expect {
     Value(String),
     /// The name of a colour in the theme. Not the colour itself, so a new shade breaks no test.
     Color(Part, Tone),
-    /// A length in pixels of the screen.
+    /// A length for a scale of 100 %, so that it means the same on every screen.
     Length(Length, Comparison, u32),
 }
 
@@ -51,8 +51,9 @@ pub enum Comparison {
     AtMost,
 }
 
-/// Whether the element is as expected. If not, says what it is instead. Colours and fonts need a tree with style.
-pub fn compare(node: &Node, expect: &Expect) -> Result<(), String> {
+/// Whether an element of this tree is as expected. If not, says what it is instead. Colours and fonts need a tree with
+/// style.
+pub fn compare(tree: &Tree, node: &Node, expect: &Expect) -> Result<(), String> {
     let style = || {
         node.style
             .as_ref()
@@ -88,15 +89,25 @@ pub fn compare(node: &Node, expect: &Expect) -> Result<(), String> {
             let Some(got) = got else {
                 return Err(format!("\"{}\" has no {name}", node.label));
             };
+            // Rounded as in layout, so what was asked for there is what is found here.
+            let scale = u64::from(tree.scale.max(1));
+            let pixels = (u64::from(*wanted) * scale + 50) / 100;
             let (fits, words) = match comparison {
-                Comparison::Equal => (got == *wanted, ""),
-                Comparison::AtLeast => (got >= *wanted, "at least "),
-                Comparison::AtMost => (got <= *wanted, "at most "),
+                Comparison::Equal => (u64::from(got) == pixels, ""),
+                Comparison::AtLeast => (u64::from(got) >= pixels, "at least "),
+                Comparison::AtMost => (u64::from(got) <= pixels, "at most "),
             };
             if fits {
                 return Ok(());
             }
-            format!("has the {name} {got}, not {words}{wanted}")
+            let tenths = u64::from(got) * 1000 / scale;
+            let (whole, tenth) = (tenths / 10, tenths % 10);
+            let rest = if tenth == 0 {
+                String::new()
+            } else {
+                format!(".{tenth}")
+            };
+            format!("has the {name} {whole}{rest} ({got} pixels), not {words}{wanted}")
         }
     };
     Err(format!("\"{}\" {problem}", node.label))

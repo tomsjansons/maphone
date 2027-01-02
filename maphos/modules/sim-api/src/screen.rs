@@ -57,7 +57,8 @@ impl From<ScreenReport> for ScreenCommand {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
-    /// In the middle of the element with precisely this label. There must be exactly one.
+    /// The element with precisely this label, in its middle or where nothing lies on top of it. There must be exactly
+    /// one that can be tapped.
     Label(String),
     /// At a position in pixels, from the top left.
     At {
@@ -125,6 +126,20 @@ pub enum ScreenProblem {
         label: String,
         /// Where they are.
         at: Vec<Rect>,
+    },
+    /// Something has it, but not with the role that was asked for.
+    NoRole {
+        /// The label.
+        label: String,
+        /// The role.
+        role: Role,
+        /// The roles of what has the label.
+        there_are: Vec<Role>,
+    },
+    /// Nothing with this label ever reacts to a tap, for example as it is only text.
+    NotTappable {
+        /// The label.
+        label: String,
     },
     /// It can't be tapped now.
     Disabled {
@@ -215,7 +230,7 @@ pub struct Node {
     pub value: Option<String>,
     /// Whether it reacts now. Always `true` for what never reacts.
     pub enabled: bool,
-    /// Whether what is typed goes here.
+    /// Whether what is typed goes here. Not while something lies on top of it.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub focused: bool,
     /// Where it is, as laid out. Parts of it may be cut off or covered.
@@ -476,6 +491,17 @@ impl fmt::Display for ScreenProblem {
                 }
                 Ok(())
             }
+            Self::NoRole {
+                label,
+                role,
+                there_are,
+            } => {
+                write!(f, "\"{label}\" has the role {there_are:?}, not {role:?}")
+            }
+            Self::NotTappable { label } => write!(
+                f,
+                "\"{label}\" is there, but isn't something that can be tapped. A tap by position is possible"
+            ),
             Self::Disabled { label } => write!(f, "\"{label}\" is disabled"),
             Self::Covered { label, by } => write!(f, "\"{label}\" is covered by \"{by}\""),
             Self::Outside { width, height } => {

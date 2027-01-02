@@ -9,7 +9,7 @@ fn label(label: &str) -> Target {
 }
 
 fn node(frame: &Frame<Action>, label: &str) -> Node {
-    let id = frame.find(label).unwrap();
+    let id = frame.find(label, None).unwrap();
     let tree = frame.tree(true);
     let node = tree.nodes().into_iter().find(|(_, node)| node.id == id);
     node.unwrap().1.clone()
@@ -136,8 +136,9 @@ fn tapping_by_label() {
     };
     assert_eq!(ui.tap(&mut frame, &label("Answer")), Ok(tapped.clone()));
     assert_eq!(ui.tap(&mut frame, &Target::At { x, y }), Ok(tapped));
-    // Text that is no button.
-    let nothing = ui.tap(&mut frame, &label("Jānis Bērziņš")).unwrap();
+    // Text that is no button, by position.
+    let (x, y) = node(&frame, "Jānis Bērziņš").rect.middle();
+    let nothing = ui.tap(&mut frame, &Target::At { x, y }).unwrap();
     assert_eq!((nothing.label, nothing.action), (None, None));
 }
 
@@ -298,27 +299,30 @@ fn what_is_described() {
 fn comparing() {
     let mut ui = Ui::new();
     let frame = ui.show(&Screen::A30, call());
-    let answer = node(&frame, "Answer");
-    let color = |tone| compare(&answer, &Expect::Color(Part::Whole, tone));
+    let (tree, answer) = (frame.tree(true), node(&frame, "Answer"));
+    let color = |tone| compare(&tree, &answer, &Expect::Color(Part::Whole, tone));
     assert_eq!(color(Tone::Accept), Ok(()));
     assert_eq!(
         color(Tone::Danger).unwrap_err(),
         "\"Answer\" has the colour accept (#1a7f37), not danger"
     );
-    assert_eq!(compare(&answer, &Expect::Enabled(true)), Ok(()));
+    assert_eq!(compare(&tree, &answer, &Expect::Enabled(true)), Ok(()));
     assert_eq!(
-        compare(&answer, &Expect::Enabled(false)).unwrap_err(),
+        compare(&tree, &answer, &Expect::Enabled(false)).unwrap_err(),
         "\"Answer\" is enabled"
     );
-    let height = |comparison, n| compare(&answer, &Expect::Length(Length::Height, comparison, n));
-    assert_eq!(height(Comparison::AtLeast, 72), Ok(()));
+    let height = |comparison, n| {
+        let expect = Expect::Length(Length::Height, comparison, n);
+        compare(&tree, &answer, &expect)
+    };
+    assert_eq!(height(Comparison::AtLeast, 48), Ok(()));
     assert_eq!(
-        height(Comparison::AtLeast, 73).unwrap_err(),
-        "\"Answer\" has the height 72, not at least 73"
+        height(Comparison::AtLeast, 49).unwrap_err(),
+        "\"Answer\" has the height 48 (72 pixels), not at least 49"
     );
     let plain = frame.tree(false);
-    let plain = plain.labelled("Answer")[0];
-    assert!(compare(plain, &Expect::Color(Part::Text, Tone::Accept)).is_err());
+    let node = plain.labelled("Answer")[0];
+    assert!(compare(&plain, node, &Expect::Color(Part::Text, Tone::Accept)).is_err());
 }
 
 #[test]
@@ -394,4 +398,336 @@ fn text_breaks_only_where_it_must() {
     let narrow = text(words).width(Size::Fixed(60));
     let frame = ui.show(&PLAIN, column(vec![narrow]));
     assert!(place(&frame, words)[3] >= 40);
+}
+
+/// `below`, and something on top of this height that no finger gets through.
+fn under(below: Element<Action>, height: Size) -> Element<Action> {
+    let top = column(vec![]).fill(Tone::Surface).label("top");
+    stack(vec![below, column(vec![top.height(height)])])
+}
+
+#[test]
+fn keys_do_not_reach_what_is_covered() {
+    let mut ui = Ui::new();
+    let form = || {
+        column(vec![
+            field("Message", "ab", Action::Write).submit(Action::Send),
+            one("button"),
+        ])
+    };
+    // The same elements around it both times, or it would be another one.
+    let alone = || stack(vec![form()]);
+    let covered = || under(form(), Size::Fill(1));
+    for (name, keys) in [
+        ("Message", &[Key::Enter, Key::Backspace][..]),
+        ("button", &[Key::Enter]),
+    ] {
+        ui.forget();
+        let mut frame = ui.show(&PLAIN, alone());
+        while !node(&frame, name).focused {
+            ui.input(&mut frame, Input::Key(Key::Tab));
+        }
+        let mut frame = ui.show(&PLAIN, covered());
+        for key in keys {
+            assert_eq!(ui.input(&mut frame, Input::Key(*key)), None, "{key:?}");
+        }
+        assert_eq!(ui.input(&mut frame, Input::Text("c".into())), None);
+        if name == "Message" {
+            let problem = ScreenProblem::Covered {
+                label: name.into(),
+                by: "top".into(),
+            };
+            assert_eq!(ui.type_text(&frame, "c"), Err(problem));
+        }
+        let covered = frame.tree(false);
+        assert!(covered.nodes().iter().all(|(_, node)| !node.focused));
+        // Neither this key nor a tap on what lies on top takes the focus away.
+        ui.input(&mut frame, Input::Key(Key::Escape));
+        ui.tap(&mut frame, &Target::At { x: 9, y: 9 }).unwrap();
+        let mut frame = ui.show(&PLAIN, alone());
+        assert!(node(&frame, name).focused, "it is back");
+        assert!(ui.input(&mut frame, Input::Key(Key::Enter)).is_some());
+    }
+}
+
+/// Also when it is scrolled away, in a list that is covered.
+#[test]
+fn keys_and_scrolling() {
+    let mut ui = Ui::new();
+    let form = || {
+        let space = spacer().height(Size::Fixed(900));
+        list(vec![field("Message", "", Action::Write), space])
+    };
+    let mut frame = ui.show(&PLAIN, form());
+    ui.tap(&mut frame, &label("Message")).unwrap();
+    let wheel = Input::Wheel {
+        x: 9,
+        y: 9,
+        by: 500,
+    };
+    ui.input(&mut frame, wheel);
+    assert_eq!(node(&frame, "Message").style.unwrap().visible, None);
+    assert!(ui.type_text(&frame, "c").is_ok());
+    // The element around both has to be the same, or the field would be another one.
+    let layers = |top: bool| {
+        let top = column(vec![]).fill(Tone::Surface).opacity(u8::from(top));
+        stack(vec![form(), top])
+    };
+    let mut frame = ui.show(&PLAIN, layers(false));
+    ui.tap(&mut frame, &label("Message")).unwrap();
+    let wheel = Input::Wheel {
+        x: 9,
+        y: 9,
+        by: 500,
+    };
+    ui.input(&mut frame, wheel);
+    assert!(ui.type_text(&frame, "c").is_ok());
+    let frame = ui.show(&PLAIN, layers(true));
+    assert!(matches!(
+        ui.type_text(&frame, "c"),
+        Err(ScreenProblem::Covered { .. })
+    ));
+}
+
+#[test]
+fn huge_text_is_drawn() {
+    let mut ui = Ui::new();
+    let screen = Screen {
+        scale: 1000,
+        ..PLAIN
+    };
+    let frame = ui.show(&screen, text("Ķg").text_size(u16::MAX));
+    let size = node(&frame, "Ķg").style.unwrap().font_size;
+    assert_eq!(size, Some(2_000));
+    ui.draw(&frame);
+}
+
+#[test]
+fn lengths_mean_the_same_on_every_screen() {
+    let mut ui = Ui::new();
+    for scale in [25, 100, 125, 150, 300, 333, 1000] {
+        let screen = Screen { scale, ..PLAIN };
+        let root = column(vec![
+            one("x").height(Size::Fixed(21)).width(Size::Fixed(27)),
+        ]);
+        let frame = ui.show(&screen, root.align(Align::Start));
+        let (tree, x) = (frame.tree(true), node(&frame, "x"));
+        assert_eq!(u32::from(tree.scale), scale);
+        for (length, n) in [
+            (Length::Height, 21),
+            (Length::Width, 27),
+            (Length::FontSize, 16),
+        ] {
+            let expect = |comparison, n| compare(&tree, &x, &Expect::Length(length, comparison, n));
+            for comparison in [Comparison::Equal, Comparison::AtLeast, Comparison::AtMost] {
+                assert_eq!(expect(comparison, n), Ok(()), "{scale} %");
+            }
+            assert!(expect(Comparison::AtLeast, n + 4).is_err(), "{scale} %");
+            assert!(expect(Comparison::AtMost, n - 4).is_err(), "{scale} %");
+        }
+    }
+}
+
+#[test]
+fn contrast_counts_where_nothing_is_on_top() {
+    let mut ui = Ui::new();
+    let mut broken = |height| {
+        let words = text("x").color(Tone::Background).height(Size::Fixed(60));
+        let frame = ui.show(&PLAIN, under(words.text_size(40), height));
+        let broken = frame.violations().into_iter();
+        broken.map(|broken| broken.rule).collect::<Vec<_>>()
+    };
+    assert_eq!(broken(Size::Fixed(5)), [Rule::Contrast]);
+    assert_eq!(broken(Size::Fixed(30)), [Rule::Contrast]);
+    assert_eq!(broken(Size::Fill(1)), []);
+}
+
+#[test]
+fn contrast_counts_in_what_is_scrolled_away() {
+    let mut ui = Ui::new();
+    let space = || spacer().height(Size::Fixed(900));
+    let pale = |tone| text("x").color(tone);
+    for (tone, count) in [(Tone::Surface, 1), (Tone::Text, 0)] {
+        for inner in [
+            pale(tone),
+            list(vec![space(), pale(tone)]).height(Size::Fixed(100)),
+        ] {
+            let root = list(vec![space(), inner, space()]).fill(Tone::Surface);
+            let frame = ui.show(&PLAIN, root);
+            assert_eq!(node(&frame, "x").style.unwrap().visible, None);
+            let broken = frame.violations();
+            assert_eq!(broken.len(), count, "{broken:?}");
+            assert!(broken.iter().all(|one| one.rule == Rule::Contrast));
+        }
+    }
+}
+
+#[test]
+fn only_what_can_be_tapped_is_tapped_by_label() {
+    let mut ui = Ui::new();
+    // A tap on the text would go through it.
+    let root = stack(vec![
+        one("behind"),
+        text("Mum").text_align(TextAlign::Center),
+    ]);
+    let mut frame = ui.show(&PLAIN, root);
+    let problem = ui.tap(&mut frame, &label("Mum")).unwrap_err();
+    assert_eq!(
+        problem,
+        ScreenProblem::NotTappable {
+            label: "Mum".into()
+        }
+    );
+    assert_eq!(
+        problem.to_string(),
+        "\"Mum\" is there, but isn't something that can be tapped. A tap by position is possible"
+    );
+    let (x, y) = node(&frame, "Mum").rect.middle();
+    let tapped = ui.tap(&mut frame, &Target::At { x, y }).unwrap();
+    assert_eq!(tapped.label.as_deref(), Some("behind"));
+}
+
+#[test]
+fn finding_one_of_several() {
+    let mut ui = Ui::new();
+    let root = column(vec![
+        heading("Mum"),
+        button_with("Mum", text("Mum"), Action::Open(1)),
+        button_with("Dad", text("Hello"), Action::Open(2)),
+    ]);
+    let mut frame = ui.show(&PLAIN, root.clone());
+    let role = |frame: &Frame<Action>, label: &str, role| {
+        let id = frame.find(label, role)?;
+        let tree = frame.tree(false);
+        let nodes = tree.nodes();
+        let found = nodes.iter().find(|(_, node)| node.id == id);
+        Ok::<_, ScreenProblem>(found.unwrap().1.role)
+    };
+    let several = frame.find("Mum", None).unwrap_err();
+    assert!(matches!(several, ScreenProblem::Several { at, .. } if at.len() == 2));
+    for one in [Role::Heading, Role::Button, Role::Label] {
+        assert_eq!(role(&frame, "Mum", Some(one)), Ok(one));
+    }
+    assert_eq!(role(&frame, "Hello", None), Ok(Role::Button));
+    assert_eq!(role(&frame, "Hello", Some(Role::Button)), Ok(Role::Button));
+    assert_eq!(role(&frame, "Hello", Some(Role::Label)), Ok(Role::Label));
+    assert_eq!(
+        frame
+            .find("Hello", Some(Role::Switch))
+            .unwrap_err()
+            .to_string(),
+        "\"Hello\" has the role [Label], not Switch"
+    );
+    let button = frame.find("Mum", Some(Role::Button));
+    assert_eq!(frame.find_to_tap("Mum"), button);
+    assert!(ui.tap(&mut frame, &label("Mum")).is_ok());
+
+    // What is covered doesn't count, if there is another one.
+    let dialog = column(vec![
+        text("Mum"),
+        one("Mum").width(Size::Fixed(100)),
+        one("Dad"),
+    ]);
+    let covered = stack(vec![root.clone(), dialog.fill(Tone::Surface)]);
+    let mut frame = ui.show(&PLAIN, covered);
+    let found = frame.find("Mum", Some(Role::Button)).unwrap();
+    assert!(found > frame.find("Hello", None).unwrap(), "the later one");
+    let tapped = ui.tap(&mut frame, &label("Mum")).unwrap();
+    assert_eq!(tapped.action, Some(Action::Open(3)));
+    // But text is never meant by a tap, even if the button is covered.
+    let note = column(vec![text("Mum")]).fill(Tone::Surface);
+    let mut frame = ui.show(&PLAIN, stack(vec![root, note]));
+    assert_eq!(role(&frame, "Mum", None), Ok(Role::Label));
+    assert!(matches!(
+        ui.tap(&mut frame, &label("Mum")),
+        Err(ScreenProblem::Covered { .. })
+    ));
+}
+
+/// Twenty buttons in a list, and bars of this height on top at both ends.
+fn floating(height: u16) -> Element<Action> {
+    let bar = || {
+        let bar = column(vec![]).fill(Tone::Surface);
+        bar.height(Size::Fixed(height)).label("bar")
+    };
+    let buttons = (1..=20).map(|n| button(format!("Nr. {n}"), Action::Open(n)));
+    let space = || spacer().height(Size::Fixed(150));
+    let inside = [space()].into_iter().chain(buttons).chain([space()]);
+    stack(vec![
+        list(inside.collect()),
+        column(vec![bar(), spacer(), bar()]),
+    ])
+}
+
+#[test]
+fn scrolling_gets_it_out_from_under_something() {
+    let mut ui = Ui::new();
+    let mut frame = ui.show(&PLAIN, floating(150));
+    for n in [20, 1, 10, 9, 11, 2] {
+        let name = format!("Nr. {n}");
+        let tapped = ui.tap(&mut frame, &label(&name)).unwrap();
+        assert_eq!(tapped.action, Some(Action::Open(n)));
+        assert!((150..250).contains(&tapped.y), "{}", tapped.y);
+    }
+    // With keys too. Each of them is reached and shown.
+    ui.forget();
+    let mut frame = ui.show(&PLAIN, floating(150));
+    for n in 1..=20 {
+        ui.input(&mut frame, Input::Key(Key::Tab));
+        let action = ui.input(&mut frame, Input::Key(Key::Enter));
+        assert_eq!(action, Some(Action::Open(n)));
+    }
+}
+
+#[test]
+fn a_tap_finds_the_part_that_is_free() {
+    let mut ui = Ui::new();
+    let wide = |width| {
+        let top = column(vec![]).fill(Tone::Surface).width(Size::Fixed(width));
+        stack(vec![
+            column(vec![one("x")]),
+            row(vec![top]).align(Align::Stretch),
+        ])
+    };
+    let mut frame = ui.show(&PLAIN, wide(200));
+    let tapped = ui.tap(&mut frame, &label("x")).unwrap();
+    assert_eq!((tapped.x, tapped.y), (250, 24));
+    assert!(tapped.action.is_some());
+    let mut frame = ui.show(&PLAIN, wide(300));
+    assert!(ui.tap(&mut frame, &label("x")).is_err());
+}
+
+#[test]
+fn a_tap_that_fails_scrolls_nothing() {
+    let mut ui = Ui::new();
+    let mut frame = ui.show(&PLAIN, floating(200));
+    let wheel = Input::Wheel {
+        x: 150,
+        y: 200,
+        by: 77,
+    };
+    ui.input(&mut frame, wheel);
+    let before = frame.tree(true);
+    let problem = ui.tap(&mut frame, &label("Nr. 20")).unwrap_err();
+    assert_eq!(problem.to_string(), "\"Nr. 20\" is covered by \"bar\"");
+    assert_eq!(frame.tree(true), before);
+    assert_eq!(ui.show(&PLAIN, floating(200)).tree(true), before);
+}
+
+#[test]
+fn a_button_that_vanishes_under_the_finger_leaves_the_focus() {
+    let mut ui = Ui::new();
+    let form = |buttons: Vec<Element<Action>>| {
+        column(vec![field("Message", "", Action::Write), column(buttons)])
+    };
+    let mut frame = ui.show(&PLAIN, form(vec![one("x")]));
+    ui.tap(&mut frame, &label("Message")).unwrap();
+    let (x, y) = node(&frame, "x").rect.middle();
+    ui.input(&mut frame, Input::Down { x, y });
+    let mut frame = ui.show(&PLAIN, form(vec![]));
+    assert_eq!(ui.input(&mut frame, Input::Up { x, y }), None);
+    assert!(node(&frame, "Message").focused);
+    // A tap next to everything still takes it away.
+    ui.tap(&mut frame, &Target::At { x, y }).unwrap();
+    assert!(!node(&frame, "Message").focused);
 }

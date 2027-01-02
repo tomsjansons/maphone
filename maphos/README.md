@@ -29,8 +29,8 @@ handle and who does.
 | `fuzz` | | Runs the fuzz target of every core |
 | `container-test` | | None. Tests that the container keeps its promises, such as Landlock |
 
-`phone`, `test-screen` and `ui` never depend on `world` or `sim-api`, except that the shell of
-`test-screen` answers the screen commands of `sim-api`. Nothing above the device layer may know
+`phone`, `test-screen` and `ui` never depend on `world` or `sim-api`, with two exceptions: `ui` describes a screen in the
+types of `sim-api`, and the shell of `test-screen` answers its screen commands. Nothing above the device layer may know
 that it is a simulator.
 
 ### Shape of a module

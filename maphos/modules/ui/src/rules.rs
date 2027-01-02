@@ -1,6 +1,7 @@
 //! What must hold for every screen, whatever it shows.
 use crate::frame::{Frame, number};
 use crate::layout::Item;
+use crate::reach::View;
 use crate::{draw, theme::Theme};
 use alloc::format;
 use alloc::string::String;
@@ -70,11 +71,7 @@ impl<A> Frame<A> {
                     found.push(Violation {
                         rule,
                         node: number(index),
-                        who: if item.label.is_empty() {
-                            format!("{:?}", item.role).to_lowercase()
-                        } else {
-                            item.label.clone()
-                        },
+                        who: item.called(),
                         what,
                     });
                 }
@@ -83,32 +80,44 @@ impl<A> Frame<A> {
         found
     }
 
+    /// Of five points of its text. Under something else it needn't be read, so these points don't count.
+    fn worst_contrast(
+        &self,
+        index: usize,
+        item: &Item<A>,
+        color: Color,
+        view: &View,
+    ) -> Option<u32> {
+        let area = self.text_area(index, view)?;
+        let (right, bottom) = (area.right() - 1, area.bottom() - 1);
+        let points = [
+            area.middle(),
+            (area.x, area.y),
+            (right, area.y),
+            (area.x, bottom),
+            (right, bottom),
+        ];
+        let read = points
+            .into_iter()
+            .filter(|(x, y)| !self.hidden(item, *x, *y, view));
+        read.map(|(x, y)| {
+            let behind = self.behind(index, x, y, view);
+            contrast(draw::blend(behind, color), behind)
+        })
+        .min()
+    }
+
     fn broken(&self, rule: Rule, index: usize, item: &Item<A>) -> Option<String> {
         let (w, h) = (item.area.w, item.area.h);
         match rule {
             Rule::Contrast => {
                 let text = item.text.as_ref()?;
-                let area = self.text_area(item)?;
-                // Under something else it needn't be read.
-                if self.on_top(item).next().is_some() {
-                    return None;
-                }
                 let color = draw::faded(self.screen.theme.color(text.tone), item.opacity);
-                let (right, bottom) = (area.right() - 1, area.bottom() - 1);
-                let points = [
-                    area.middle(),
-                    (area.x, area.y),
-                    (right, area.y),
-                    (area.x, bottom),
-                    (right, bottom),
-                ];
-                let worst = points
-                    .map(|(x, y)| {
-                        let behind = self.behind(index, x, y);
-                        contrast(draw::blend(behind, color), behind)
-                    })
-                    .into_iter()
-                    .min()?;
+                let now = self.worst_contrast(index, item, color, &View::default());
+                // Also where it is after scrolling there.
+                let later = item.in_list.then(|| self.look(index));
+                let later = later.and_then(|view| self.worst_contrast(index, item, color, &view));
+                let worst = now.into_iter().chain(later).min()?;
                 let large = text.size >= self.screen.px(24).unsigned_abs();
                 let least = if large { 300 } else { 450 };
                 let show = |n: u32| format!("{}.{:02}", n / 100, n % 100);

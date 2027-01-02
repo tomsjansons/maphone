@@ -19,6 +19,8 @@ pub(crate) const LONGEST: usize = 5_000;
 /// How much is remembered before it is thrown away.
 const BLOCKS: usize = 1_000;
 const GLYPHS: usize = 4_000;
+/// The same in bytes, as one large letter can need 4 MB.
+const PIXELS: usize = 64 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Words {
@@ -45,6 +47,8 @@ pub struct Block {
 pub(crate) struct Fonts {
     system: FontSystem,
     swash: SwashCache,
+    /// How many bytes the glyphs in `swash` have.
+    pixels: usize,
     /// Only to be faster. What comes out is the same without them.
     blocks: BTreeMap<Words, Arc<Block>>,
 }
@@ -70,6 +74,7 @@ impl Fonts {
             // Letters that the font doesn't have are drawn as a box, as there is no other font.
             system: FontSystem::new_with_locale_and_db("en-US".into(), fonts),
             swash: SwashCache::new(),
+            pixels: 0,
             blocks: BTreeMap::new(),
         }
     }
@@ -148,12 +153,17 @@ impl Fonts {
 
     /// Calls `put` with the place of every pixel of the glyph relative to where it stands, and how much it is covered.
     pub fn pixels(&mut self, glyph: CacheKey, mut put: impl FnMut(i32, i32, u8)) {
-        if self.swash.image_cache.len() >= GLYPHS {
+        if self.swash.image_cache.len() >= GLYPHS || self.pixels >= PIXELS {
             self.swash.image_cache.clear();
+            self.pixels = 0;
         }
+        let new = !self.swash.image_cache.contains_key(&glyph);
         let Some(image) = self.swash.get_image(&mut self.system, glyph) else {
             return;
         };
+        if new {
+            self.pixels = self.pixels.saturating_add(image.data.len());
+        }
         // The font has no colours, so there is nothing but masks.
         if image.content != SwashContent::Mask || image.placement.width == 0 {
             return;

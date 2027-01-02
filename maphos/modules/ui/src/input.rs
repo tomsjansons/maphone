@@ -52,7 +52,7 @@ pub enum Key {
     Tab,
     /// To the one before.
     BackTab,
-    /// Nothing has the focus any more.
+    /// Nothing has the focus any more. But what is covered keeps it, as no key gets there.
     Escape,
 }
 
@@ -82,8 +82,10 @@ pub struct Typed<A> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Press {
-    /// What will be tapped.
+    /// What will be tapped. `None` also if it is gone by now.
     on: Option<Id>,
+    /// Whether there was nothing to tap from the start.
+    beside: bool,
     /// Where it started.
     from: i32,
     /// Where it is.
@@ -187,6 +189,7 @@ impl Ui {
                 let on = self.target(frame, x, y);
                 self.memory.press = Some(Press {
                     on,
+                    beside: on.is_none(),
                     from: y,
                     at: y,
                     list: None,
@@ -217,21 +220,29 @@ impl Ui {
         action
     }
 
-    /// Taps in one go, and scrolls to the element first if it has to.
+    /// Taps in one go, and scrolls to the element first if it has to. If it can't be tapped, nothing has changed. By
+    /// position, a tap next to everything is fine. The answer has no label then.
     pub fn tap<A: Clone>(
         &mut self,
         frame: &mut Frame<A>,
         target: &Target,
     ) -> Result<Tapped<A>, ScreenProblem> {
-        let outside = ScreenProblem::Outside {
-            width: frame.screen.wide().unsigned_abs(),
-            height: frame.screen.high().unsigned_abs(),
-        };
         let (x, y) = match target {
-            Target::Label(label) => self.reach(frame, label, outside)?,
+            Target::Label(label) => {
+                let index = frame.search_to_tap(label)?;
+                if frame.items.get(index).is_some_and(|item| !item.enabled) {
+                    return Err(ScreenProblem::Disabled {
+                        label: label.clone(),
+                    });
+                }
+                self.reach(frame, index)?
+            }
             Target::At { x, y } => {
                 if !(0..frame.screen.wide()).contains(x) || !(0..frame.screen.high()).contains(y) {
-                    return Err(outside);
+                    return Err(ScreenProblem::Outside {
+                        width: frame.screen.wide().unsigned_abs(),
+                        height: frame.screen.high().unsigned_abs(),
+                    });
                 }
                 (*x, *y)
             }
@@ -249,12 +260,17 @@ impl Ui {
         })
     }
 
-    /// Types into the field that is ready for it.
+    /// Types into the field that is ready for it. While something lies on top of it, it takes nothing, but keeps the
+    /// focus.
     pub fn type_text<A>(&self, frame: &Frame<A>, text: &str) -> Result<Typed<A>, ScreenProblem> {
-        let item = frame.field().ok_or(ScreenProblem::NoField)?;
+        let index = frame.focus().ok_or(ScreenProblem::NoField)?;
+        let item = frame.items.get(index).ok_or(ScreenProblem::NoField)?;
         let Reacts::Field { change, .. } = &item.reacts else {
             return Err(ScreenProblem::NoField);
         };
+        if !frame.takes_keys(index) {
+            return Err(frame.why_not(index, &frame.look(index)));
+        }
         let mut value = item.value.clone().unwrap_or_default();
         value.extend(text.chars().filter(|c| !c.is_control()));
         Ok(Typed {
@@ -264,33 +280,23 @@ impl Ui {
         })
     }
 
-    /// Where to tap for this label. Scrolls there if it is in a list.
+    /// Scrolls to an element and says where to tap it. Scrolls nothing if that wouldn't help.
     fn reach<A: Clone>(
         &mut self,
         frame: &mut Frame<A>,
-        label: &str,
-        outside: ScreenProblem,
+        index: usize,
     ) -> Result<(i32, i32), ScreenProblem> {
-        let index = frame.search(label)?;
-        let label: String = label.into();
-        if frame.items.get(index).is_some_and(|item| !item.enabled) {
-            return Err(ScreenProblem::Disabled { label });
+        let view = frame.look(index);
+        let spot = frame.spot(index, &view);
+        let spot = spot.ok_or_else(|| frame.why_not(index, &view))?;
+        let offsets = frame.offsets(&view);
+        if !offsets.is_empty() {
+            for (list, offset) in offsets {
+                self.scroll_to(frame, list, offset);
+            }
+            self.again(frame);
         }
-        self.scroll_to(frame, index);
-        // Scrolling moves elements, but their number stays.
-        if let Some(cover) = frame
-            .covered(index)
-            .and_then(|cover| frame.items.get(cover))
-        {
-            let by = if cover.label.is_empty() {
-                alloc::format!("{:?}", cover.role).to_lowercase()
-            } else {
-                cover.label.clone()
-            };
-            return Err(ScreenProblem::Covered { label, by });
-        }
-        let visible = frame.items.get(index).and_then(|item| item.visible);
-        visible.map(|area| area.middle()).ok_or(outside)
+        Ok(spot)
     }
 
     /// What can be tapped at this position now.
@@ -304,11 +310,11 @@ impl Ui {
         if press.list.is_some() {
             return None;
         }
-        let Some(id) = press.on else {
-            // Next to everything.
-            self.memory.focus = None;
+        if press.beside {
+            self.leave(frame);
             return None;
-        };
+        }
+        let id = press.on?;
         if self.target(frame, x, y) != Some(id) {
             return None;
         }
@@ -320,6 +326,13 @@ impl Ui {
                 None
             }
             Reacts::No => None,
+        }
+    }
+
+    /// Takes the focus away, unless it is covered. Then it waits until what lies on top is gone.
+    fn leave<A>(&mut self, frame: &Frame<A>) {
+        if frame.ready().is_some() {
+            self.memory.focus = None;
         }
     }
 
@@ -346,45 +359,24 @@ impl Ui {
     }
 
     fn scroll<A>(&mut self, frame: &Frame<A>, list: usize, by: i32) {
+        if let Some(scroll) = frame.items.get(list).and_then(|item| item.scroll) {
+            self.scroll_to(frame, list, scroll.offset.saturating_add(by));
+        }
+    }
+
+    pub(crate) fn scroll_to<A>(&mut self, frame: &Frame<A>, list: usize, offset: i32) {
         if let Some(item) = frame.items.get(list)
             && let Some(scroll) = item.scroll
         {
-            let offset = scroll.offset.saturating_add(by).clamp(0, scroll.range);
+            let offset = offset.clamp(0, scroll.range);
             self.memory.scrolled.insert(item.id, offset);
         }
     }
 
-    /// Scrolls all lists around an element so that it can be seen, the innermost first.
-    fn scroll_to<A: Clone>(&mut self, frame: &mut Frame<A>, index: usize) {
-        let lists: Vec<usize> = frame
-            .around(index)
-            .skip(1)
-            .filter(|index| {
-                frame
-                    .items
-                    .get(*index)
-                    .is_some_and(|item| item.scroll.is_some())
-            })
-            .collect();
-        for list in lists {
-            let (Some(item), Some(around)) = (frame.items.get(index), frame.items.get(list)) else {
-                return;
-            };
-            let below = item.area.bottom().saturating_sub(around.area.bottom());
-            let above = item.area.y.saturating_sub(around.area.y);
-            // If it is higher than the list, its top counts.
-            let by = below.max(0).min(above);
-            if by != 0 {
-                self.scroll(frame, list, by);
-                self.again(frame);
-            }
-        }
-    }
-
     fn key<A: Clone>(&mut self, frame: &mut Frame<A>, key: Key) -> Option<A> {
-        let focused = frame.items.iter().position(|item| item.focused);
+        let focused = frame.ready();
         match key {
-            Key::Escape => self.memory.focus = None,
+            Key::Escape => self.leave(frame),
             Key::Tab | Key::BackTab => {
                 let can = frame.can_be_used();
                 let at = focused.and_then(|index| can.iter().position(|other| *other == index));
@@ -396,7 +388,8 @@ impl Ui {
                 };
                 if let Some(next) = next {
                     self.memory.focus = frame.items.get(*next).map(|item| item.id);
-                    self.scroll_to(frame, *next);
+                    // Only what can be reached is among them.
+                    self.reach(frame, *next).ok();
                 }
             }
             Key::Enter => {
@@ -407,7 +400,7 @@ impl Ui {
                 };
             }
             Key::Backspace => {
-                let item = frame.field()?;
+                let item = frame.items.get(focused?)?;
                 let Reacts::Field { change, .. } = &item.reacts else {
                     return None;
                 };

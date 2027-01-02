@@ -3,6 +3,7 @@ use crate::area::Area;
 use crate::draw::{blend, faded};
 use crate::frame::{Frame, number};
 use crate::layout::Item;
+use crate::reach::View;
 use crate::text::FONT;
 use crate::theme::Tone;
 use alloc::vec::Vec;
@@ -13,6 +14,7 @@ impl<A> Frame<A> {
     pub fn tree(&self, style: bool) -> Tree {
         // From the last one to the first, so that children are ready before their parent.
         let mut ready: Vec<(usize, Node)> = Vec::new();
+        let gets_keys = self.ready();
         for (index, item) in self.items.iter().enumerate().rev() {
             let mut children = Vec::new();
             while let Some((_, child)) = ready.pop_if(|(parent, _)| *parent == index) {
@@ -24,7 +26,7 @@ impl<A> Frame<A> {
                 label: item.label.clone(),
                 value: item.value.clone(),
                 enabled: item.enabled,
-                focused: item.focused,
+                focused: gets_keys == Some(index),
                 rect: item.area.into(),
                 style: style.then(|| self.style(index, item)),
                 children,
@@ -50,13 +52,14 @@ impl<A> Frame<A> {
 
     fn style(&self, index: usize, item: &Item<A>) -> Style {
         let text = item.text.as_ref();
-        let seen = text.and_then(|_| self.text_area(item));
+        let now = View::default();
+        let seen = self.text_area(index, &now);
         Style {
             color: text.map(|text| self.paint(text.tone)),
             background: item.fill.map(|tone| self.paint(tone)),
             behind: seen.map(|area| {
                 let (x, y) = area.middle();
-                self.behind(index, x, y)
+                self.behind(index, x, y, &now)
             }),
             font: text.map(|_| FONT.into()),
             font_size: text.map(|text| text.size),
@@ -75,10 +78,11 @@ impl<A> Frame<A> {
     }
 
     /// The part of its text that isn't cut off by the elements around it.
-    pub(crate) fn text_area(&self, item: &Item<A>) -> Option<Area> {
-        let text = item.text.as_ref()?;
+    pub(crate) fn text_area(&self, index: usize, view: &View) -> Option<Area> {
+        let text = self.items.get(index)?.text.as_ref()?;
         let block = Area::new(text.area.x, text.y, text.area.w, text.block.height);
-        item.visible?.meet(text.area)?.meet(block)
+        let block = block.meet(text.area)?.lower(self.lower(index, view));
+        self.seen(index, view)?.meet(block)
     }
 
     /// What is drawn on top of it, apart from what is inside it.
@@ -92,20 +96,48 @@ impl<A> Frame<A> {
             .map(|(index, _)| index)
     }
 
+    /// Whether this pixel of it has something filled or a border on top, that isn't inside it.
+    pub(crate) fn hidden(&self, item: &Item<A>, x: i32, y: i32, view: &View) -> bool {
+        let mut later = self.items.iter().enumerate().skip(item.end);
+        later.any(|(index, other)| {
+            other.opacity > 0
+                && self.has(index, x, y, view)
+                && (other.fill.is_some()
+                    || other.border.is_some_and(|(width, _)| {
+                        let area = other.area.lower(self.lower(index, view));
+                        !in_shape(area.without([width; 4]), other.radius - width, x, y)
+                    }))
+        })
+    }
+
+    /// Whether this pixel belongs to the element, which can have round corners.
+    fn has(&self, index: usize, x: i32, y: i32, view: &View) -> bool {
+        self.seen(index, view).is_some_and(|seen| seen.has(x, y))
+            && self.items.get(index).is_some_and(|item| {
+                let area = item.area.lower(self.lower(index, view));
+                in_shape(area, item.radius, x, y)
+            })
+    }
+
     /// The colour of this pixel, before the text of this element and all that comes later is drawn.
-    pub(crate) fn behind(&self, index: usize, x: i32, y: i32) -> Color {
+    pub(crate) fn behind(&self, index: usize, x: i32, y: i32, view: &View) -> Color {
         let mut below = Color::rgb(0, 0, 0);
-        for item in self.items.iter().take(index + 1) {
-            if !item.visible.is_some_and(|visible| visible.has(x, y))
-                || !in_shape(item.area, item.radius, x, y)
-            {
+        for (number, item) in self.items.iter().enumerate().take(index + 1) {
+            if !self.has(number, x, y, view) {
                 continue;
             }
             if let Some(tone) = item.fill {
                 below = blend(below, faded(self.screen.theme.color(tone), item.opacity));
             }
             if let Some((width, tone)) = item.border
-                && !in_shape(item.area.without([width; 4]), item.radius - width, x, y)
+                && !in_shape(
+                    item.area
+                        .lower(self.lower(number, view))
+                        .without([width; 4]),
+                    item.radius - width,
+                    x,
+                    y,
+                )
             {
                 below = blend(below, faded(self.screen.theme.color(tone), item.opacity));
             }

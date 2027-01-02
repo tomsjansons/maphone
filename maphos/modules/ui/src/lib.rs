@@ -14,6 +14,7 @@ mod fuzzing;
 mod input;
 mod layout;
 mod png;
+mod reach;
 mod rules;
 mod text;
 mod theme;

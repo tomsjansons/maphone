@@ -1,10 +1,11 @@
 //! A screen at one moment: the tree that was given, and where everything in it lies.
 use crate::element::Element;
-use crate::layout::{Item, Reacts};
+use crate::layout::Item;
+use crate::reach::View;
 use crate::theme::{Theme, Tone};
 use alloc::string::String;
 use alloc::vec::Vec;
-use sim_api::{NodeId, ScreenProblem};
+use sim_api::{NodeId, Role, ScreenProblem};
 
 /// What is drawn on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,30 +80,85 @@ impl<A> Frame<A> {
         &self.screen
     }
 
-    /// The one element with precisely this label. If several have it, the one that can be tapped counts. Text
-    /// inside something that can be tapped stands for that.
-    pub fn find(&self, label: &str) -> Result<NodeId, ScreenProblem> {
-        self.search(label).map(number)
+    /// The one element with precisely this label, to look at it. Text inside something that can be tapped stands for
+    /// that. With a role, only what has it counts, so text inside a button can be meant itself. Of several, those
+    /// that a finger can get at count, maybe after scrolling. If that still leaves several, it is a problem.
+    pub fn find(&self, label: &str, role: Option<Role>) -> Result<NodeId, ScreenProblem> {
+        self.search(label, role).map(number)
     }
 
-    pub(crate) fn search(&self, label: &str) -> Result<usize, ScreenProblem> {
-        let mut found: Vec<usize> = Vec::new();
-        let items = self.items.iter().enumerate();
-        for (index, _) in items.filter(|(_, item)| item.label == label && item.opacity > 0) {
-            let index = self.reacting(index).unwrap_or(index);
-            if !label.is_empty() && !found.contains(&index) {
-                found.push(index);
+    /// The one that [`crate::Ui::tap`] taps for this label. The same as [`Frame::find`] without a role, but what can't
+    /// be tapped doesn't count.
+    pub fn find_to_tap(&self, label: &str) -> Result<NodeId, ScreenProblem> {
+        self.search_to_tap(label).map(number)
+    }
+
+    pub(crate) fn search(&self, label: &str, role: Option<Role>) -> Result<usize, ScreenProblem> {
+        let named = self.named(label)?;
+        let Some(role) = role else {
+            let whole = |index: &usize| self.reacting(*index).unwrap_or(*index);
+            return self.only(label, named.iter().map(whole).collect());
+        };
+        let has = |index: &usize| self.items.get(*index).is_some_and(|item| item.role == role);
+        let one = |index: &usize| {
+            Some(*index)
+                .filter(has)
+                .or(self.reacting(*index).filter(has))
+        };
+        let found: Vec<usize> = named.iter().filter_map(one).collect();
+        if found.is_empty() {
+            let mut there_are: Vec<Role> = Vec::new();
+            for index in named {
+                there_are.extend(self.items.get(index).map(|item| item.role));
             }
+            there_are.sort();
+            there_are.dedup();
+            return Err(ScreenProblem::NoRole {
+                label: label.into(),
+                role,
+                there_are,
+            });
         }
-        let can_be_tapped = |index: &usize| self.items.get(*index).is_some_and(Item::reacts);
-        if found.iter().any(can_be_tapped) {
-            found.retain(can_be_tapped);
+        self.only(label, found)
+    }
+
+    pub(crate) fn search_to_tap(&self, label: &str) -> Result<usize, ScreenProblem> {
+        let named = self.named(label)?;
+        let found: Vec<usize> = named.iter().filter_map(|one| self.reacting(*one)).collect();
+        if found.is_empty() {
+            return Err(ScreenProblem::NotTappable {
+                label: label.into(),
+            });
         }
-        match found[..] {
-            [] => Err(ScreenProblem::NoLabel {
+        self.only(label, found)
+    }
+
+    /// Everything with this label. At least one.
+    fn named(&self, label: &str) -> Result<Vec<usize>, ScreenProblem> {
+        let items = self.items.iter().enumerate();
+        let named = items.filter(|(_, item)| item.label == label && item.opacity > 0);
+        let named: Vec<usize> = named.map(|(index, _)| index).collect();
+        if label.is_empty() || named.is_empty() {
+            return Err(ScreenProblem::NoLabel {
                 label: label.into(),
                 there_are: self.labels(),
-            }),
+            });
+        }
+        Ok(named)
+    }
+
+    /// The only one of these, where those that a finger can get at come first.
+    fn only(&self, label: &str, mut found: Vec<usize>) -> Result<usize, ScreenProblem> {
+        found.sort_unstable();
+        found.dedup();
+        if let [one] = found[..] {
+            return Ok(one);
+        }
+        let reachable = |index: &usize| self.reachable(*index);
+        if found.iter().any(reachable) {
+            found.retain(reachable);
+        }
+        match found[..] {
             [one] => Ok(one),
             _ => Err(ScreenProblem::Several {
                 label: label.into(),
@@ -130,22 +186,17 @@ impl<A> Frame<A> {
 
     /// What can be tapped now, maybe after scrolling.
     pub(crate) fn can_be_used(&self) -> Vec<usize> {
-        let can = |(index, item): &(usize, &Item<A>)| {
-            let reachable =
-                item.visible.is_some() || (item.in_list && item.area.w > 0 && item.area.h > 0);
-            item.reacts() && item.enabled && reachable && self.covered(*index).is_none()
-        };
-        let items = self.items.iter().enumerate().filter(can);
-        items.map(|(index, _)| index).collect()
+        let items = self.items.iter().enumerate();
+        let can =
+            items.filter(|(index, item)| item.reacts() && item.enabled && self.reachable(*index));
+        can.map(|(index, _)| index).collect()
     }
 
     /// The topmost element at this pixel that a finger can't go through.
     pub(crate) fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        self.items.iter().rposition(|item| {
-            item.opacity > 0
-                && (item.fill.is_some() || item.reacts())
-                && item.visible.is_some_and(|visible| visible.has(x, y))
-        })
+        self.items
+            .iter()
+            .rposition(|item| item.stops() && item.visible.is_some_and(|visible| visible.has(x, y)))
     }
 
     /// The element itself or the nearest around it that can be tapped.
@@ -159,28 +210,37 @@ impl<A> Frame<A> {
         core::iter::successors(Some(index), |index| self.items.get(*index)?.parent)
     }
 
-    /// What lies on top of it, where a tap on it would go.
-    pub(crate) fn covered(&self, index: usize) -> Option<usize> {
-        let item = self.items.get(index)?;
-        let (x, y) = item.visible?.middle();
-        self.hit(x, y).filter(|hit| {
-            // Something inside it can want the tap for itself.
-            let inner = item.reacts() && self.reacting(*hit) != Some(index);
-            *hit >= item.end || (*hit > index && inner)
-        })
-    }
-
     /// Whether something is drawn for it alone.
     pub(crate) fn is_drawn(item: &Item<A>) -> bool {
         let something = item.fill.is_some() || item.border.is_some() || item.text.is_some();
         something && item.opacity > 0
     }
 
-    /// The field that is ready to be typed into.
-    pub(crate) fn field(&self) -> Option<&Item<A>> {
-        self.items
-            .iter()
-            .find(|item| item.focused && matches!(item.reacts, Reacts::Field { .. }))
+    /// What has the focus. Maybe it is covered, and gets no keys.
+    pub(crate) fn focus(&self) -> Option<usize> {
+        self.items.iter().position(|item| item.focused)
+    }
+
+    /// What keys go to.
+    pub(crate) fn ready(&self) -> Option<usize> {
+        self.focus().filter(|index| self.takes_keys(*index))
+    }
+
+    /// Why no tap or key gets to this one, in this view.
+    pub(crate) fn why_not(&self, index: usize, view: &View) -> ScreenProblem {
+        let cover = self.over_middle(index, view);
+        let cover = cover.and_then(|cover| self.items.get(cover));
+        let label = self.items.get(index).map(|item| item.label.clone());
+        match (cover, label) {
+            (Some(cover), Some(label)) => ScreenProblem::Covered {
+                label,
+                by: cover.called(),
+            },
+            _ => ScreenProblem::Outside {
+                width: self.screen.wide().unsigned_abs(),
+                height: self.screen.high().unsigned_abs(),
+            },
+        }
     }
 }
 

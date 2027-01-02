@@ -221,6 +221,7 @@ dependencies = [
  "device-api",
  "libfuzzer-sys",
  "serde_json",
+ "ui",
  "wire",
  "world",
 ]

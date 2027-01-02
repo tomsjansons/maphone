@@ -43,6 +43,34 @@ impl Area {
         (w > 0 && h > 0).then_some(Self { x, y, w, h })
     }
 
+    /// The same, moved down.
+    pub fn lower(self, by: i32) -> Self {
+        let y = self.y.saturating_add(by);
+        Self { y, ..self }
+    }
+
+    /// How many pixels it has.
+    pub fn size(self) -> i64 {
+        i64::from(self.w) * i64::from(self.h)
+    }
+
+    /// What is left of it without `hole`: above, below, left and right of it.
+    pub fn around(self, hole: Self) -> impl Iterator<Item = Self> {
+        let whole = |x: i32, y: i32, right: i32, bottom: i32| {
+            Self::new(x, y, right.saturating_sub(x), bottom.saturating_sub(y))
+        };
+        let parts = match self.meet(hole) {
+            None => [self, Self::default(), Self::default(), Self::default()],
+            Some(hole) => [
+                whole(self.x, self.y, self.right(), hole.y),
+                whole(self.x, hole.bottom(), self.right(), self.bottom()),
+                whole(self.x, hole.y, hole.x, hole.bottom()),
+                whole(hole.right(), hole.y, self.right(), hole.bottom()),
+            ],
+        };
+        parts.into_iter().filter(|part| part.size() > 0)
+    }
+
     pub fn holds(self, other: Self) -> bool {
         self.x <= other.x
             && self.y <= other.y

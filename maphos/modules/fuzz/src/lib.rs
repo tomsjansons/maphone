@@ -35,6 +35,11 @@ pub const TARGETS: &[Target] = &[
         run: world::fuzz,
         short_runs: 10_000,
     },
+    Target {
+        name: "ui",
+        run: ui::fuzz,
+        short_runs: 300,
+    },
 ];
 
 /// Small targets that the tests of this module use. Never part of a round.
