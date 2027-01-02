@@ -34,11 +34,11 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 19 | Vibrator strength | done, 3.0 V like Android |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
 | 21 | A terminal and keyboard on the screen | hold: maphOS would replace it, see [its task 10](../roadmap/10-on-the-a30.md) |
-| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | written and tested, waits for review: see [device.md](device.md#alpine) |
-| 23 | No way back into Android by accident: our system in `boot` too | after 22 |
+| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | done: Alpine 3.25.1, see [new-kernel.md](new-kernel.md) |
+| 23 | No way back into Android by accident: our system in `boot` too | next |
 | 24 | Battery: "full" shows about 84%. Charging ends below 200 mA at 4.18 V, and the scale goes to 4.2 V at rest | small, any time |
-| 25 | Bluetooth, GPS and FM radio, on the same chip as Wi-Fi | next |
-| 26 | No restarting for ever: skip `storage start` when the last start ended in a crash | the same. See [device.md](device.md#after-a-crash) |
+| 25 | Bluetooth, GPS and FM radio, on the same chip as Wi-Fi | working: Bluetooth runs on the phone. GPS is on hold, it needs MediaTek's closed program |
+| 26 | No restarting for ever when the storage or Alpine crashes the phone | done |
 | 27 | Our other programs built with Zig: do those that run for long keep growing, as `wpa_supplicant` did? | small, any time |
 
 ## Rules
