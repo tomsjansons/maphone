@@ -91,9 +91,10 @@ for f in aes arc4 asn cmac coding des3 dh ecc error hash hmac kdf logging md4 md
 	 pkcs7 pwdbased random sha sha256 sha512 signature sp_int wc_encrypt wc_port wolfmath; do
 	echo "$f"
 done | xargs -P "$(nproc)" -I{} $cc $wolfflags -c -o obj/{}.o $wolf/wolfcrypt/src/{}.c
+$cc -Wall -Wextra -c -o obj/one_heap.o ../../src/one_heap.c
 mkdir -p nl/lib
 rm -f nl/lib/libwolfssl.a
-zig ar rcs nl/lib/libwolfssl.a obj/*.o
+zig ar rcs nl/lib/libwolfssl.a $(ls obj/*.o | grep -v one_heap)
 
 cat >$wpa/wpa_supplicant/.config <<'END'
 CONFIG_DRIVER_NL80211=y
@@ -113,7 +114,7 @@ END
 cd $wpa/wpa_supplicant
 # In the environment, not as arguments: the makefile adds to them.
 export CFLAGS="-MMD -w $wolfflags -I../src -I../src/utils -I$work/nl/usr/include/libnl3"
-export LDFLAGS="-static -s -Wl,--gc-sections -L$work/nl/lib -L$work/nl/usr/lib"
+export LDFLAGS="$work/obj/one_heap.o -static -s -Wl,--gc-sections -L$work/nl/lib -L$work/nl/usr/lib"
 build() { # PROGRAMS
 	make -s -j"$(nproc)" CC="$cc" PKG_CONFIG=false "$@" >../make.log 2>&1 ||
 		{ grep -m20 -i 'error\|undefined' ../make.log; exit 1; }

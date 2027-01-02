@@ -922,3 +922,11 @@ First time on the phone, in the user's network with the user's permission. The c
   looks like that. Fixed, and a normal test now.
 - The RAM disk isn't made by `build_kernel.sh`. The first images of the day had an old one, so the measurements ran
   with the `wifi` command from before the last point about `/tmp`. The finished image was built and checked again after it.
+- **An hour of scans** while connected: 861, none of them empty, no ping lost, 43 downloads worked.
+- **Found in that hour:** `wpa_supplicant` grew by 8 KB with every scan, to 7.6 MB, though it always used the same 44 KB itself. The
+  C library of Zig 0.17 leaves freed memory behind on a phone with four cores. Fixed with `src/one_heap.c`: 1.1 MB after
+  32 scans, as at the start. The hour itself wasn't repeated with it.
+- **After the final review:** two locks of the Wi-Fi driver were touched after their memory was freed, only in `DEBUG=1`
+  kernels. Found by reading. Unbinding and binding worked four times before and after the fix, and the kernel's check
+  for freed memory said nothing either time, so that test doesn't prove the fix.
+- The check from the laptop asks UDP 67 too now. That part was tried by itself: refused over Wi-Fi.

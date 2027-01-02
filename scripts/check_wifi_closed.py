@@ -22,7 +22,7 @@ import sys
 import time
 
 CABLE_PHONE, CABLE_LAPTOP = "10.213.77.1", "10.213.77.2"
-OPEN, LOGIN = 9999, 23
+OPEN, LOGIN, DHCP = 9999, 23, 67
 ETH_P_IP = 0x0800
 
 
@@ -90,6 +90,24 @@ async def open_ports(address):
     return sorted(found), len(silent)
 
 
+def udp_state(address, port):
+    """A port where nothing listens is refused at once. One more try each second, as a packet can get
+    lost and Linux refuses only about once a second."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.settimeout(1.5)
+        probe.connect((address, port))
+        for _ in range(5):
+            try:
+                probe.send(b"?")
+                probe.recv(1)
+                return "answers"
+            except ConnectionRefusedError:
+                return "refused"
+            except TimeoutError:
+                pass
+    return "silent"
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -138,6 +156,7 @@ def main():
             check(f"{what} at the cable's address, through the Wi-Fi, {who}",
                   answer(links, wifi, mac, sender, CABLE_PHONE, port), "no answer")
 
+    check("the cable's address server (UDP 67), on the Wi-Fi address", udp_state(address, DHCP), "refused")
     found, silent = asyncio.run(open_ports(address))
     check("open ports of all 65535 on the Wi-Fi address", found, [OPEN])
     check("ports that didn't answer", silent, 0)

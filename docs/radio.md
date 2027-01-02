@@ -30,8 +30,8 @@ changes.
 **The calibration after it:** the radio measures itself, command `01 14 01 00 01`. We expected the 6 bytes of the stock
 source. This phone sends 630: the same type, a length that is right, status 0, the expected 1, and then a block of
 results. Stock takes only the first 6 bytes, and `wmt_core_init_script` in the phone's `wmt_drv.ko` compares every
-answer except this kind: "do not care this EVT", says the source. Our driver takes all of it, checks type, length,
-status and the 1, and ignores the results. They belong to this phone, so they are nowhere in the repository or the log.
+answer except this kind: "do not care this EVT", says the source. Our driver receives all of it, keeps the first
+32 bytes and the length, checks type, length, status and the 1, and ignores the results. They belong to this phone, so they are nowhere in the repository or the log.
 
 Until then the supply is on at 3.6 V in its low power mode, for about 0.6 seconds. Stock
 does the same, from its start until the first time it reads the fuse.
@@ -43,7 +43,7 @@ does the same, from its start until the first time it reads the fuse.
 - `drivers/net/wireless/mediatek/mt6580/`, the Wi-Fi driver: `hif.c` has the registers and loads the
   firmware, `mac.c` scans, joins and moves frames.
 - `kernel/parts/radio.dtsi`, and the part `radio` in the build command.
-- `scripts/build_wpa.sh`: builds `wpa_supplicant`, which does the login. `rootfs/bin/wifi` is the command
+- `scripts/build_wpa.sh`: builds `wpa_supplicant`, which does the login, with `src/one_heap.c`, which keeps it from growing. `rootfs/bin/wifi` is the command
   that uses it. See [using Wi-Fi](#using-wi-fi).
 - `scripts/extract_wifi.py`: gets the firmware and this phone's calibration from the backup.
   It refuses a calibration with a wrong checksum, version or range. This phone's passes.
@@ -124,7 +124,7 @@ sudo python3 -I scripts/check_wifi_closed.py ADDRESS
 kill $!
 ```
 
-It should print eleven lines: ten with `ok`, then `OK: nothing but the test's own server can be reached`.
+It should print twelve lines: eleven with `ok`, then `OK: nothing but the test's own server can be reached`.
 
 - **UDP 67** hands out the laptop's address on the cable. It shows as `0.0.0.0`, but only listens on `usb0`: a packet to
   it over Wi-Fi is refused (tried).
@@ -134,10 +134,14 @@ It should print eleven lines: ten with `ok`, then `OK: nothing but the test's ow
   address doesn't belong in the Wi-Fi (`rp_filter`), so `no answer`.
 - **Next four:** login and server at `10.213.77.1`, asked through the Wi-Fi, with the laptop's own
   address and with its cable address as sender. All must say `no answer`.
+- **UDP 67:** `refused`. That server is for the cable only, see above. If it were reachable, it would be `silent` or `answers`.
 - **Last two:** of all 65535 ports on the Wi-Fi address only 9999 is open, and every port answered. Silent ports
   can also come from a bad connection, so then run it again.
 
-**Passed on the phone on 2027-01-02:** all ten, in 26 seconds. Only 9999 was open, and no port was silent. Run it again after
+**Passed on the phone on 2027-01-02:** ten lines, in 26 seconds. Only 9999 was open, and no port was silent. The line for
+UDP 67 came later and was tried by itself. That image had an older RAM disk than the finished one: `wifi` didn't yet
+keep the small files of `wpa_cli` in its own folder, and `autosleep` didn't know zeros in front of a count. Nothing
+about addresses, routes, the packet rule or the login differed. Run it again after
 changes to addresses, routes, the packet rule or the login.
 
 ## What was measured
@@ -152,6 +156,7 @@ On 2027-01-02, on the phone, in a home network with WPA2 on channel 11, about -5
 | Connected again after the firmware crashed | 7 s. After several crashes it waits longer each time: 1, 2, 4 s and so on, up to 4 minutes. 10 minutes without one end that |
 | Download of 10 MB | 31 to 39 Mbit/s. Three had the right checksum |
 | Ping to the router | 4.5 ms, none of 20 lost |
+| An hour of scans, one every 4 seconds, while connected | 861 scans with 6 or 7 networks each, never none. No ping lost, 43 downloads of 10 MB worked. 42 °C |
 | Packets sent while connected and idle | None in 40 s, so the phone can go to sleep |
 
 **Current**, compared with Wi-Fi off, measured as in [Power](device.md#power):
@@ -167,6 +172,7 @@ On 2027-01-02, on the phone, in a home network with WPA2 on channel 11, about -5
   others, `09` and `0a`, don't disturb Wi-Fi.
 - **Beacons** reach Linux for about 4 seconds after connecting, then the firmware keeps them. It is told the
   rhythm and mode 2, "wakes up fast".
+- **Memory:** `wpa_supplicant` takes 1.1 MB and stays there. In the hour it still grew to 7.6 MB, see `src/one_heap.c`.
 - **No "disabling" lines** for `vcn18`, `vcn28` or `vcn33` after the start.
 - **Found on the phone:** mac80211 refuses a driver without `set_rts_threshold`, even if the firmware picks the
   speeds, and cfg80211 refuses a list of combinations that allows one interface only. Binding the driver a second time

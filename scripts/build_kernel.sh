@@ -9,7 +9,7 @@
 # FINAL=1 for an image that also runs without a laptop,
 # DEBUG=1 for a kernel that complains about mistakes in drivers, for tests only,
 # COLD_USB=1 to start with USB as if there was no cable, for a test,
-# NAME for the output (default: phone), SOURCE for the kernel tree (default:
+# NAME for the output (default: phone, or phone-debug), SOURCE for the kernel tree (default:
 # build/linux, made by scripts/setup_kernel.sh).
 # Result: build/k/out-KIND/ and build/k/NAME.img
 set -eu
@@ -66,7 +66,7 @@ docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/
 ' >"$log" 2>&1 || { tail -20 "$log"; echo "FAILED, see $log"; exit 1; }
 grep -E "not set:|warning|zImage" "$log" || true
 if [ "$kind" = phone ]; then
-	python3 -I - "$out" "${NAME:-phone}" "$*" <<'PY'
+	python3 -I - "$out" "${NAME:-phone${DEBUG:+-debug}}" "$*" <<'PY'
 import sys
 sys.path.insert(0, "scripts")
 sys.dont_write_bytecode = True

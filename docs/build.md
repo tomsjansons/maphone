@@ -79,7 +79,8 @@ phone's storage is read only. Leave out
 reaches it. The other settings are at the top of `scripts/build_kernel.sh`.
 
 `DEBUG=1` makes a kernel that complains about mistakes in drivers: `WARN_ON()` is silent in the normal one, locks taken
-in a dangerous order are found, and `/sys/kernel/debug` exists. It is larger and slower. Use it while writing a
+in a dangerous order and memory used after it was freed are found, and `/sys/kernel/debug` exists. It is larger and slower. The
+result is `build/k/phone-debug.img` if `NAME` isn't given. Use it while writing a
 driver, and the normal one to measure current or speed.
 
 To try the kernel without the phone:
