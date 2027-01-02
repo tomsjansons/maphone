@@ -30,7 +30,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Alarm | Works while running. Switching the phone on with it not tried |
 | Coming back after a crash | Works: a watchdog restart returns to our system instead of Android, see [device.md](device.md#getting-into-each-mode) |
 | After a crash of the kernel | Restarts by itself into our system, 22 seconds. Synced files stay. What was just starting when it crashed is left out of the next start, so it doesn't restart for ever. Only a crash before `/init` runs still does that; then only the laptop gets in, with `scripts/try_kernel.py`. See [device.md](device.md#after-a-crash) |
-| Alpine Linux beside our system | @@ALPINE@@ |
+| Alpine Linux beside our system | Works: version 3.25.1 on `userdata`, with `apk`. Installed from the laptop in 6.4 s. Our own system stays in charge, and its shell comes up when Alpine is missing, broken or crashes. Runs 5.5 s after the kernel starts; our shell after 2.0 s, before all this 1.6 s. See [device.md](device.md#alpine) |
 | Sandboxes and limits, for maphOS | Work: Landlock, seccomp filters, control groups for processor, memory, processes and storage, namespaces. Shown on the phone with `src/sandbox_test.c`. Costs: [below](#what-the-options-for-alpine-and-maphos-cost) |
 | Stopping when too hot | Works: powers off at 100 °C, like Android. With USB plugged in it restarts instead. Real power off without USB not tried |
 | Restart by hardware when too hot | Works: at 117 °C, like Android, also while all four cores hang. On from 0.7 seconds after the kernel starts. Doesn't help if the sensors stand still at a low value. See [device.md](device.md#restart-by-hardware) |
@@ -51,6 +51,19 @@ To build and start it, see [build.md](build.md).
 bootloader start `recovery`. To get Android back, from fastboot:
 `fastboot flash para backup/a30/full/para.bin`. Android then restores its own
 `recovery`.
+
+## What the options for Alpine and maphOS cost
+All in `kernel/alpine.config`. Each group added by itself to the kernel from before, which was 2,558,952 bytes:
+
+@@COST@@
+
+- **The image:** 5.59 MB of the 16 MB in `recovery`, against 5.44 MB before.
+- **Memory on the phone:** the kernel keeps 2.1 MB more for itself (`MemTotal`). With Alpine running and nothing in it, 29.0 MB are in
+  use, against 22.9 MB before. That is 8 MB of 2 GB altogether.
+- **They work, shown on the phone** with `src/sandbox_test.c`: Landlock (version 12) and a seccomp filter refuse what they should, a
+  program over its limit of 32 MB ends and nothing else does, a fifth of a core stays a fifth, the eleventh process is refused, and
+  a program in namespaces of its own sees only itself. Writing held to 1 MB/s takes 4.0 s for 4 MB, against
+  0.3 s without. That one needed a fix in Linux, see the patch "blk-throttle".
 
 # The plan it came from
 

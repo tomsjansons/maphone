@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maphone <maphone@localhost>
+Date: Sat, 2 Jan 2027 17:44:19 +0200
+Subject: [PATCH] blk-throttle: don't crash at the first limit after the start
+ on 32 bit
+
+A group that never had a slice has slice_start and slice_end 0. When a child passes its
+first bio up, the group gets a new slice "with credit": slice_end is set from jiffies, but
+slice_start only if the child's start is later than the old one. Jiffies start 5 minutes
+before they wrap. On 32 bit 0 is later than that, so slice_start stays 0, slice_end is before
+it, and the BUG_ON() in throtl_trim_slice() ends the kernel:
+
+  throtl_trim_slice from tg_dispatch_one_bio+0x8c/0xd0
+  tg_dispatch_one_bio from throtl_pending_timer_fn+0xa4/0x168
+
+Seen with io.max in a cgroup, within 5 minutes of the start. Take the old start only if it
+lies between the child's start and now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ block/blk-throttle.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/block/blk-throttle.c b/block/blk-throttle.c
+index c5e2655..734d95d 100644
+--- a/block/blk-throttle.c
++++ b/block/blk-throttle.c
+@@ -516,9 +516,10 @@ static inline void throtl_start_new_slice_with_credit(struct throtl_grp *tg,
+ 	 * Previous slice has expired. We must have trimmed it after last
+ 	 * bio dispatch. That means since start of last slice, we never used
+ 	 * that bandwidth. Do try to make use of that bandwidth while giving
+-	 * credit.
++	 * credit. A group that never had a slice has 0 here, which is in the
++	 * future until jiffies wrap, 5 minutes after the start on 32 bit.
+ 	 */
+-	if (time_after(start, tg->slice_start[rw]))
++	if (!time_in_range(tg->slice_start[rw], start, jiffies))
+ 		tg->slice_start[rw] = start;
+ 
+ 	tg->slice_end[rw] = jiffies + DFL_THROTL_SLICE;

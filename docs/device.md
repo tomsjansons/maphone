@@ -923,8 +923,8 @@ It was the newest stable one, and its branch gets fixes until 2028-11-01.
 The phone restarts by itself, and looks how far the last start had got. What crashed it isn't tried twice in a row, so
 it never restarts for ever. The rules are in [startup's README](../rootfs/lib/startup/README.md).
 
-- Left out is only what was just starting. A crash later costs nothing, unless it happens three times in a row within 5
-  minutes of a start.
+- Left out is what was just starting. If it crashes again without Alpine, the storage is left out too. A crash later costs
+  nothing, unless it happens three times in a row within 5 minutes of a start. So: four crashes in a row at most, then a shell.
 - It says so at login, in `startup`, `storage` and `dmesg`, and with three short buzzes.
 - The next start is normal again. `startup start` brings everything back at once.
 - This can't help if the kernel crashes before `/init` runs.

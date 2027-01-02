@@ -478,6 +478,24 @@ def test_sleep():
     return f"{commands} commands, {writes} writes"
 
 
+def test_limit():
+    """A control group's limit on writing. Within 5 minutes of the start it crashed Linux 7.4, see
+    kernel/patches, "blk-throttle"."""
+    format_card(DIR / "limit.card")
+    phone = Phone("limit", "on")
+    phone.ok("until grep -q ready /tmp/storage; do sleep 1; done; cat /proc/uptime; cd /sys/fs/cgroup; "
+             "[ -e cgroup.procs ] || mount -t cgroup2 cgroup2 .; cd /sys/fs/cgroup; echo +io >cgroup.subtree_control; mkdir limit; "
+             "echo $(cat /sys/block/mmcblk0/dev) wbps=524288 >limit/io.max")
+    write = "dd if=/dev/zero of=/root/io bs=64k count=48 oflag=direct 2>&1"
+    took = float(re.search(r"copied, ([0-9.]+) s", phone.ok(f"(echo 0 >limit/cgroup.procs; {write})"))[1])
+    assert 5 < took < 20, f"3 MB at half a MB a second took {took} s"
+    assert float(phone.ok("cut -d' ' -f1 /proc/uptime")) < 250, "too late to see the crash"
+    phone.ok("rmdir limit; rm /root/io")
+    phone.kill()
+    commands, writes, _ = phone.check()
+    return f"3 MB in {took:.1f} s"
+
+
 def test_fill():
     """The program that fills all of userdata on the phone, here only both ends of it."""
     phone = Phone("fill", "on")
@@ -509,6 +527,7 @@ def test_hash():
     phone = Phone("hash", "on")
     h.SKIP = {name for name, size in SIZES.items() if size > 7000 and name != "nvram"}  # the emulator is slow
     h.HASHES, h.BACKUP, h.phone = DIR / "hashes", DIR / "no-backup", lambda command: phone.ok(command, 120)
+    h.check_battery = lambda least: None  # the emulator has none
     h.print = lambda text: phone.log.write(f"{text}\n".encode())  # only what this module prints
 
     def run(*args):

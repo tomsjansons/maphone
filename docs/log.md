@@ -944,4 +944,32 @@ Items 22 and 26. Alpine 3.25.1 in a folder on `userdata`, beside our system in R
   compares in UTF-8 unless told otherwise. Both are normal tests now.
 - **Found in the emulator:** the way into Alpine moved its caller into Alpine's control group too. A stop script that ignores the
   signal to end could have held up a shutdown. `startup start` by hand, soon after the start, did everything a second time.
-- **On the phone:**
+- **Found in the emulator, on a busy laptop:** a crash that comes a second after mounting was blamed on Alpine, as that was starting by
+  then. The next start left out Alpine and crashed again, the one after was a normal one: for ever. Now a crash without Alpine
+  leaves out the storage too, and a check of all orders of crashes says four in a row at most.
+- **The worst cases, on the phone, each from a normal state, and nobody touched anything:**
+
+  | What | What happened |
+  |---|---|
+  | Crash at each mount | 1 crash, then a shell without storage, 37 s after the restart. Twice |
+  | Crash 4 s after each mount | 2 crashes, then a shell without storage, 66 s after the restart |
+  | Crash at each start of Alpine | 1 crash, then storage and shell without Alpine |
+  | A hang while Alpine starts, made by stopping what feeds the watchdog | The watchdog ended it after 36 s, then the same |
+  | Alpine's libraries gone; Alpine gone | Storage and our shell, also for the login over the cable |
+
+- **The watchdog during `apk add`**, 5 times in a loop of installing and removing four packages: files all right each time, nothing for
+  `apk fix` to repair, packages install afterwards.
+- **Sleep:** 12 s, with a program in Alpine that counts the seconds. It went on afterwards.
+- **Wi-Fi in Alpine:** `apk` straight over Wi-Fi, 3.5 s for `htop`. `wifi` works inside too.
+- **The login stays in memory:** name and password are in no file under `/data` and `/etc`, not in the kernel's log and in no command
+  line. The same for a made-up login given to `wifi join` inside Alpine. The search found a marker that was put there for it.
+- **Still only the cable's login listens**, seen with `netstat` on the phone and from the Wi-Fi side in the emulator.
+- **A crash in Linux itself, found on the phone:** the first limit on a group's writing (`io.max`) ended the kernel, if set within 5 minutes
+  of a start. Linux counts time from 5 minutes below zero, and on 32 bit a group that was never used looks as if it began in
+  the future. Fixed in `block/blk-throttle.c`, with a test in the emulator. On the phone 1 MB/s holds now, 20 seconds after a start. Worth
+  reporting to Linux; that hasn't been done.
+- **`test_storage_emulator.py hash` was broken** since it asks for the battery first, which the emulator lacks. Mended.
+- **Emulator tests need a free laptop:** six of them ran out of time or lost track while kernels were built beside them. All passed
+  when repeated without that.
+- **Not tried:** the button that leaves out Alpine, a real power cut, and what a long press on Power gives as the restart's reason.
+  They need hands, see [drivers.md](drivers.md#waiting-for-the-user).
