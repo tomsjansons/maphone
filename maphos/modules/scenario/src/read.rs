@@ -1,6 +1,8 @@
 //! Text to commands. Errors are meant for somebody who can't ask back, such as a coding agent.
 use crate::closest::meant;
-use crate::command::{Act, Aim, Command, DEFAULT_WAIT, FAULTS, KINDS, Line, REQUESTS, Window};
+use crate::command::{
+    Act, Command, DEFAULT_WAIT, Deed, FAULTS, KEYS, KINDS, Line, PROGRAMS, REQUESTS, Window,
+};
 use crate::expect::{COMPARISONS, Check, Comparison, Expect, LENGTHS, PAINTS, Shade, WORDS};
 use crate::find::Named;
 use crate::guide::{FIELDS, GUIDE, Usage, WHAT};
@@ -11,7 +13,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use device_api::{Device, MAX_TEXT, Network, Percent};
-use sim_api::{Color, Coverage, Fault, FaultOn, OtherSide, Role, SetClock, Who, WorldCommand};
+use sim_api::{
+    Color, Coverage, Fault, FaultOn, OtherSide, Role, SetClock, Target, Who, WorldCommand,
+};
 
 /// Something that can't be understood.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,7 +266,15 @@ fn command(words: &[Word], shell: bool) -> Result<Command, Problem> {
 }
 
 /// The commands for a screen, and so for both of them.
-const SCREEN: [&str; 6] = ["tree", "screenshot", "tap", "type", "expect", "wait"];
+const SCREEN: [&str; 7] = [
+    "tree",
+    "screenshot",
+    "tap",
+    "type",
+    "press",
+    "expect",
+    "wait",
+];
 
 const ON_OFF: [(&str, bool); 2] = [("on", true), ("off", false)];
 
@@ -336,6 +348,16 @@ fn other(begins: &str, rest: &mut Rest<'_>, words: &[Word]) -> Result<Command, W
         }
         "situation" => WorldCommand::Situation,
         "log" => return Ok(Command::Log),
+        "kill" => {
+            return Ok(Command::Program(
+                Deed::Kill,
+                rest.one_of("the program", &PROGRAMS)?,
+            ));
+        }
+        "restart" => {
+            let program = rest.one_of("the program", &PROGRAMS)?;
+            return Ok(Command::Program(Deed::Restart, program));
+        }
         _ => {
             let Some(first) = words.first() else {
                 return Err(String::from("there is no command").into());
@@ -357,7 +379,7 @@ fn belongs_to_sim(word: &Word) -> Option<String> {
         "stop" | "exit" | "quit" | "end" => Some(format!(
             "{text} is no command of a scenario. It ends by itself after its last line"
         )),
-        "start" | "record" | "shell" | "help" => Some(format!(
+        "start" | "reset" | "play" | "record" | "shell" | "help" => Some(format!(
             "{text} is no command of a scenario, only of the program sim"
         )),
         "sim" => Some("here a command is written without sim in front".into()),
@@ -403,6 +425,11 @@ fn network(rest: &mut Rest<'_>) -> Result<Coverage, Wrong> {
 
 fn time(rest: &mut Rest<'_>) -> Result<WorldCommand, Wrong> {
     let first = rest.any("the time")?;
+    if first == "skip" {
+        let by = rest.any("the length of time")?;
+        let by = read_span(by.strip_prefix('+').unwrap_or(by))?;
+        return Ok(WorldCommand::TimeSkip { by });
+    }
     if let Some(span) = first.strip_prefix('+') {
         return Ok(WorldCommand::TimeBy {
             by: read_span(span)?,
@@ -484,14 +511,16 @@ fn act(begins: &str, rest: &mut Rest<'_>) -> Result<Act, Wrong> {
                 )
                 .into());
             }
-            Act::Tap(Aim::At(Named {
-                role,
-                label: word.into(),
-            }))
+            let label = word.into();
+            Act::Tap(match role {
+                Some(role) => Target::WithRole { role, label },
+                None => Target::Label(label),
+            })
         }
         "type" => Act::Type {
             text: rest.text("the text")?.into(),
         },
+        "press" => Act::Press(rest.one_of("the key", &KEYS)?),
         "expect" => Act::Expect(expect(rest, false)?),
         _ => {
             let what = expect(rest, true)?;
@@ -505,9 +534,9 @@ fn act(begins: &str, rest: &mut Rest<'_>) -> Result<Act, Wrong> {
     })
 }
 
-fn position(word: &Word) -> Option<Aim> {
+fn position(word: &Word) -> Option<Target> {
     let (x, y) = word.text.split_once(',').filter(|_| !word.quoted)?;
-    Some(Aim::Position {
+    Some(Target::At {
         x: x.parse().ok()?,
         y: y.parse().ok()?,
     })

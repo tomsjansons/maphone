@@ -6,6 +6,8 @@ use crate::layout::Item;
 use crate::reach::View;
 use crate::text::FONT;
 use crate::theme::Tone;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 use sim_api::{Border, Color, Node, Paint, Style, Tree};
 
@@ -39,8 +41,14 @@ impl<A> Frame<A> {
             height: self.screen.high().unsigned_abs(),
             scale: self.screen.percent(),
             on: self.screen.on,
+            theme: if style { self.theme() } else { BTreeMap::new() },
             root,
         }
+    }
+
+    fn theme(&self) -> BTreeMap<String, Color> {
+        let named = |tone: Tone| (tone.name().into(), self.screen.theme.color(tone));
+        Tone::ALL.into_iter().map(named).collect()
     }
 
     fn paint(&self, tone: Tone) -> Paint {
@@ -59,7 +67,8 @@ impl<A> Frame<A> {
             background: item.fill.map(|tone| self.paint(tone)),
             behind: seen.map(|area| {
                 let (x, y) = area.middle();
-                self.behind(index, x, y, &now)
+                let there = self.within(Area::pixel(x, y), &now);
+                self.behind(index, x, y, &now, &there)
             }),
             font: text.map(|_| FONT.into()),
             font_size: text.map(|text| text.size),
@@ -86,58 +95,64 @@ impl<A> Frame<A> {
     }
 
     /// What is drawn on top of it, apart from what is inside it.
-    pub(crate) fn on_top<'a>(&'a self, item: &'a Item<A>) -> impl Iterator<Item = usize> + 'a {
-        let later = self.items.iter().enumerate().skip(item.end);
-        later
-            .filter(|(_, other)| {
-                let both = item.visible.zip(other.visible);
-                Self::is_drawn(other) && both.is_some_and(|(one, other)| one.meet(other).is_some())
-            })
-            .map(|(index, _)| index)
-    }
-
-    /// Whether this pixel of it has something filled or a border on top, that isn't inside it.
-    pub(crate) fn hidden(&self, item: &Item<A>, x: i32, y: i32, view: &View) -> bool {
-        let mut later = self.items.iter().enumerate().skip(item.end);
-        later.any(|(index, other)| {
-            other.opacity > 0
-                && self.has(index, x, y, view)
-                && (other.fill.is_some()
-                    || other.border.is_some_and(|(width, _)| {
-                        let area = other.area.lower(self.lower(index, view));
-                        !in_shape(area.without([width; 4]), other.radius - width, x, y)
-                    }))
+    pub(crate) fn on_top(&self, item: &Item<A>) -> impl Iterator<Item = usize> + '_ {
+        let there = item.visible.map(|area| self.within(area, &View::default()));
+        let (there, end) = (there.unwrap_or_default().into_iter(), item.end);
+        there.map(|(index, _)| index).filter(move |index| {
+            *index >= end && self.items.get(*index).is_some_and(Self::is_drawn)
         })
     }
 
-    /// Whether this pixel belongs to the element, which can have round corners.
-    fn has(&self, index: usize, x: i32, y: i32, view: &View) -> bool {
-        self.seen(index, view).is_some_and(|seen| seen.has(x, y))
-            && self.items.get(index).is_some_and(|item| {
-                let area = item.area.lower(self.lower(index, view));
-                in_shape(area, item.radius, x, y)
+    /// Whether this pixel of it has something filled or a border on top, that isn't inside it. `there` is what
+    /// [`Frame::within`] finds around this pixel in this view.
+    pub(crate) fn hidden(
+        &self,
+        item: &Item<A>,
+        x: i32,
+        y: i32,
+        view: &View,
+        there: &[(usize, Area)],
+    ) -> bool {
+        there.iter().any(|(index, part)| {
+            let other = self.items.get(*index).filter(|_| *index >= item.end);
+            other.is_some_and(|other| {
+                let area = other.area.lower(self.lower(*index, view));
+                other.opacity > 0
+                    && part.has(x, y)
+                    && in_shape(area, other.radius, x, y)
+                    && (other.fill.is_some()
+                        || other.border.is_some_and(|(width, _)| {
+                            !in_shape(area.without([width; 4]), other.radius - width, x, y)
+                        }))
             })
+        })
     }
 
-    /// The colour of this pixel, before the text of this element and all that comes later is drawn.
-    pub(crate) fn behind(&self, index: usize, x: i32, y: i32, view: &View) -> Color {
+    /// The colour of this pixel, before the text of this element and all that comes later is drawn. `there` as in
+    /// [`Frame::hidden`].
+    pub(crate) fn behind(
+        &self,
+        index: usize,
+        x: i32,
+        y: i32,
+        view: &View,
+        there: &[(usize, Area)],
+    ) -> Color {
         let mut below = Color::rgb(0, 0, 0);
-        for (number, item) in self.items.iter().enumerate().take(index + 1) {
-            if !self.has(number, x, y, view) {
+        let before = there.iter().take_while(|(number, _)| *number <= index);
+        for (number, _) in before.filter(|(_, part)| part.has(x, y)) {
+            let Some(item) = self.items.get(*number) else {
+                continue;
+            };
+            let area = item.area.lower(self.lower(*number, view));
+            if !in_shape(area, item.radius, x, y) {
                 continue;
             }
             if let Some(tone) = item.fill {
                 below = blend(below, faded(self.screen.theme.color(tone), item.opacity));
             }
             if let Some((width, tone)) = item.border
-                && !in_shape(
-                    item.area
-                        .lower(self.lower(number, view))
-                        .without([width; 4]),
-                    item.radius - width,
-                    x,
-                    y,
-                )
+                && !in_shape(area.without([width; 4]), item.radius - width, x, y)
             {
                 below = blend(below, faded(self.screen.theme.color(tone), item.opacity));
             }

@@ -67,9 +67,9 @@ pub const GUIDE: &[Usage] = &[
     ),
     usage(
         "time",
-        "time +LENGTH, or time [YEAR-MONTH-DAY] HOUR:MINUTE[:SECOND] [ZONE]",
+        "time +LENGTH, or time skip LENGTH, or time [YEAR-MONTH-DAY] HOUR:MINUTE[:SECOND] [ZONE]",
         "time +1h30m",
-        "With + lets time pass, from one thing that is due to the next. Without, sets the clock, and no time passes",
+        "With + lets time pass, and the phone can answer each thing that is due. With skip in one go, as if it had slept. Without, sets the clock, and no time passes",
     ),
     usage(
         "device",
@@ -115,6 +115,12 @@ pub const GUIDE: &[Usage] = &[
         "Types into the field that is ready for it",
     ),
     usage(
+        "press",
+        "press power|enter|backspace|tab|back-tab|escape",
+        "press power",
+        "Presses the power button, or a key for what has the focus",
+    ),
+    usage(
         "expect",
         "expect WHAT",
         r#"expect "Answer" height >= 48"#,
@@ -126,10 +132,22 @@ pub const GUIDE: &[Usage] = &[
         r#"wait "Call ended" within 30s"#,
         "Lets time pass until it is so. Fails after 1 minute of made-up time, or after LENGTH",
     ),
+    usage(
+        "kill",
+        "kill world|phone|screen|controls",
+        "kill phone",
+        "Ends a program at once, and waits until the others have noticed",
+    ),
+    usage(
+        "restart",
+        "restart world|phone|screen|controls",
+        "restart phone",
+        "Starts a program again, and kills it first if it still runs. The world begins anew",
+    ),
     usage("log", "log", "log", "Shows what has happened so far"),
     usage(
         "controls",
-        "controls tree|screenshot|tap|type|expect|wait ...",
+        "controls tree|screenshot|tap|type|press|expect|wait ...",
         r#"controls tap "Anna calls""#,
         "The same, in the window with the controls instead of the phone",
     ),

@@ -1,4 +1,5 @@
 //! What can be asked of a screen, and what is on it.
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -8,7 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenCommand {
-    /// What is on it? Answered with [`ScreenDone::Tree`].
+    /// What is on it? Answered with [`ScreenDone::Tree`], or with [`ScreenProblem::TreeTooLong`] if that doesn't fit into a
+    /// line of 1 MiB. With the style that is so from about 2800 elements on, and without it from about 8000.
     Tree {
         /// Whether to fill in [`Node::style`].
         style: bool,
@@ -28,7 +30,9 @@ pub enum ScreenCommand {
         /// What.
         text: String,
     },
-    /// From now on, this connection gets a [`ScreenReport`] for each tap and each text. Answered with
+    /// Presses a key, or the power button. Answered with [`ScreenDone::Pressed`].
+    Press(Key),
+    /// From now on, this connection gets a [`ScreenReport`] for each tap, text and key. Answered with
     /// [`ScreenDone::Watching`].
     Watch,
 }
@@ -45,6 +49,8 @@ pub enum ScreenReport {
         /// What. Not what is in the field now.
         text: String,
     },
+    /// Somebody pressed a key that isn't text, or the power button.
+    Pressed(Key),
 }
 
 impl From<ScreenReport> for ScreenCommand {
@@ -52,6 +58,49 @@ impl From<ScreenReport> for ScreenCommand {
         match report {
             ScreenReport::Tapped(target) => Self::Tap(target),
             ScreenReport::Typed { text } => Self::Type { text },
+            ScreenReport::Pressed(key) => Self::Press(key),
+        }
+    }
+}
+
+/// A key that isn't text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Key {
+    /// The power button. Turns the phone off, and is the only way to turn it on. The controls have none.
+    Power,
+    /// Taps the button that has the focus, or sends off what is in the field.
+    Enter,
+    /// Takes away the last letter in the field.
+    Backspace,
+    /// The focus goes to the next thing that can be tapped.
+    Tab,
+    /// The focus goes to the one before.
+    BackTab,
+    /// Nothing has the focus any more.
+    Escape,
+}
+
+impl Key {
+    /// All there are.
+    pub const ALL: [Self; 6] = [
+        Self::Power,
+        Self::Enter,
+        Self::Backspace,
+        Self::Tab,
+        Self::BackTab,
+        Self::Escape,
+    ];
+
+    /// As it is written for people.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Power => "power",
+            Self::Enter => "enter",
+            Self::Backspace => "backspace",
+            Self::Tab => "tab",
+            Self::BackTab => "back tab",
+            Self::Escape => "escape",
         }
     }
 }
@@ -63,6 +112,13 @@ pub enum Target {
     /// The element with precisely this label, in its middle or where nothing lies on top of it. There must be exactly
     /// one that can be tapped.
     Label(String),
+    /// The same, but only what has this role counts. A text inside a button has one of its own.
+    WithRole {
+        /// What it is.
+        role: Role,
+        /// Its whole label.
+        label: String,
+    },
     /// At a position in pixels, from the top left.
     At {
         /// To the right.
@@ -98,6 +154,13 @@ pub enum ScreenDone {
         into: String,
         /// What is in it now.
         value: String,
+    },
+    /// A key was pressed.
+    Pressed {
+        /// Which.
+        key: Key,
+        /// The label of what it went to: what had the focus, or after `tab` what has it now. `None` if that is nothing.
+        on: Option<String>,
     },
     /// Reports come from now on.
     Watching,
@@ -178,6 +241,18 @@ pub enum ScreenProblem {
     },
     /// No field is ready to be typed into.
     NoField,
+    /// There is no power button here.
+    NoPowerButton,
+    /// The screen isn't lit, so there is nothing to tap or to type into.
+    Off,
+    /// The screen shows only that it has no connection to the other program. So there is nothing to tap, to type into or to
+    /// turn off.
+    NoConnection,
+    /// The tree doesn't fit into a line of 1 MiB.
+    TreeTooLong {
+        /// Whether it was asked for with the style. Without it is far shorter.
+        style: bool,
+    },
     /// The picture could not be written.
     Write {
         /// The file.
@@ -199,6 +274,10 @@ pub struct Tree {
     pub scale: u16,
     /// Whether it is lit. If not, it is black, and `root` has no children.
     pub on: bool,
+    /// The colours of the theme by their names, such as `accept`. Only if the style was asked for. So a test that names a
+    /// colour that isn't there can say so.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub theme: BTreeMap<String, Color>,
     /// Everything. Not deeper than [`Tree::MAX_DEPTH`].
     pub root: Node,
 }
@@ -452,6 +531,13 @@ impl fmt::Display for ScreenDone {
                 write!(f, "tapped at {x},{y}, where nothing can be tapped")
             }
             Self::Typed { into, value } => write!(f, "\"{into}\" holds \"{value}\" now"),
+            Self::Pressed { key, on: Some(on) } => write!(f, "pressed {} on \"{on}\"", key.name()),
+            Self::Pressed {
+                key: Key::Power, ..
+            } => f.write_str("pressed power"),
+            Self::Pressed { key, on: None } => {
+                write!(f, "pressed {}, and nothing has the focus", key.name())
+            }
             Self::Watching => f.write_str("watching"),
         }
     }
@@ -537,6 +623,16 @@ impl fmt::Display for ScreenProblem {
                 write!(f, "that is outside the screen, which is {width}x{height}")
             }
             Self::NoField => f.write_str("no field is ready to be typed into"),
+            Self::NoPowerButton => f.write_str("there is no power button here"),
+            Self::Off => f.write_str("the screen is off"),
+            Self::NoConnection => f.write_str("the screen has no connection"),
+            Self::TreeTooLong { style: true } => f.write_str(
+                "there is too much on the screen: the tree with style is longer than 1 MiB. Ask for the tree without style, \
+                 the rules or a screenshot",
+            ),
+            Self::TreeTooLong { style: false } => f.write_str(
+                "there is too much on the screen: the tree is longer than 1 MiB. Ask for the rules or a screenshot",
+            ),
             Self::Write { file, why } => write!(f, "can't write {file}: {why}"),
         }
     }

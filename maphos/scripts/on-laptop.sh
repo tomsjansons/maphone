@@ -17,6 +17,7 @@ last_box() {
 		--ulimit core=0 --workdir "$(inside)" \
 		--volume "$root/maphos:/maphone/maphos:$source" \
 		--volume "$root/build/maphos:/maphone/build/maphos" \
+		--env "MAPHOS_ROOT=$root" \
 		--env CARGO_HOME=/maphone/build/maphos/cargo \
 		--env CARGO_TARGET_DIR=/maphone/build/maphos/target \
 		--env "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}" --env RUST_TEST_THREADS=4 \

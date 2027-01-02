@@ -21,6 +21,8 @@ libm.workspace = true
 wire = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Judges trees as scenarios do, so the two agree about lengths
+scenario.workspace = true
 # Itself, so that its tests can run the fuzz target
 ui = { path = ".", features = ["fuzz"] }
 wire.workspace = true

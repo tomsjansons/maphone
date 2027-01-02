@@ -7,7 +7,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-use sim_api::{Color, NodeId};
+use sim_api::{BrokenRule, Color, NodeId};
 
 /// The least width and height of something that can be tapped, for a scale of 100 %. About 7 to 8 mm.
 pub const FINGER: u16 = 48;
@@ -29,6 +29,20 @@ pub enum Rule {
     Depth,
 }
 
+impl Rule {
+    /// As it is written for people, and in `sim-api`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Contrast => "contrast",
+            Self::Finger => "finger",
+            Self::CutOff => "cut_off",
+            Self::Outside => "outside",
+            Self::Room => "room",
+            Self::Depth => "depth",
+        }
+    }
+}
+
 /// A rule that is broken.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -40,6 +54,16 @@ pub struct Violation {
     pub who: String,
     /// What is wrong, with numbers.
     pub what: String,
+}
+
+impl From<Violation> for BrokenRule {
+    fn from(violation: Violation) -> Self {
+        Self {
+            rule: violation.rule.name().into(),
+            who: violation.who,
+            what: violation.what,
+        }
+    }
 }
 
 impl fmt::Display for Violation {
@@ -97,11 +121,12 @@ impl<A> Frame<A> {
             (area.x, bottom),
             (right, bottom),
         ];
+        let there = self.within(area, view);
         let read = points
             .into_iter()
-            .filter(|(x, y)| !self.hidden(item, *x, *y, view));
+            .filter(|(x, y)| !self.hidden(item, *x, *y, view, &there));
         read.map(|(x, y)| {
-            let behind = self.behind(index, x, y, view);
+            let behind = self.behind(index, x, y, view, &there);
             contrast(draw::blend(behind, color), behind)
         })
         .min()

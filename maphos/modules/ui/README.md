@@ -19,17 +19,17 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
 - **Layout** in whole pixels for any size and scale. Lengths are for 100 %. The A30 has 150 %, 1080x2400 has 300 %.
 - **Themes:** colours by what they are for, such as `accept` and `danger`. Light and dark.
 - **Input:** finger, wheel, text, keys. At most one action of the owner comes out of each.
-- **Tap by label:** scrolls there first, also out from under something that floats over the list. Or says why not, and changes nothing: nothing
+- **Tap by label,** if needed with a role: scrolls there first, also out from under something that floats over the list. Or says why not, and changes nothing: nothing
   or several with this label, only text, disabled, covered, off the screen.
 - **Finding** an element to look at, by label and if needed by role.
-- **Description** of the tree in the types of [sim-api](../sim-api/README.md), and **comparing** an element with what is expected.
+- **Description** of the tree in the types of [sim-api](../sim-api/README.md).
 - **Rules** for every screen, see below.
 - **Drawing:** a list of things to draw, pixels, and PNG as bytes.
 
 ## Does not handle
 - Showing the pixels, and the mouse and keys of the laptop: `window`.
 - Sockets, files, and the commands of `sim-api`: the shells of `test-screen` and `controls`.
-- Words such as `height >= 48`: `scenario`. It makes an `Expect` of them and calls `compare`.
+- Comparing an element with what is expected, such as `height >= 48`: [scenario](../scenario/README.md).
 - Not yet: moving the cursor in a field (it is always at the end), fields with several lines, lists that go on rolling, long presses,
   two fingers, animation, pictures, sliders. A switch is a button with a role and a value.
 - Letters that the font doesn't have, such as emoji. They are drawn as a box.
@@ -37,6 +37,8 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
 ## Good to know
 - **Nothing can lie outside its parent**, except in a list. What has no room gets smaller, down to nothing, and breaks the rule `Room`.
   The first child gets its room first, so give `Size::Fill` to what may shrink.
+- **A list that has more than can be seen has a bar** at its right edge, 3 wide. It only shows where one is: it is drawn on top, takes no taps, and isn't
+  in the described tree.
 - **Identity:** focus, scrolling and a finger that is down belong to an element, not to a place. A button and a field are known by their
   label, everything else by its place among its siblings. Use `key` for what comes and goes. What isn't in the tree is forgotten.
 - **Covering:** what has a fill, and what can be tapped, stops a tap. Text alone lets it through.
@@ -45,18 +47,19 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
   and a tap on another field do. What is only scrolled away still takes keys.
 - **Label twice:** `find` and `tap` first take those that a finger can get at, maybe after scrolling. Text inside a button means the button.
   If several are left, both say so. For a tap only what can be tapped counts, even if it is covered and text with the same label isn't. So a screen that
-  reports taps asks `find_to_tap` whether the label is enough. With a role, `find` can also mean the text inside a button.
+  reports taps asks `would_tap` what a finger will tap, and `find_to_tap` whether the label is enough. With a role, `find` can also mean the text inside a button.
 - **Tapping text that is no button** is an error by label. By position it isn't: the answer has the label `None`, and callers
   should look at it.
 - **Text is at most 2000 pixels high.** Larger sizes are taken as that.
 - **Opacity** counts for each element on its own, not for a group as one picture.
 - **Pressed** is shown by opacity, so its colour keeps its name.
-- `Part::Whole` is what `expect "Answer" color = theme.accept` means: the fill, or the text if there is none. In a `Style`, `color` is
-  only the text.
-- **Lengths in a described tree are pixels of the screen**, but those that `compare` is given are for 100 %. So 48 means 72 pixels on the A30,
+- **Lengths in a described tree are pixels of the screen**, but those that a scenario names are for 100 %. So 48 means 72 pixels on the A30,
   rounded as in layout.
 
 ## Rules
+Checking them took 20 s for a list of 500 contacts, which is 3000 elements, in the debug build that `sim` uses. Now it takes 43 ms, as
+`Frame::within` looks only at what lies at a place. Whoever needs to know what is there should ask that, and not go through all elements.
+
 | Rule | Holds when |
 |---|---|
 | `Contrast` | Text has 4.5 to 1 against what is behind it, from size 24 on 3 to 1. As in WCAG 2. Five points of the text are tried, without those that have something on top. In a list, also where it is after scrolling there |
@@ -118,9 +121,9 @@ All of them can go into a program under GPL-3.0. They want their text to be pass
 ## Tests
 `cargo test -p ui`, about 6 seconds. `maphos/check fuzz ui` fuzzes for long.
 
-- `tests/screen.rs`: layout, tapping, typing, comparing, rules.
+- `tests/screen.rs`: layout, tapping, typing, rules.
 - `tests/pictures.rs`: two stored pictures. When one has changed, the test says where the new one is. To store new ones, run this and
   look at them before the commit:
   `RENEW_PICTURES=1 cargo test -p ui --test pictures`
-- `tests/fuzzing.rs`: 3000 random trees, screens and inputs. More with `RUNS=40000`. From the described tree alone, the target works out
+- `tests/fuzzing.rs`: 3000 random trees, screens and inputs. More with `RUNS=40000`. The quick search must find the same as the simple one. From the described tree alone, the target works out
   pixels and looks for them in the picture, and works out what a tap or a key may reach. So the two can't disagree.

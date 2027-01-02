@@ -1,4 +1,4 @@
-//! Layout, finding, tapping, typing, comparing and the rules.
+//! Layout, finding, tapping, typing and the rules.
 mod common;
 use common::*;
 use sim_api::{Node, Role, ScreenProblem, Target};
@@ -203,6 +203,50 @@ fn a_label_twice_means_the_button() {
 }
 
 #[test]
+fn tapping_by_label_and_role() {
+    let mut ui = Ui::new();
+    let root = || {
+        column(vec![
+            heading("Mum"),
+            one("Mum").key("first"),
+            one("Mum").role(Role::Switch).key("second"),
+        ])
+    };
+    let mut frame = ui.show(&PLAIN, root());
+    assert!(ui.tap(&mut frame, &label("Mum")).is_err());
+    let mut tap = |role| {
+        let label = "Mum".into();
+        let tapped = ui.tap(&mut frame, &Target::WithRole { role, label });
+        tapped.map(|tapped| tapped.y)
+    };
+    let (button, switch) = (tap(Role::Button).unwrap(), tap(Role::Switch).unwrap());
+    assert!(button < switch);
+    assert_eq!(
+        tap(Role::Heading),
+        Err(ScreenProblem::NotTappable {
+            label: "Mum".into()
+        })
+    );
+    assert!(matches!(tap(Role::List), Err(ScreenProblem::NoRole { .. })));
+}
+
+#[test]
+fn what_a_finger_would_tap() {
+    let mut ui = Ui::new();
+    let mut frame = ui.show(&Screen::A30, texts(""));
+    let (x, y) = node(&frame, "Text 3").rect.middle();
+    assert_eq!(ui.would_tap(&frame, x, y), None);
+    ui.input(&mut frame, Input::Down { x, y });
+    let id = frame.find_to_tap("Text 3").unwrap();
+    assert_eq!(ui.would_tap(&frame, x, y), Some(Some(id)));
+    ui.input(&mut frame, Input::Move { x, y: y - 100 });
+    assert_eq!(ui.would_tap(&frame, x, y - 100), None);
+    ui.input(&mut frame, Input::Up { x, y: y - 100 });
+    ui.input(&mut frame, Input::Down { x: 1, y: 1 });
+    assert_eq!(ui.would_tap(&frame, 1, 1), Some(None));
+}
+
+#[test]
 fn tapping_scrolls_there_first() {
     let mut ui = Ui::new();
     let mut frame = ui.show(&Screen::A30, texts(""));
@@ -293,36 +337,6 @@ fn what_is_described() {
             .iter()
             .all(|(_, node)| node.style.is_none())
     );
-}
-
-#[test]
-fn comparing() {
-    let mut ui = Ui::new();
-    let frame = ui.show(&Screen::A30, call());
-    let (tree, answer) = (frame.tree(true), node(&frame, "Answer"));
-    let color = |tone| compare(&tree, &answer, &Expect::Color(Part::Whole, tone));
-    assert_eq!(color(Tone::Accept), Ok(()));
-    assert_eq!(
-        color(Tone::Danger).unwrap_err(),
-        "\"Answer\" has the colour accept (#1a7f37), not danger"
-    );
-    assert_eq!(compare(&tree, &answer, &Expect::Enabled(true)), Ok(()));
-    assert_eq!(
-        compare(&tree, &answer, &Expect::Enabled(false)).unwrap_err(),
-        "\"Answer\" is enabled"
-    );
-    let height = |comparison, n| {
-        let expect = Expect::Length(Length::Height, comparison, n);
-        compare(&tree, &answer, &expect)
-    };
-    assert_eq!(height(Comparison::AtLeast, 48), Ok(()));
-    assert_eq!(
-        height(Comparison::AtLeast, 49).unwrap_err(),
-        "\"Answer\" has the height 48 (72 pixels), not at least 49"
-    );
-    let plain = frame.tree(false);
-    let node = plain.labelled("Answer")[0];
-    assert!(compare(&plain, node, &Expect::Color(Part::Text, Tone::Accept)).is_err());
 }
 
 #[test]
@@ -502,6 +516,15 @@ fn huge_text_is_drawn() {
     ui.draw(&frame);
 }
 
+/// Whether a scenario that expects this would go on.
+fn is_so(tree: &sim_api::Tree, what: &str) -> bool {
+    use scenario::{Act, Command};
+    match Command::from_line(&format!("expect {what}")) {
+        Ok(Some(Command::Screen(_, Act::Expect(what)))) => what.judge(tree).is_ok(),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn lengths_mean_the_same_on_every_screen() {
     let mut ui = Ui::new();
@@ -511,19 +534,12 @@ fn lengths_mean_the_same_on_every_screen() {
             one("x").height(Size::Fixed(21)).width(Size::Fixed(27)),
         ]);
         let frame = ui.show(&screen, root.align(Align::Start));
-        let (tree, x) = (frame.tree(true), node(&frame, "x"));
+        let tree = frame.tree(true);
         assert_eq!(u32::from(tree.scale), scale);
-        for (length, n) in [
-            (Length::Height, 21),
-            (Length::Width, 27),
-            (Length::FontSize, 16),
-        ] {
-            let expect = |comparison, n| compare(&tree, &x, &Expect::Length(length, comparison, n));
-            for comparison in [Comparison::Equal, Comparison::AtLeast, Comparison::AtMost] {
-                assert_eq!(expect(comparison, n), Ok(()), "{scale} %");
-            }
-            assert!(expect(Comparison::AtLeast, n + 4).is_err(), "{scale} %");
-            assert!(expect(Comparison::AtMost, n - 4).is_err(), "{scale} %");
+        for (length, n) in [("height", 21), ("width", 27), ("font_size", 16)] {
+            let is = |sign: &str, n: u32| is_so(&tree, &format!("\"x\" {length} {sign} {n}"));
+            assert!(is("=", n) && is(">=", n) && is("<=", n), "{scale} %");
+            assert!(!is(">=", n + 4) && !is("<=", n - 4), "{scale} %");
         }
     }
 }
@@ -730,4 +746,38 @@ fn a_button_that_vanishes_under_the_finger_leaves_the_focus() {
     // A tap next to everything still takes it away.
     ui.tap(&mut frame, &Target::At { x, y }).unwrap();
     assert!(!node(&frame, "Message").focused);
+}
+
+/// Otherwise nobody knows that there is more.
+#[test]
+fn a_list_that_scrolls_has_a_bar() {
+    let mut ui = Ui::new();
+    let mut bar = |count: usize, wheel: i32| {
+        ui.forget();
+        let entries = (0..count).map(|n| {
+            text(format!("{n}"))
+                .height(Size::Fixed(100))
+                .fill(Tone::Surface)
+        });
+        let root: Element<Action> = column(vec![list(entries.collect())]);
+        let mut frame = ui.show(&PLAIN, root);
+        ui.input(
+            &mut frame,
+            Input::Wheel {
+                x: 9,
+                y: 9,
+                by: wheel,
+            },
+        );
+        let picture = ui.draw(&frame);
+        let line = PLAIN.theme.color(Tone::Line);
+        let high = (0..400).filter(|y| picture.pixel(299, *y) == Some(line));
+        let high: Vec<u32> = high.collect();
+        high.first().map(|first| (*first, high.len()))
+    };
+    assert_eq!(bar(4, 0), None, "all of it can be seen");
+    assert_eq!(bar(8, 0), Some((0, 200)));
+    assert_eq!(bar(8, 200), Some((100, 200)));
+    assert_eq!(bar(8, 9999), Some((200, 200)));
+    assert_eq!(bar(200, 0), Some((0, 24)));
 }

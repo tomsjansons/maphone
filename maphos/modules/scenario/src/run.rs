@@ -1,17 +1,14 @@
 //! Plays a scenario. It is told what came of the last step, and says the next one.
-use crate::command::{Act, Aim, Command, Line, Window};
+use crate::command::{Act, Command, Deed, Line, Program, Window};
 use crate::expect::{Expect, Mismatch};
-use crate::find::{Named, around, is_free, list};
 use crate::times::Span;
-use crate::words::Quoted;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 use core::fmt;
 use device_api::Millis;
 use sim_api::{
-    ScreenCommand, ScreenDone, ScreenProblem, Target, Tree, WorldCommand, WorldDone, WorldProblem,
+    ScreenCommand, ScreenDone, ScreenProblem, Target, WorldCommand, WorldDone, WorldProblem,
 };
 
 /// What came of the last step.
@@ -28,6 +25,8 @@ pub enum Event {
     Screen(Result<ScreenDone, ScreenProblem>),
     /// The log was shown. For [`Next::Log`].
     Logged,
+    /// The program was killed or started. For [`Next::Program`].
+    Program,
     /// So much real time has passed. For [`Next::Sleep`].
     Slept,
     /// It didn't work at all: it doesn't get quiet, a program doesn't answer, the log can't be read. Says why.
@@ -45,6 +44,8 @@ pub enum Next {
     Screen(Window, ScreenCommand),
     /// Show the log.
     Log,
+    /// Kill this program, and wait until the others have noticed. Or start it, without waiting for more.
+    Program(Deed, Program),
     /// Let so much real time pass. Only if the clock of the world is the real one, which nobody can move.
     Sleep(Millis),
     /// Nothing more. This is how it went.
@@ -83,6 +84,8 @@ pub enum Done {
     After(Millis),
     /// The log was shown.
     Logged,
+    /// The program was killed or started.
+    Program(Deed),
     /// So much real time has passed.
     Slept(Millis),
 }
@@ -140,10 +143,6 @@ enum Doing {
     Settling,
     /// Waits for the reply to a command that is a single step.
     Asked,
-    /// Waits for the tree, to find what to tap.
-    Aiming,
-    /// It was found and tapped. It has one of these labels: its own, or that of something around it.
-    Tapping(Vec<String>),
     /// Waits for the world to move the time. `None` if it is the first move of this command.
     Moving(Option<Moved>),
     /// The time was moved, and the effects settle.
@@ -195,7 +194,11 @@ impl Run {
             (Doing::Ended(result), _) => self.end(result),
             (_, Event::Trouble(why)) => self.fail(Why::Trouble(why)),
             // A phone that has only just connected isn't noticed until it is quiet.
-            (Doing::Nothing, Event::Begin) => next(Next::Quiet),
+            (Doing::Nothing, Event::Begin) => match self.lines.front().map(|line| &line.command) {
+                // It may be the one that keeps it from getting quiet.
+                Some(Command::Program(..)) => self.begin(),
+                _ => next(Next::Quiet),
+            },
             (Doing::Settling, Event::Quiet) => self.begin(),
             (Doing::Asked, Event::World(reply)) => match reply {
                 Ok(done) => self.answered(Done::World(done)),
@@ -206,13 +209,9 @@ impl Run {
                 Err(why) => self.fail(Why::Screen(why)),
             },
             (Doing::Asked, Event::Logged) => self.answered(Done::Logged),
-            (Doing::Tapping(labels), Event::Screen(reply)) => match reply {
-                Ok(done) => self.tapped(&labels, done),
-                Err(why) => self.fail(Why::Screen(why)),
-            },
-            (Doing::Aiming, Event::Screen(reply)) => match reply {
-                Ok(done) => self.aimed(&done),
-                Err(why) => self.fail(Why::Screen(why)),
+            (Doing::Asked, Event::Program) => match self.lines.front().map(|line| &line.command) {
+                Some(Command::Program(deed, _)) => self.done(Done::Program(*deed)),
+                _ => self.fail(Why::Trouble("no program should have been touched".into())),
             },
             (Doing::Moving(before), Event::World(reply)) => match reply {
                 Ok(WorldDone::Time { at, target, clock }) => {
@@ -248,6 +247,7 @@ impl Run {
             ),
             Command::World(command) => (Doing::Asked, Next::World(command.clone())),
             Command::Log => (Doing::Asked, Next::Log),
+            Command::Program(deed, program) => (Doing::Asked, Next::Program(*deed, *program)),
             Command::Screen(window, act) => {
                 let (doing, command) = match act {
                     Act::Tree { style, .. } => {
@@ -257,18 +257,8 @@ impl Run {
                         Doing::Asked,
                         ScreenCommand::Screenshot { file: file.clone() },
                     ),
-                    Act::Tap(Aim::Position { x, y }) => {
-                        let target = Target::At { x: *x, y: *y };
-                        (Doing::Asked, ScreenCommand::Tap(target))
-                    }
-                    // A screen knows only labels. So with a role, it has to be found first.
-                    Act::Tap(Aim::At(Named { role: Some(_), .. })) => {
-                        (Doing::Aiming, ScreenCommand::Tree { style: true })
-                    }
-                    Act::Tap(Aim::At(Named { role: None, label })) => {
-                        let target = Target::Label(label.clone());
-                        (Doing::Asked, ScreenCommand::Tap(target))
-                    }
+                    Act::Tap(target) => (Doing::Asked, ScreenCommand::Tap(target.clone())),
+                    Act::Press(key) => (Doing::Asked, ScreenCommand::Press(*key)),
                     Act::Type { text } => {
                         (Doing::Asked, ScreenCommand::Type { text: text.clone() })
                     }
@@ -285,7 +275,7 @@ impl Run {
     fn act(&self) -> Option<&Act> {
         match &self.lines.front()?.command {
             Command::Screen(_, act) => Some(act),
-            Command::World(_) | Command::Log => None,
+            Command::World(_) | Command::Log | Command::Program(..) => None,
         }
     }
 
@@ -297,9 +287,14 @@ impl Run {
                 Err(why) => self.fail(why),
             },
             // By position it may be on purpose, and a recording has such taps too. By label it never is.
-            (Some(Act::Tap(Aim::At(what))), ScreenDone::Tapped { label: None, .. }) => {
-                let why = format!("{what} is there, but it isn't something to tap");
-                self.fail(Why::Trouble(why))
+            (
+                Some(Act::Tap(Target::Label(label) | Target::WithRole { label, .. })),
+                ScreenDone::Tapped { label: None, .. },
+            ) => {
+                let why = ScreenProblem::NotTappable {
+                    label: label.clone(),
+                };
+                self.fail(Why::Screen(why))
             }
             _ => self.answered(Done::Screen(done)),
         }
@@ -314,44 +309,6 @@ impl Run {
         self.fail(Why::Trouble(format!(
             "this answer belongs to another command, so nobody knows whether it was done: \"{done}\""
         )))
-    }
-
-    /// Between finding it and the tap, or by a fault of the screen, something else can have got in the way.
-    fn tapped(&mut self, labels: &[String], done: ScreenDone) -> Turn {
-        match (self.act(), &done) {
-            (
-                Some(Act::Tap(Aim::At(what))),
-                ScreenDone::Tapped {
-                    label: Some(label),
-                    x,
-                    y,
-                },
-            ) if !labels.contains(label) => {
-                let why = format!(
-                    "{what} should have been tapped, but it was {} at {x},{y}",
-                    Quoted(label)
-                );
-                self.fail(Why::Trouble(why))
-            }
-            _ => self.screen_done(done),
-        }
-    }
-
-    /// What to tap is somewhere in this tree.
-    fn aimed(&mut self, done: &ScreenDone) -> Turn {
-        let target = match (self.lines.front().map(|line| &line.command), done) {
-            (Some(Command::Screen(window, Act::Tap(Aim::At(what)))), ScreenDone::Tree(tree)) => {
-                aim(what, tree).map(|target| (*window, target))
-            }
-            _ => Err(other_answer(done)),
-        };
-        match target {
-            Ok((window, (target, labels))) => {
-                self.doing = Doing::Tapping(labels);
-                next(Next::Screen(window, ScreenCommand::Tap(target)))
-            }
-            Err(why) => self.fail(why),
-        }
     }
 
     /// The reply of the world after moving the time.
@@ -515,7 +472,9 @@ fn fits_to(command: &Command, done: &Done) -> bool {
                 matches!(done, WorldDone::Battery(_))
             }
             WorldCommand::Network(_) => matches!(done, WorldDone::Network(_)),
-            WorldCommand::TimeBy { .. } | WorldCommand::TimeTo { .. } => {
+            WorldCommand::TimeBy { .. }
+            | WorldCommand::TimeTo { .. }
+            | WorldCommand::TimeSkip { .. } => {
                 matches!(done, WorldDone::Time { .. })
             }
             WorldCommand::SetClock(_) => matches!(done, WorldDone::Clock(_)),
@@ -530,6 +489,7 @@ fn fits_to(command: &Command, done: &Done) -> bool {
             Act::Screenshot { .. } => matches!(done, ScreenDone::Screenshot(_)),
             Act::Tap(_) => matches!(done, ScreenDone::Tapped { .. }),
             Act::Type { .. } => matches!(done, ScreenDone::Typed { .. }),
+            Act::Press(_) => matches!(done, ScreenDone::Pressed { .. }),
             // Those are judged, and not only done.
             Act::Expect(_) | Act::Wait { .. } => false,
         },
@@ -551,48 +511,6 @@ fn other_answer(done: &ScreenDone) -> Why {
     Why::Trouble(format!(
         "the screen should have said how it is, but says \"{done}\""
     ))
-}
-
-/// How to tell a screen, which knows only labels and positions, to tap this. By label where that is enough, as it can scroll
-/// there then. Also the labels that the reply can have: its own, or that of something around it, as a text inside a button can't be
-/// tapped alone.
-fn aim(what: &Named, tree: &Tree) -> Result<(Target, Vec<String>), Why> {
-    let found = what.find(tree);
-    let node = match found.as_slice() {
-        [node] => *node,
-        [] => {
-            let (instead, closest) = what.why_not(tree);
-            return Err(Why::Mismatch(Mismatch {
-                expected: what.to_string(),
-                instead,
-                closest,
-            }));
-        }
-        all => {
-            return Err(Why::Trouble(format!(
-                "{} elements are {what}. Tap one by its position: {}",
-                all.len(),
-                list(all)
-            )));
-        }
-    };
-    let path = around(tree, node).into_iter().map(|one| one.label.clone());
-    let mut labels: Vec<String> = path.filter(|label| !label.is_empty()).collect();
-    // A field that was found by what it holds may have none.
-    labels.push(node.label.clone());
-    if tree.labelled(&what.label).len() == 1 && node.label == what.label {
-        return Ok((Target::Label(node.label.clone()), labels));
-    }
-    let visible = node.style.as_ref().and_then(|style| style.visible);
-    match visible.filter(|_| is_free(node)) {
-        Some(area) => {
-            let (x, y) = area.middle();
-            Ok((Target::At { x, y }, labels))
-        }
-        None => Err(Why::Trouble(format!(
-            "{what} is there, but it is covered or scrolled away"
-        ))),
-    }
 }
 
 impl fmt::Display for Line {
@@ -623,6 +541,8 @@ impl fmt::Display for Done {
             Self::After(Millis(0)) => f.write_str("it is so already"),
             Self::After(waited) => write!(f, "it is so after {}", Span(*waited)),
             Self::Logged => f.write_str("shown"),
+            Self::Program(Deed::Kill) => f.write_str("it is gone, and the others have noticed"),
+            Self::Program(Deed::Restart) => f.write_str("it was started"),
             Self::Slept(slept) => write!(f, "{} have passed on the laptop's clock", Span(*slept)),
         }
     }

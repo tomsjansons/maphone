@@ -3,6 +3,7 @@
 use device_api::*;
 use scenario::{Event as RunEvent, *};
 use sim_api::*;
+use std::collections::BTreeMap;
 use world::{Effect, Event, Start, World};
 
 const PHONE: u64 = 1;
@@ -23,6 +24,8 @@ pub struct Outside {
     /// Everything that was asked for, in short.
     pub steps: Vec<String>,
     pub broken: Vec<BrokenRule>,
+    /// How often the power button was pressed.
+    pub pressed: u32,
 }
 
 impl Outside {
@@ -46,6 +49,7 @@ impl Outside {
             told: vec![],
             steps: vec![],
             broken: vec![],
+            pressed: 0,
         };
         outside.event(Event::PhoneCame { link: PHONE });
         outside
@@ -158,6 +162,7 @@ impl Outside {
             height: 1132,
             scale: 100,
             on,
+            theme: theme(),
             root,
         }
     }
@@ -166,7 +171,7 @@ impl Outside {
         match command {
             ScreenCommand::Tree { .. } => Ok(ScreenDone::Tree(self.tree())),
             ScreenCommand::Rules => Ok(ScreenDone::Rules(self.broken.clone())),
-            ScreenCommand::Tap(Target::Label(label)) => {
+            ScreenCommand::Tap(Target::Label(label) | Target::WithRole { label, .. }) => {
                 let tree = self.tree();
                 let found = tree.labelled(&label);
                 let Some(node) = found.first() else {
@@ -190,6 +195,11 @@ impl Outside {
                 })
             }
             ScreenCommand::Tap(Target::At { x, y }) => Ok(ScreenDone::Tapped { label: None, x, y }),
+            ScreenCommand::Press(Key::Power) => {
+                self.pressed += 1;
+                let (key, on) = (Key::Power, None);
+                Ok(ScreenDone::Pressed { key, on })
+            }
             _ => Err(ScreenProblem::NoField),
         }
     }
@@ -210,6 +220,8 @@ impl Outside {
                 RunEvent::Screen(self.screen(command))
             }
             Next::Log => RunEvent::Logged,
+            // There are no programs here, only values.
+            Next::Program(..) => RunEvent::Program,
             Next::Sleep(nap) => {
                 self.steps.push(format!("Sleep {}", nap.0));
                 // The laptop's clock has gone on. The shell of the world tells it that.
@@ -249,6 +261,18 @@ impl Outside {
     pub fn fails(&mut self, text: &str) -> String {
         self.play(text).1.expect_err("it should fail").to_string()
     }
+}
+
+/// The colours that the small phone has names for.
+pub fn theme() -> BTreeMap<String, Color> {
+    let named = |(name, r, g, b): (&str, u8, u8, u8)| (name.into(), Color::rgb(r, g, b));
+    [
+        ("accept", 26, 127, 55),
+        ("danger", 190, 30, 30),
+        ("text", 0, 0, 0),
+    ]
+    .map(named)
+    .into()
 }
 
 pub fn node(id: u32, role: Role, label: &str, background: Option<Paint>) -> Node {

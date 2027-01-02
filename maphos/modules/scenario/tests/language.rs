@@ -1,7 +1,7 @@
 //! Text to commands and back, and what is said when it can't be understood.
 use device_api::{Device, Millis, PhoneNumber, RequestKind, WallTime};
 use scenario::*;
-use sim_api::{Fault, FaultKind, FaultOn, OtherSide, SetClock, Who, WorldCommand};
+use sim_api::{Fault, FaultKind, FaultOn, OtherSide, SetClock, Target, Who, WorldCommand};
 
 fn one(line: &str) -> Command {
     Command::from_line(line)
@@ -53,6 +53,7 @@ fn everything_comes_back_the_same() {
         "network 5g 100",
         "time +10s",
         "time +1d2h3m4s5ms",
+        "time skip 1h30m",
         "time +0s",
         "time 09:05",
         "time 2027-01-04 09:05:00",
@@ -82,7 +83,15 @@ fn everything_comes_back_the_same() {
         "wait heading \"Ended\" x = 3 within 5s",
         "type \"On my way\"",
         "type \"\"",
+        "press power",
+        "press enter",
+        "press backspace",
+        "press tab",
+        "press back-tab",
+        "press escape",
         "log",
+        "kill phone",
+        "restart screen",
         "expect \"Answer\"",
         "expect \"off\"",
         "expect off",
@@ -227,7 +236,7 @@ fn all_that_is_wrong_is_said_at_once() {
         said,
         [
             "line 1: bttery is no command. Did you mean battery?\n  possible: call, text, other, battery, charging, \
-             network, time, device, fault, no, situation, tree, screenshot, tap, type, expect, wait, log, controls",
+             network, time, device, fault, no, situation, tree, screenshot, tap, type, press, expect, wait, kill, restart, log, controls",
             "line 3: 101 is no number from 0 to 100\n  possible: battery 0..100. For example: battery 3",
         ]
     );
@@ -294,6 +303,9 @@ fn errors_say_what_is_possible() {
     says("time 2027-01-04 10:00 +15:00", &["at most 14 hours"]);
     says("tree --styl", &["--styl is too much", "--style"]);
     says("tap", &["the label or position is missing"]);
+    says("kill", &["the program is missing", "world, phone, screen"]);
+    says("press", &["the key is missing", "back-tab"]);
+    says("press powr", &["powr is no key. Did you mean power?"]);
     // Words that no scenario has. None of them is a slip of the pen.
     for (word, why) in [
         ("stop", "ends by itself after its last line"),
@@ -452,13 +464,7 @@ fn the_guide_is_right() {
 
 #[test]
 fn a_position_is_only_one_without_quotes() {
-    let tap = |aim| Command::Screen(Window::Phone, Act::Tap(aim));
-    assert_eq!(one("tap 1,2"), tap(Aim::Position { x: 1, y: 2 }));
-    assert_eq!(
-        one("tap \"1,2\""),
-        tap(Aim::At(Named {
-            role: None,
-            label: "1,2".into()
-        }))
-    );
+    let tap = |target| Command::Screen(Window::Phone, Act::Tap(target));
+    assert_eq!(one("tap 1,2"), tap(Target::At { x: 1, y: 2 }));
+    assert_eq!(one("tap \"1,2\""), tap(Target::Label("1,2".into())));
 }

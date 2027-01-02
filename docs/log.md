@@ -807,6 +807,7 @@ With the user, on the images with suspend:
   - A test program that ends with 255 no longer stops the tests after it.
   - Each fix was taken out again once, and a test failed each time. Fuzzed for 45 seconds, 188,000 runs. Nothing found.
 
+
 ### maphOS: the phone service
 - New in `maphos/modules/`: `phone`, and `phone-world` with everything that needs the phone and the made-up world together. Calls, texts,
   missing devices, faults, restarts, and turning off at 0 % work by command. No screen yet. Only on the laptop.
@@ -831,3 +832,79 @@ With the user, on the images with suspend:
 - **Why the engine missed what the seeded test found:** its inputs had at most 14 bytes, even after 20,000 of them. Now they are long from the start,
   for all modules. The short round reaches about twice as much of both, see [fuzz](../maphos/modules/fuzz/README.md).
 - Each fix was taken out again once, and a test failed each time.
+
+### maphOS: the test screen
+- New in `maphos/modules/`: `test-screen`, `screen-program` with what every program with a screen shares, and `screen-world`, which tests
+  the real world, phone and test screen together. No window yet, only commands and pictures. Only on the laptop.
+- New in `sim-api` and `ui`: pressing keys and the power button, a tap by role and label, the theme's colours by name, and
+  asking a screen which rules it breaks.
+- Each page keeps all rules of `ui` at the A30's size and at 1080x2400, light and dark. Looked at the pictures too, and corrected a few pages.
+- 10 tests with the real programs take about a second together. They never sleep, and each has its own folder.
+- Fuzzed for 45 seconds each: `screen-program` 3,350 runs, `test-screen` 5,791. Nothing found in these. Before that, it found that a finger
+  lifted outside the screen was reported as a tap that can't be repeated.
+- 12 faults put in on purpose, one at a time. A test or the fuzz target caught each. Three were caught by the fuzz target alone.
+
+### maphOS: the command `sim`, and scenarios as tests
+- New in `maphos/modules/`: `sim`. `maphos/sim start --headless` starts the world, the phone and its screen, and everything in the language of
+  scenarios can be said to them. `play` plays files, `record` writes one. No windows yet. Only on the laptop.
+- `maphos/scenarios/` has 9 scenarios, and `maphos/check` plays them. The one from the roadmap with mum, dad and the battery works exactly as it is
+  written there.
+- New in `scenario`: `press`, a tap by role as one message, `kill` and `restart`. A colour that the theme doesn't have is an error. `ui` had
+  a comparison of its own, which is gone.
+- **Different from the design:** `sim record` counts for quiet, or a tap and a call could be written down in the wrong order.
+- The 11 tests with the real programs take 1 to 2 seconds together, all scenarios included. They ran 24 times with others going on, and never failed.
+- Tried from the laptop: two phones at once, mum calls, tree, tap, picture, and recording. A command takes about a quarter of a second.
+
+### maphOS: a window
+- New in `maphos/modules/`: `window`, a thin shell around winit and softbuffer for `test-screen` and `controls`. Only on the laptop.
+- Its example ran from inside the container on niri, with Wayland and through Xwayland: it opened, was woken by another thread once a
+  second, drew only then, and closed itself. A picture of the X11 window, with a 1080x2400 phone shrunk, looked right.
+- Not tried: a real mouse and keyboard, as that needs a person, and a display with more than 100 %.
+- niri saved no picture of the window when asked to, for an unknown reason. So the Wayland one wasn't looked at.
+
+### maphOS: two windows, and the controls
+- New in `maphos/modules/`: `controls`. `maphos/sim start` opens the phone and its controls, and every command works on them. Only on the laptop.
+- Closing the phone ends everything, closing the controls only them. F12 is the power button. The clock is the laptop's, in its time zone.
+- New in `sim-api` and `world`: `time_skip`. The controls can't know when all is quiet, so they skip time in one go.
+- `sim record` writes clicks in the controls as the commands they cause. Recorded with real windows and played without them.
+- Four new scenarios with taps in the controls, among them both stories of "Done when".
+- Opened three times on niri, the clicks by command. **Idle:** 50 ms of processor time in 30 seconds for all four programs, and none in another 20.
+  **A change** takes about 8 ms at 540x1132, and 30 to 50 at 1080x2400, where shrinking was made twice as fast.
+- The laptop was locked then, and niri closes no windows while it is. So a small relay between the window and niri sent the "close", and ended
+  to see what happens when the desktop goes away: the programs say so.
+- Not tried: a real mouse and keyboard, F12 among them, what it looks like on the desktop, a display with more than 100 %, and X11 with both windows.
+
+### maphOS: findings of a review of the test screen and `ui`
+- **Calls keep their order.** A second call that came in used to put its `Refuse` and `Answer` where `Hold` and `Keys` of the first one were. Now it comes
+  below. What ends a call is always on the left and `Answer`, `Hold` and `Resume` on the right, so a call that moves up can't turn a tap into the opposite.
+- **Checking the rules** of a screen with 500 contacts took 20 seconds in the build of `sim`, and now 43 ms. `ui` looks only at what lies at a place.
+- A list with more than can be seen has a bar.
+- A tap on a screen that is off or has no connection says so, and so does the power button without a connection. A tree that is too long for a line says what to ask for
+  instead. What the phone can't read is shown, and can be asked again.
+- Each fix was taken out again once, and a test failed each time.
+
+### maphOS: findings of a review of `sim` and the recorder
+- **Two commands at once** no longer lose a program from the list. They lock `run/lock` and read the list again under it.
+- **The recorder's states** moved from the shell of `sim` into `scenario`, and are fuzzed. That found one more fault while it was written: a screen that went
+  before the world had answered was written down as restarted. While the world is gone no time is recorded any more, as nobody could play it.
+- A recording is replaced as a whole, and one that can't start leaves no file. A broken or older list doesn't stop `start`.
+- `maphos/sim` names a wrong word also when no phone runs, `reset` works on a stopped one, and `stop now` stops nothing. It has tests of its own, with a
+  script in place of Podman.
+- Four new scenarios: calls in both directions at the same moment, one of them lost by the modem, hold on a call you started, and why a call fails
+  without a network.
+- Ten fixes and waits were taken out once each, and `maphos/sim` was put back to the old one. A test failed each time.
+
+### maphOS: findings of a review of the controls and windows, and how to use it all
+- **Nothing in the controls moves by itself any more.** A double click on "Anna calls" rang and hung up at once, as the call pushed its buttons under the mouse.
+  Calls, what went wrong and the faults have places that are always there, and the buttons of a call stay where they are.
+- **Skipped time** is recorded as `time skip 1m`, a new command. As `time +1m` a replay could end differently.
+- **The laptop's sleep** counts for the phone's clock. Rust's clock stands still then, so the world asks Linux for one that doesn't. The
+  controls hear of each new minute, also while the phone's screen is off.
+- **When the desktop ends**, everything ends, as if the phone's window was closed. Tried with Weston in a container, which was killed. On X11
+  the library ends the programs itself, so world, phone and container stay.
+- Two quick clicks on `Clock +1 hour` are two hours. `tap "calls"` no longer takes the modem away. `4G` and `call-start` are called that everywhere.
+- The fuzz target of the controls checks all rules, and that nothing moves, after each step. Before, one of its assertions couldn't fail.
+- Each fix was taken out again once, and a test failed each time. Fuzzed for 60 to 75 seconds each: `controls`, `world`, `scenario`. Nothing found.
+- New: [maphos.md](maphos.md), for people and agents. Each command in it was run, but for deleting the data folder by hand.
+- **Task 00 is done.** Warm, all tests take 20 seconds and the whole `maphos/check` 30, with the laptop's load at about 5 of 8 processors.
+- Not tried: a real mouse and keyboard, and a laptop that really sleeps.

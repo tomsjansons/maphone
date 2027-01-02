@@ -1,0 +1,12 @@
+# The phone service is killed during a call. When it is back it finds the call, and the seconds are right.
+call from anna
+tap "Answer"
+time +5s
+kill phone
+expect "No connection"
+time +5s
+restart phone
+expect "Anna"
+expect "00:10"
+tap "Hang up"
+expect "Call ended"

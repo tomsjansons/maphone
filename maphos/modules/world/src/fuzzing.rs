@@ -44,11 +44,16 @@ pub fn fuzz(data: &[u8]) {
         texts.follow(&event, &effects, &world);
         watched(&event, &effects, &world);
         assert!(
-            world.next_due().is_none_or(|due| due > world.at),
+            world.due().is_none_or(|due| due > world.at),
             "{:?} {:?}",
-            world.next_due(),
+            world.due(),
             world.at
         );
+        if let Some(tick) = world.next_tick() {
+            let laptop = world.at.since(world.skipped);
+            assert!(tick >= laptop && tick <= laptop.plus(LONGEST_WAIT));
+            assert!(world.next_due().is_none_or(|due| tick <= due));
+        }
         if let Event::Command { link, id, .. } = event {
             let replies = effects.iter().filter(
                 |e| matches!(e, Effect::Reply { link: l, id: i, .. } if (*l, *i) == (link, id)),
@@ -333,7 +338,10 @@ pub fn choose_command(bytes: &mut Bytes<'_>, id: u64, now: Millis) -> WorldComma
             Coverage::Good
         }),
         12 => WorldCommand::Network(Coverage::Exactly(Network::choose(bytes))),
-        13 | 14 => WorldCommand::TimeBy {
+        13 => WorldCommand::TimeBy {
+            by: Millis(u64::from(bytes.byte()) * 250),
+        },
+        14 => WorldCommand::TimeSkip {
             by: Millis(u64::from(bytes.byte()) * 250),
         },
         15 if bytes.below(4) == 0 => WorldCommand::TimeTo {

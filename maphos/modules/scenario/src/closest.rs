@@ -24,10 +24,7 @@ pub(crate) fn closest<'a>(
 }
 
 /// The one that is so much like `wanted` that it was surely meant.
-pub(crate) fn meant<'a>(
-    wanted: &str,
-    there_are: impl IntoIterator<Item = &'a str>,
-) -> Option<&'a str> {
+pub fn meant<'a>(wanted: &str, there_are: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let best = closest(wanted, there_are, 1).pop()?;
     let wanted = letters(wanted);
     // One letter in three, but one is always fine. With more, `exit` would be `wait`, and `visible` would be `disabled`.

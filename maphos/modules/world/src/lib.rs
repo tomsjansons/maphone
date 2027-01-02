@@ -32,7 +32,9 @@ use device_api::{
 };
 use faults::Faults;
 use serde::Serialize;
-use sim_api::{ClockMode, FaultKind, WorldCommand, WorldDone, WorldProblem, WorldReport};
+use sim_api::{
+    ClockMode, FaultKind, Situation, WorldCommand, WorldDone, WorldProblem, WorldReport,
+};
 
 /// A connection, as numbered by the shell. Never used twice.
 pub type Link = u64;
@@ -52,7 +54,9 @@ pub struct Start {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Event {
-    /// The laptop's clock: so long since the start. Ignored in [`ClockMode::Manual`].
+    /// The laptop's clock: so long since the start, with the time that the laptop slept. Ignored in [`ClockMode::Manual`].
+    ///
+    /// All of it passes at once, as with [`WorldCommand::TimeSkip`]: everything due until then happens at its own moment.
     Tick {
         /// How long.
         at: Millis,
@@ -135,12 +139,17 @@ pub enum Effect {
     },
 }
 
+/// With the laptop's clock, so soon after it woke up everything that was due while it slept has happened.
+const LONGEST_WAIT: Millis = Millis::secs(1);
+
 /// The whole world.
 #[derive(Clone, Debug)]
 pub struct World {
     mode: ClockMode,
     started: u64,
     at: Millis,
+    /// How much further that is than the laptop's clock, as somebody was in a hurry.
+    skipped: Millis,
     /// The time of day when `at` was `set_at`.
     clock: WallTime,
     set_at: Millis,
@@ -164,6 +173,7 @@ impl World {
             mode: start.mode,
             started: start.started,
             at: Millis(0),
+            skipped: Millis(0),
             clock: start.clock,
             set_at: Millis(0),
             battery: Battery {
@@ -186,8 +196,21 @@ impl World {
         self.at
     }
 
-    /// When the next thing happens by itself. With [`ClockMode::Real`] the shell sends a [`Event::Tick`] then.
+    /// When the shell should send the next [`Event::Tick`] at the latest, by the same clock. `None` with [`ClockMode::Manual`].
+    ///
+    /// Never long after the last one: who waits doesn't notice that the laptop slept, and would wait for the rest of its time afterwards.
+    pub fn next_tick(&self) -> Option<Millis> {
+        let soon = self.at.since(self.skipped).plus(LONGEST_WAIT);
+        let next = self.next_due().map_or(soon, |due| due.min(soon));
+        (self.mode == ClockMode::Real).then_some(next)
+    }
+
+    /// When the next thing happens by itself, by the same clock as [`Event::Tick`].
     pub fn next_due(&self) -> Option<Millis> {
+        self.due().map(|due| due.since(self.skipped))
+    }
+
+    fn due(&self) -> Option<Millis> {
         let wakes = self.phones.values().flatten().copied();
         wakes
             .chain(self.calls.next_due())
@@ -231,12 +254,26 @@ impl World {
         }
         if let Some(before) = before {
             let now = self.situation();
-            if now != before {
+            if self.is_news(&before, &now) {
                 let watchers = self.watchers.clone();
                 self.show(&watchers, &WorldReport::Situation(now));
             }
         }
         core::mem::take(&mut self.out)
+    }
+
+    /// Whether the watchers are told. With the laptop's clock, time alone is news only when the clock shows another minute.
+    fn is_news(&self, before: &Situation, now: &Situation) -> bool {
+        let minute = |one: &Situation| one.clock.utc_ms().div_euclid(60_000);
+        if self.mode == ClockMode::Manual || minute(before) != minute(now) {
+            return now != before;
+        }
+        let same_time = Situation {
+            at: before.at,
+            clock: before.clock,
+            ..now.clone()
+        };
+        same_time != *before
     }
 
     fn show(&mut self, watchers: &BTreeSet<Link>, body: &WorldReport) {
@@ -276,14 +313,18 @@ impl World {
         }
     }
 
-    /// The laptop's time: everything due until then happens, each at its own moment.
+    /// The laptop's time.
     fn tick(&mut self, at: Millis) {
         if self.mode == ClockMode::Manual {
             self.ignore("the time is moved by hand");
             return;
         }
-        let at = at.min(commands::END);
-        while let Some(due) = self.next_due().filter(|due| *due <= at) {
+        self.pass(at.plus(self.skipped).min(commands::END));
+    }
+
+    /// Everything due until then happens, each at its own moment.
+    fn pass(&mut self, at: Millis) {
+        while let Some(due) = self.due().filter(|due| *due <= at) {
             self.at = self.at.max(due);
             self.run_due();
         }
@@ -293,7 +334,7 @@ impl World {
     /// Goes to the next thing that is due, at most to `target`.
     fn go_on(&mut self, target: Millis) {
         self.at = self
-            .next_due()
+            .due()
             .map_or(target, |due| due.min(target))
             .max(self.at);
         self.run_due();

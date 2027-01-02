@@ -83,6 +83,10 @@ pub(crate) struct Item<A> {
     pub parent: Option<usize>,
     /// The first one that isn't inside it.
     pub end: usize,
+    /// Those directly inside it.
+    pub children: Vec<usize>,
+    /// Whether each of these lies below the one before, as in a list. Then those at some height are found quickly.
+    pub downwards: bool,
     pub role: Role,
     pub label: String,
     pub value: Option<String>,
@@ -453,6 +457,8 @@ impl<A: Clone> Layout<'_, A> {
             id,
             parent: around.parent,
             end: index + 1,
+            children: Vec::new(),
+            downwards: true,
             role: element.role.unwrap_or(match &element.kind {
                 _ if around.parent.is_none() => Role::Window,
                 Kind::Text(_) => Role::Label,
@@ -487,6 +493,9 @@ impl<A: Clone> Layout<'_, A> {
             squeezed,
             too_deep: false,
         });
+        if let Some(parent) = around.parent {
+            self.belongs(index, area, parent);
+        }
         let mut inside = Around {
             parent: Some(index),
             depth: around.depth + 1,
@@ -510,6 +519,17 @@ impl<A: Clone> Layout<'_, A> {
         let end = self.items.len();
         if let Some(item) = self.items.get_mut(index) {
             item.end = end;
+        }
+    }
+
+    /// Notes a new child of `parent`.
+    fn belongs(&mut self, index: usize, area: Area, parent: usize) {
+        let last = self.items.get(parent).and_then(|item| item.children.last());
+        let last = last.and_then(|last| self.items.get(*last));
+        let below = last.is_none_or(|last| last.area.bottom() <= area.y);
+        if let Some(parent) = self.items.get_mut(parent) {
+            parent.children.push(index);
+            parent.downwards &= below;
         }
     }
 

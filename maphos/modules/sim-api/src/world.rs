@@ -56,6 +56,12 @@ pub enum WorldCommand {
         /// Which moment. Not one that has passed.
         at: Millis,
     },
+    /// Lets time pass at once, with both clocks. Everything that is due until then happens, each at its own moment, but the phone hears of
+    /// all of it only afterwards, as if it had slept. For that, and for whoever can't know when all is quiet, such as the controls.
+    TimeSkip {
+        /// How much.
+        by: Millis,
+    },
     /// Sets the time of day. No time passes by that. Works in both modes.
     SetClock(SetClock),
     /// Takes a device away, or gives it back. With `calls` off it is as if the phone had no modem.
@@ -429,7 +435,7 @@ fn battery(f: &mut fmt::Formatter<'_>, battery: Battery) -> fmt::Result {
 fn network(f: &mut fmt::Formatter<'_>, network: Network) -> fmt::Result {
     match network {
         Network::None => f.write_str("network: none"),
-        Network::On { kind, strength } => write!(f, "network: {kind:?}, {}%", strength.get()),
+        Network::On { kind, strength } => write!(f, "network: {kind}, {}%", strength.get()),
     }
 }
 
@@ -471,7 +477,7 @@ impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.on {
             FaultOn::Device(device) => write!(f, "requests to {device} ")?,
-            FaultOn::Request(kind) => write!(f, "requests {kind:?} ")?,
+            FaultOn::Request(kind) => write!(f, "requests {kind} ")?,
         }
         f.write_str(match self.kind {
             FaultKind::Fails => "fail",

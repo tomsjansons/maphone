@@ -1,0 +1,18 @@
+# Mum calls during a call with Anna. Anna is put on hold, and is back when mum is gone.
+call from anna
+tap "Answer"
+time +5s
+call from mum
+expect "Waiting"
+expect rules
+tap "Answer"
+expect "On hold"
+expect "Hang up Anna"
+time +3s
+tap "Hang up Mum"
+expect "Last call, Mum: Hung up here"
+tap "Resume"
+expect "Active"
+other side hangs up
+expect "Call ended"
+expect "Hung up there"

@@ -8,9 +8,10 @@ use device_api::{
     WallTime,
 };
 use sim_api::{
-    Border, BrokenRule, Color, Coverage, Fault, FaultKind, FaultOn, Node, NodeId, OtherSide, Paint,
-    Rect, Role, ScreenCommand, ScreenDone, ScreenProblem, ScreenReport, Screenshot, SetClock,
-    Situation, Style, Target, Tree, Who, WorldCommand, WorldDone, WorldProblem, WorldReport,
+    Border, BrokenRule, Color, Coverage, Fault, FaultKind, FaultOn, Key, Node, NodeId, OtherSide,
+    Paint, Rect, Role, ScreenCommand, ScreenDone, ScreenProblem, ScreenReport, Screenshot,
+    SetClock, Situation, Style, Target, Tree, Who, WorldCommand, WorldDone, WorldProblem,
+    WorldReport,
 };
 use wire::chance::Bytes;
 
@@ -20,9 +21,10 @@ use wire::chance::Bytes;
 /// - any run comes to an end, with any replies, and does its commands in their order
 /// - any screen can be judged, and a thing is never so and not so
 /// - any recording can be read, and lasts as long as what was recorded
+/// - whatever is heard while programs come and go, nothing is asked of one that is gone when it is played
 pub fn fuzz(data: &[u8]) {
     let mut bytes = Bytes::new(data);
-    match bytes.below(6) {
+    match bytes.below(7) {
         0 => text(&String::from_utf8_lossy(bytes.take(usize::MAX))),
         1 => {
             let mut all = String::new();
@@ -45,7 +47,8 @@ pub fn fuzz(data: &[u8]) {
                 judge(&mut bytes);
             }
         }
-        _ => record(&mut bytes),
+        5 => record(&mut bytes),
+        _ => come_and_go(&mut bytes),
     }
 }
 
@@ -163,6 +166,9 @@ fn choose_command(bytes: &mut Bytes<'_>) -> Command {
     } else {
         Window::Phone
     };
+    if bytes.below(16) == 0 {
+        return some_deed(bytes);
+    }
     Command::World(match bytes.below(18) {
         0 => WorldCommand::CallFrom {
             who: some_who(bytes),
@@ -192,13 +198,18 @@ fn choose_command(bytes: &mut Bytes<'_>) -> Command {
                 on @ Network::On { .. } => Coverage::Exactly(on),
             },
         }),
-        6 => WorldCommand::TimeBy {
-            by: if bytes.yes() {
+        6 => {
+            let by = if bytes.yes() {
                 Millis(bytes.number())
             } else {
                 Millis::choose(bytes)
-            },
-        },
+            };
+            if bytes.yes() {
+                WorldCommand::TimeBy { by }
+            } else {
+                WorldCommand::TimeSkip { by }
+            }
+        }
         7 => WorldCommand::SetClock(match bytes.below(3) {
             0 => SetClock::Exactly(WallTime::choose(bytes)),
             1 => SetClock::Local(WallTime::choose(bytes).local()),
@@ -239,11 +250,8 @@ fn choose_command(bytes: &mut Bytes<'_>) -> Command {
                     0 => Act::Type {
                         text: some_text(bytes),
                     },
-                    1 => Act::Tap(Aim::Position {
-                        x: some_i32(bytes),
-                        y: some_i32(bytes),
-                    }),
-                    _ => Act::Tap(Aim::At(some_name(bytes))),
+                    1 => Act::Press(some_key(bytes)),
+                    _ => Act::Tap(some_target(bytes)),
                 },
                 16 => Act::Expect(some_expect(bytes)),
                 _ => Act::Wait {
@@ -278,6 +286,34 @@ fn some_name(bytes: &mut Bytes<'_>) -> Named {
             .map(|(_, role)| *role),
         label: some_text(bytes),
     }
+}
+
+fn some_deed(bytes: &mut Bytes<'_>) -> Command {
+    let deed = if bytes.yes() {
+        Deed::Kill
+    } else {
+        Deed::Restart
+    };
+    let program = bytes.pick(&Program::ALL).copied();
+    Command::Program(deed, program.unwrap_or(Program::World))
+}
+
+fn some_target(bytes: &mut Bytes<'_>) -> Target {
+    if bytes.yes() {
+        return Target::At {
+            x: some_i32(bytes),
+            y: some_i32(bytes),
+        };
+    }
+    let Named { role, label } = some_name(bytes);
+    match role {
+        Some(role) => Target::WithRole { role, label },
+        None => Target::Label(label),
+    }
+}
+
+fn some_key(bytes: &mut Bytes<'_>) -> Key {
+    bytes.pick(&Key::ALL).copied().unwrap_or(Key::Power)
 }
 
 fn some_expect(bytes: &mut Bytes<'_>) -> Expect {
@@ -319,6 +355,7 @@ fn some_check(bytes: &mut Bytes<'_>) -> Check {
             same,
             shade: match bytes.pick(&COLORS) {
                 Some(color) if bytes.yes() => Shade::Exactly(*color),
+                _ if bytes.below(8) == 0 => Shade::Theme("acept".into()),
                 _ => Shade::Theme("accept".into()),
             },
         },
@@ -403,6 +440,7 @@ fn some_tree(bytes: &mut Bytes<'_>, style: bool) -> Tree {
         height: 1132,
         scale: 100,
         on: bytes.below(8) > 0,
+        theme: [("accept".into(), COLORS[1])].into(),
         root,
     }
 }
@@ -501,8 +539,13 @@ fn judge(bytes: &mut Bytes<'_>) {
     assert!(!(is && isnt), "so and not so");
     match how_many {
         0 => assert!(!is && !isnt),
-        // Neither, if it has no such colour or text.
-        1 => assert!(is || isnt || why.is_some_and(|why| why == "it has none")),
+        // Neither, if it has no such colour or text, or if the theme hasn't.
+        1 => assert!(
+            is || isnt
+                || why.is_some_and(|why| {
+                    why == "it has none" || why.starts_with("the theme has no colour acept")
+                })
+        ),
         // They can differ, and then it isn't clear which one is meant.
         _ => {}
     }
@@ -570,7 +613,8 @@ fn lie(bytes: &mut Bytes<'_>) -> Option<Event> {
     if bytes.byte() != 1 {
         return None;
     }
-    Some(match bytes.below(6) {
+    Some(match bytes.below(7) {
+        5 => Event::Program,
         0 => Event::World(Ok(WorldDone::Time {
             at: Millis::choose(bytes),
             target: Millis::choose(bytes),
@@ -595,6 +639,7 @@ fn reply(
     match to {
         Next::Quiet => Event::Quiet,
         Next::Log => Event::Logged,
+        Next::Program(..) => Event::Program,
         Next::Sleep(nap) => {
             assert!(real, "only if the clock is real");
             *moved = moved.plus(nap);
@@ -627,7 +672,7 @@ fn reply(
             })),
             ScreenCommand::Tap(target) => Ok(ScreenDone::Tapped {
                 label: bytes.yes().then(|| match target {
-                    Target::Label(label) => label,
+                    Target::Label(label) | Target::WithRole { label, .. } => label,
                     Target::At { .. } => "x".into(),
                 }),
                 x: 0,
@@ -642,6 +687,7 @@ fn reply(
                 into: "x".into(),
                 value: text,
             }),
+            ScreenCommand::Press(key) => Ok(ScreenDone::Pressed { key, on: None }),
             ScreenCommand::Watch => Ok(ScreenDone::Watching),
         }),
         Next::End(_) => Event::Quiet,
@@ -667,6 +713,11 @@ fn world_done(bytes: &mut Bytes<'_>, command: &WorldCommand) -> WorldDone {
         }
         WorldCommand::Network(_) => WorldDone::Network(Network::choose(bytes)),
         WorldCommand::SetClock(_) => WorldDone::Clock(WallTime::choose(bytes)),
+        WorldCommand::TimeSkip { by } => WorldDone::Time {
+            at: *by,
+            target: *by,
+            clock: WallTime::choose(bytes),
+        },
         WorldCommand::Device { device, here } => WorldDone::Device {
             device: *device,
             here: *here,
@@ -719,10 +770,16 @@ fn record(bytes: &mut Bytes<'_>) {
     let (mut recorder, mut lines) = Recorder::new(&situation);
     let mut at = start;
     let mut typed = String::new();
-    let mut expected = 0;
+    let (mut expected, mut skipped) = (0, Millis(0));
     while !bytes.is_empty() {
         at = at.plus(Millis(bytes.byte().into()));
-        lines.extend(match bytes.below(4) {
+        lines.extend(match bytes.below(6) {
+            4 => {
+                expected += 2;
+                let mut lines = recorder.gone(Program::Screen);
+                lines.extend(recorder.screen_back());
+                lines
+            }
             0 => {
                 let text = some_text(bytes);
                 typed.push_str(&text);
@@ -740,12 +797,24 @@ fn record(bytes: &mut Bytes<'_>) {
                 recorder.screen(&ScreenReport::Tapped(target), Some(at))
             }
             2 => {
+                expected += 1;
+                recorder.screen(&ScreenReport::Pressed(some_key(bytes)), Some(at))
+            }
+            3 => {
                 let came = at;
-                at = at.plus(Millis(bytes.byte().into()));
-                let target = at.plus(Millis(bytes.below(3).into()));
+                let by = Millis(bytes.byte().into());
+                at = at.plus(by);
+                let skips = bytes.yes();
+                let (target, command) = if skips {
+                    skipped = skipped.plus(by);
+                    (at, WorldCommand::TimeSkip { by })
+                } else {
+                    let target = at.plus(Millis(bytes.below(3).into()));
+                    (target, WorldCommand::TimeTo { at: target })
+                };
                 recorder.world(&WorldReport::Did {
                     at: came,
-                    command: WorldCommand::TimeTo { at: target },
+                    command,
                     done: WorldDone::Time {
                         at,
                         target,
@@ -768,15 +837,126 @@ fn record(bytes: &mut Bytes<'_>) {
     lines.extend(recorder.finish(Some(at)));
     let lines = read(&lines.join("\n")).expect("a recording can be read");
     let (mut time, mut again, mut others) = (start, String::new(), 0);
+    let mut skips = Millis(0);
     for line in lines {
         match line.command {
             Command::World(WorldCommand::TimeBy { by }) => time = time.plus(by),
+            Command::World(WorldCommand::TimeSkip { by }) => {
+                time = time.plus(by);
+                skips = skips.plus(by);
+            }
             Command::Screen(_, Act::Type { text }) => again.push_str(&text),
-            Command::Screen(_, Act::Tap(_)) | Command::World(WorldCommand::CallFrom { .. }) => {
+            Command::Screen(_, Act::Tap(_) | Act::Press(_))
+            | Command::Program(..)
+            | Command::World(WorldCommand::CallFrom { .. }) => {
                 others += 1;
             }
             _ => {}
         }
     }
     assert_eq!((time, again, others), (at, typed, expected));
+    assert_eq!(skips, skipped, "what was skipped is skipped again");
+}
+
+/// The programs come and go, and the recorder hears of it. Often it also hears what nobody could have said at that moment.
+fn come_and_go(bytes: &mut Bytes<'_>) {
+    let mut recording = Recording::new();
+    let mut now = situation(bytes);
+    now.phones = 0;
+    let real = now.mode == sim_api::ClockMode::Real;
+    let (mut laptop, mut world, mut screen) = (Millis(0), false, false);
+    while !bytes.is_empty() {
+        let past = Millis(bytes.byte().into());
+        laptop = laptop.plus(past);
+        if real {
+            now.at = now.at.plus(past);
+        }
+        let heard = match bytes.below(12) {
+            0 => Heard::WorldOpened,
+            1 => Heard::ScreenOpened,
+            2 | 3 => {
+                // A world that is new begins anew.
+                if !world {
+                    now.at = Millis(bytes.byte().into());
+                    now.phones = 0;
+                }
+                world = true;
+                Heard::WorldAnswered(Ok(WorldDone::Situation(now.clone())))
+            }
+            4 | 5 => {
+                screen = true;
+                Heard::ScreenAnswered(Ok(ScreenDone::Watching))
+            }
+            6 => {
+                world = false;
+                Heard::WorldClosed
+            }
+            7 => {
+                screen = false;
+                Heard::ScreenClosed
+            }
+            8 => {
+                now.phones = bytes.below(2).into();
+                Heard::WorldReported(WorldReport::Situation(now.clone()))
+            }
+            9 => {
+                let came = now.at;
+                now.at = now.at.plus(Millis(bytes.byte().into()));
+                Heard::WorldReported(WorldReport::Did {
+                    at: came,
+                    command: WorldCommand::TimeTo { at: now.at },
+                    done: WorldDone::Time {
+                        at: now.at,
+                        target: now.at,
+                        clock: now.clock,
+                    },
+                })
+            }
+            10 => Heard::ScreenReported(ScreenReport::Pressed(some_key(bytes))),
+            _ => Heard::ScreenReported(ScreenReport::Typed {
+                text: some_text(bytes),
+            }),
+        };
+        let was_ready = recording.is_ready();
+        let asks = matches!(heard, Heard::WorldOpened | Heard::ScreenOpened);
+        let todo = recording.step(laptop, heard);
+        let todo = todo.expect("nobody has refused");
+        assert_eq!(todo == Some(ToDo::Watch), asks);
+        assert!(todo != Some(ToDo::Write) || recording.is_ready());
+        assert!(recording.is_ready() || !was_ready);
+        assert_eq!(recording.is_ready(), was_ready || world && screen);
+        // It could end at any moment.
+        let end = bytes.yes().then_some(laptop);
+        can_be_played(&recording.text(end), world, screen);
+    }
+}
+
+/// Nothing is said to a program that is gone, none is killed twice, and at the end the same ones run.
+fn can_be_played(text: &str, world: bool, screen: bool) {
+    let lines = read(text).expect("a recording can be read");
+    let heard_of_world = !lines.is_empty();
+    let (mut world_runs, mut phone_runs, mut screen_runs) = (true, true, true);
+    for line in &lines {
+        let command = &line.command;
+        match command {
+            Command::Program(deed, program) => {
+                let runs = match program {
+                    Program::World => &mut world_runs,
+                    Program::Phone => &mut phone_runs,
+                    Program::Screen => &mut screen_runs,
+                    Program::Controls => panic!("nobody has told of the controls: {text}"),
+                };
+                assert_eq!(*runs, *deed == Deed::Kill, "{command} in {text}");
+                *runs = *deed == Deed::Restart;
+            }
+            Command::World(_) => assert!(world_runs, "{command} in {text}"),
+            Command::Screen(..) => assert!(screen_runs, "{command} in {text}"),
+            _ => panic!("nobody has done {command}: {text}"),
+        }
+    }
+    if heard_of_world {
+        assert_eq!(world_runs, world, "{text}");
+        // One that has come before the world was heard of isn't missed if it goes.
+        assert!(screen_runs || !screen, "{text}");
+    }
 }

@@ -1,0 +1,11 @@
+# mum calls, dad texts, the battery is dying
+battery 3
+call from mum
+text from dad "Kad būsi mājās?"
+expect "Mum"
+expect "Answer"
+tap "Answer"
+time +10s
+expect "00:10"
+battery 0
+expect off

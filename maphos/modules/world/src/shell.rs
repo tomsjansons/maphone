@@ -3,13 +3,14 @@
 //! `world --instance <folder> [--clock manual|real] [--utc-offset <minutes>]`, or `world --contacts`.
 use crate::{Effect, Event, Start, World};
 use device_api::{DeviceProtocol, Millis, WallTime};
+use rustix::time::{ClockId, clock_gettime};
 use serde::Serialize;
 use sim_api::{ClockMode, WorldProtocol};
 use std::borrow::ToOwned;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::string::{String, ToString};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{eprintln, format, io};
 use wire::shell::{Event as HubEvent, Hub, Instance, LinkId, Log, NotSent, Port, What};
 use wire::{Message, MessageOf};
@@ -140,16 +141,11 @@ fn run(instance: PathBuf, start: Start) -> io::Result<()> {
     };
     shell.note("start", &start);
 
-    let began = Instant::now();
-    let passed = || Millis(u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX));
+    let began = since_boot();
+    let passed = || since_boot().since(began);
     loop {
-        let wait = match start.mode {
-            ClockMode::Manual => None,
-            ClockMode::Real => shell
-                .world
-                .next_due()
-                .map(|due| Duration::from_millis(due.since(passed()).0)),
-        };
+        let tick = shell.world.next_tick();
+        let wait = tick.map(|at| Duration::from_millis(at.since(passed()).0));
         let event = shell.hub.next(wait);
         if start.mode == ClockMode::Real {
             shell.step(Event::Tick { at: passed() });
@@ -158,6 +154,14 @@ fn run(instance: PathBuf, start: Start) -> io::Result<()> {
             shell.take(event);
         }
     }
+}
+
+/// The laptop's clock, which goes on while it sleeps. `Instant` stands still then.
+fn since_boot() -> Millis {
+    let now = clock_gettime(ClockId::Boottime);
+    let whole = u64::try_from(now.tv_sec).unwrap_or(0).saturating_mul(1000);
+    let rest = u64::try_from(now.tv_nsec / 1_000_000).unwrap_or(0);
+    Millis(whole.saturating_add(rest))
 }
 
 impl Shell {

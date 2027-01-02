@@ -1,0 +1,11 @@
+# Calling without a network says why it didn't work.
+network none
+# Now the line at the top says "Network gone", and what says "No network" is the reason.
+device network off
+expect "Network gone"
+expect not "No network"
+tap "Call Anna"
+expect "Call ended"
+expect "Anna"
+expect label "No network"
+expect rules

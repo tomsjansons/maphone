@@ -1,4 +1,5 @@
 //! What a screen should be like, and what it is like instead.
+use crate::closest::closest;
 use crate::find::{Named, describe, list, several};
 use crate::words::Quoted;
 use alloc::format;
@@ -156,6 +157,9 @@ pub(crate) const COMPARISONS: [(&str, Comparison); 6] = [
     ("<", Comparison::Less),
 ];
 
+/// How many colours of the theme are named when one isn't there.
+const MOST_NAMES: usize = 3;
+
 /// A screen isn't as expected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mismatch {
@@ -205,7 +209,10 @@ impl Expect {
                 ([], true) => Err(self.not_there(tree, what)),
                 (found, false) => Err(self.but(format!("it is there: {}", list(found)))),
             },
-            Self::Element { which, check } => self.all_are(tree, which, check),
+            Self::Element { which, check } => match check.unknown_name(tree) {
+                Some(why) => Err(self.but(why)),
+                None => self.all_are(tree, which, check),
+            },
         }
     }
 
@@ -291,6 +298,30 @@ fn pixels(length: i64, scale: u16) -> i64 {
 }
 
 impl Check {
+    /// Why the theme can't be asked for this colour, to follow "but". A name that isn't there is a mistake in the test, and with
+    /// `!=` it would always be so.
+    fn unknown_name(&self, tree: &Tree) -> Option<String> {
+        let Self::Paint {
+            shade: Shade::Theme(name),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if !tree.on || tree.theme.contains_key(name) {
+            return None;
+        }
+        let names = tree.theme.keys().map(String::as_str);
+        let names = closest(name, names, MOST_NAMES);
+        if names.is_empty() {
+            return Some("this screen told no names of its theme".into());
+        }
+        let names = names.join(", theme.");
+        Some(format!(
+            "the theme has no colour {name}. The closest: theme.{names}"
+        ))
+    }
+
     /// The error says what it is instead, and can follow "it".
     fn judge(&self, node: &Node, scale: u16) -> Result<(), String> {
         let style = || {

@@ -1,4 +1,5 @@
 //! A screen at one moment: the tree that was given, and where everything in it lies.
+use crate::area::Area;
 use crate::element::Element;
 use crate::layout::Item;
 use crate::reach::View;
@@ -90,7 +91,12 @@ impl<A> Frame<A> {
     /// The one that [`crate::Ui::tap`] taps for this label. The same as [`Frame::find`] without a role, but what can't
     /// be tapped doesn't count.
     pub fn find_to_tap(&self, label: &str) -> Result<NodeId, ScreenProblem> {
-        self.search_to_tap(label).map(number)
+        self.search_to_tap(label, None).map(number)
+    }
+
+    /// Whether anything at all can be tapped now, maybe after scrolling.
+    pub fn can_be_tapped(&self) -> bool {
+        !self.can_be_used().is_empty()
     }
 
     pub(crate) fn search(&self, label: &str, role: Option<Role>) -> Result<usize, ScreenProblem> {
@@ -99,6 +105,16 @@ impl<A> Frame<A> {
             let whole = |index: &usize| self.reacting(*index).unwrap_or(*index);
             return self.only(label, named.iter().map(whole).collect());
         };
+        self.only(label, self.with_role(label, named, role)?)
+    }
+
+    /// Of these, those with this role, or else what can be tapped around them if that has it. At least one.
+    fn with_role(
+        &self,
+        label: &str,
+        named: Vec<usize>,
+        role: Role,
+    ) -> Result<Vec<usize>, ScreenProblem> {
         let has = |index: &usize| self.items.get(*index).is_some_and(|item| item.role == role);
         let one = |index: &usize| {
             Some(*index)
@@ -119,11 +135,19 @@ impl<A> Frame<A> {
                 there_are,
             });
         }
-        self.only(label, found)
+        Ok(found)
     }
 
-    pub(crate) fn search_to_tap(&self, label: &str) -> Result<usize, ScreenProblem> {
-        let named = self.named(label)?;
+    /// With a role, either what reacts has it, or the text inside that has the label.
+    pub(crate) fn search_to_tap(
+        &self,
+        label: &str,
+        role: Option<Role>,
+    ) -> Result<usize, ScreenProblem> {
+        let mut named = self.named(label)?;
+        if let Some(role) = role {
+            named = self.with_role(label, named, role)?;
+        }
         let found: Vec<usize> = named.iter().filter_map(|one| self.reacting(*one)).collect();
         if found.is_empty() {
             return Err(ScreenProblem::NotTappable {
@@ -194,9 +218,9 @@ impl<A> Frame<A> {
 
     /// The topmost element at this pixel that a finger can't go through.
     pub(crate) fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        self.items
-            .iter()
-            .rposition(|item| item.stops() && item.visible.is_some_and(|visible| visible.has(x, y)))
+        let there = self.within(Area::pixel(x, y), &View::default());
+        let mut there = there.into_iter().rev().map(|(index, _)| index);
+        there.find(|index| self.items.get(*index).is_some_and(Item::stops))
     }
 
     /// The element itself or the nearest around it that can be tapped.

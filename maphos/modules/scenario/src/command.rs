@@ -1,12 +1,12 @@
 //! Everything that can be said, and its text.
 use crate::expect::Expect;
-use crate::find::Named;
+use crate::find::ROLES;
 use crate::times::{Clock, Span};
 use crate::words::{Plain, Quoted};
 use alloc::string::String;
 use core::fmt;
 use device_api::{Millis, Network, NetworkKind, RequestKind};
-use sim_api::{Coverage, FaultKind, FaultOn, OtherSide, Target, Who, WorldCommand};
+use sim_api::{Coverage, FaultKind, FaultOn, Key, OtherSide, Target, Who, WorldCommand};
 
 /// One thing to do or to look at. Its text can be read again, and gives the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,8 +18,42 @@ pub enum Command {
     World(WorldCommand),
     /// Something with a screen.
     Screen(Window, Act),
+    /// Something with one of the programs themselves.
+    Program(Deed, Program),
     /// Shows what has happened so far.
     Log,
+}
+
+/// What to do with a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    /// Ends it at once, without letting it tidy up.
+    Kill,
+    /// Starts it again. If it still runs, it is killed first.
+    Restart,
+}
+
+/// One of the programs of an instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Program {
+    /// The made-up world. Begins anew when it is started again.
+    World,
+    /// The phone service.
+    Phone,
+    /// What draws the phone's screen.
+    Screen,
+    /// The controls of the world.
+    Controls,
+}
+
+impl Program {
+    /// All there are.
+    pub const ALL: [Self; 4] = [Self::World, Self::Phone, Self::Screen, Self::Controls];
+
+    /// Its word in a command.
+    pub fn word(self) -> &'static str {
+        word_for(&PROGRAMS, &self)
+    }
 }
 
 /// Which screen.
@@ -46,13 +80,15 @@ pub enum Act {
         /// Where to.
         file: String,
     },
-    /// Taps.
-    Tap(Aim),
+    /// Taps. With a label, the screen finds the one that can be tapped.
+    Tap(Target),
     /// Types.
     Type {
         /// What.
         text: String,
     },
+    /// Presses a key, or the power button.
+    Press(Key),
     /// Fails if it isn't so.
     Expect(Expect),
     /// Lets time pass until it is so.
@@ -62,29 +98,6 @@ pub enum Act {
         /// How long at most. [`DEFAULT_WAIT`] if nothing is said.
         within: Millis,
     },
-}
-
-/// Where to tap.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Aim {
-    /// An element. Without a role, the screen finds the one that can be tapped.
-    At(Named),
-    /// A position in pixels of the screen, from the top left.
-    Position {
-        /// To the right.
-        x: i32,
-        /// Down.
-        y: i32,
-    },
-}
-
-impl From<Target> for Aim {
-    fn from(target: Target) -> Self {
-        match target {
-            Target::Label(label) => Self::At(Named { role: None, label }),
-            Target::At { x, y } => Self::Position { x, y },
-        }
-    }
 }
 
 /// How long `wait` waits if it isn't told.
@@ -108,22 +121,32 @@ impl From<Command> for Line {
     }
 }
 
-/// How requests are called. Each in the words of `device-api`.
-pub(crate) const REQUESTS: [(&str, RequestKind); 14] = [
-    ("calls-state", RequestKind::CallsState),
-    ("call-start", RequestKind::CallStart),
-    ("call-answer", RequestKind::CallAnswer),
-    ("call-hang-up", RequestKind::CallHangUp),
-    ("call-hold", RequestKind::CallHold),
-    ("call-resume", RequestKind::CallResume),
-    ("call-tone", RequestKind::CallTone),
-    ("texts-state", RequestKind::TextsState),
-    ("text-send", RequestKind::TextSend),
-    ("text-taken", RequestKind::TextTaken),
-    ("battery-state", RequestKind::BatteryState),
-    ("network-state", RequestKind::NetworkState),
-    ("time-state", RequestKind::TimeState),
-    ("wake-at", RequestKind::WakeAt),
+/// How requests are called.
+pub(crate) const REQUESTS: [(&str, RequestKind); RequestKind::ALL.len()] = {
+    let mut all = [("", RequestKind::CallsState); RequestKind::ALL.len()];
+    let mut n = 0;
+    while n < all.len() {
+        all[n] = (RequestKind::ALL[n].name(), RequestKind::ALL[n]);
+        n += 1;
+    }
+    all
+};
+
+pub(crate) const PROGRAMS: [(&str, Program); 4] = [
+    ("world", Program::World),
+    ("phone", Program::Phone),
+    ("screen", Program::Screen),
+    ("controls", Program::Controls),
+];
+
+/// How keys are called. In one word each, as a command has no quotes for them.
+pub(crate) const KEYS: [(&str, Key); 6] = [
+    ("power", Key::Power),
+    ("enter", Key::Enter),
+    ("backspace", Key::Backspace),
+    ("tab", Key::Tab),
+    ("back-tab", Key::BackTab),
+    ("escape", Key::Escape),
 ];
 
 pub(crate) const FAULTS: [(&str, FaultKind); 3] = [
@@ -159,6 +182,8 @@ impl fmt::Display for Command {
                 }
                 write!(f, "{act}")
             }
+            Self::Program(Deed::Kill, program) => write!(f, "kill {}", program.word()),
+            Self::Program(Deed::Restart, program) => write!(f, "restart {}", program.word()),
             Self::Log => f.write_str("log"),
         }
     }
@@ -209,7 +234,7 @@ fn world(f: &mut fmt::Formatter<'_>, command: &WorldCommand) -> fmt::Result {
         WorldCommand::Fault(fault) => {
             let on = match &fault.on {
                 FaultOn::Device(device) => device.name(),
-                FaultOn::Request(kind) => word_for(&REQUESTS, kind),
+                FaultOn::Request(kind) => kind.name(),
             };
             write!(f, "fault {on} {}", word_for(&FAULTS, &fault.kind))?;
             fault
@@ -219,6 +244,7 @@ fn world(f: &mut fmt::Formatter<'_>, command: &WorldCommand) -> fmt::Result {
         WorldCommand::NoFaults => f.write_str("no faults"),
         WorldCommand::Situation => f.write_str("situation"),
         WorldCommand::TimeTo { at } => write!(f, "# time to {} after the start", Span(*at)),
+        WorldCommand::TimeSkip { by } => write!(f, "time skip {}", Span(*by)),
         WorldCommand::Watch => f.write_str("# watch"),
     }
 }
@@ -232,9 +258,13 @@ impl fmt::Display for Act {
                 f.write_str(if *style { " --style" } else { "" })
             }
             Self::Screenshot { file } => write!(f, "screenshot {}", Plain(file)),
-            Self::Tap(Aim::At(what)) => write!(f, "tap {what}"),
-            Self::Tap(Aim::Position { x, y }) => write!(f, "tap {x},{y}"),
+            Self::Tap(Target::Label(label)) => write!(f, "tap {}", Quoted(label)),
+            Self::Tap(Target::WithRole { role, label }) => {
+                write!(f, "tap {} {}", word_for(&ROLES, role), Quoted(label))
+            }
+            Self::Tap(Target::At { x, y }) => write!(f, "tap {x},{y}"),
             Self::Type { text } => write!(f, "type {}", Quoted(text)),
+            Self::Press(key) => write!(f, "press {}", word_for(&KEYS, key)),
             Self::Expect(what) => write!(f, "expect {what}"),
             Self::Wait { what, within } => {
                 write!(f, "wait {what}")?;

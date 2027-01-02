@@ -1,0 +1,16 @@
+# Anna calls, and somebody answers, sees the seconds count, and hangs up.
+call from anna
+expect "Anna"
+expect "Ringing here"
+expect "Answer" color = theme.accept
+expect "Answer" height >= 48
+expect rules
+tap "Answer"
+expect "00:00"
+time +5s
+expect "00:05"
+tap "Hang up"
+expect "Call ended"
+expect "Hung up here"
+tap "Close"
+expect "Contacts"

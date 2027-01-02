@@ -51,6 +51,7 @@ impl World {
             }
             WorldCommand::TimeBy { by } => self.go_to(self.at.plus(by)),
             WorldCommand::TimeTo { at } => self.go_to(at),
+            WorldCommand::TimeSkip { by } => self.skip(by),
             WorldCommand::SetClock(to) => {
                 self.clock = self.new_clock(to).ok_or(WorldProblem::NoSuchTime)?;
                 self.set_at = self.at;
@@ -106,6 +107,22 @@ impl World {
         self.go_on(target);
         Ok(WorldDone::Time {
             at: self.at,
+            target,
+            clock: self.clock(),
+        })
+    }
+
+    fn skip(&mut self, by: Millis) -> Result<WorldDone, WorldProblem> {
+        let target = self.at.plus(by);
+        if target > END {
+            return Err(WorldProblem::NoSuchTime);
+        }
+        self.pass(target);
+        if self.mode == ClockMode::Real {
+            self.skipped = self.skipped.plus(by);
+        }
+        Ok(WorldDone::Time {
+            at: target,
             target,
             clock: self.clock(),
         })
