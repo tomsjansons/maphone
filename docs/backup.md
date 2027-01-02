@@ -68,9 +68,17 @@ neither replaces the other. All other partitions were still as in `full` on that
 The partition table's second copy is in `full/gpt_second.bin`, read on 2027-01-02. `gpt_backup.bin` is not
 it: that is the first copy again.
 
+Both are also in the copy outside the laptop, `devinator-share/maphone`, in the same layout. They were
+downloaded again on 2027-01-02 and were the same.
+
 ## Ending a session
-**mtkclient's `reset` doesn't restart this phone.** It goes on waiting, deaf to everything, until the
-cable is pulled. Don't use it while nobody is there. A USB reset from the laptop doesn't help.
+**Somebody has to be there to pull the cable, so only use mtkclient when the user is.** Leave out `reset`:
+when the last command is done, pull the cable and start the phone with the power button.
+
+`reset` doesn't restart this phone. mtkclient then prints "Disconnect usb cable to power off", and means it:
+its helper (USB ID `0e8d:2001`) stays, deaf to everything, until the cable is out. A USB reset from the
+laptop doesn't help. The phone doesn't charge in there either: in the night to 2027-01-02 it sat in the
+helper for nine hours and went from 4.10 V to 3.72 V.
 
 ## If it goes wrong
 - Restart the phone: unplug it and hold power for 10 seconds or more.

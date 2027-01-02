@@ -751,7 +751,6 @@ With the user, on the images with suspend:
   [the master plan](../roadmap/masterplan.md#what-we-measured).
 - Licence changed by the user's decision: GPL-3.0-only for our own code. `kernel/` stays GPL-2.0-only.
 
-
 ### Writing to `userdata` on Linux 7.4, laptop only so far
 **Nothing of this has run on the phone yet.** No partition was read or written there.
 
@@ -760,6 +759,8 @@ With the user, on the images with suspend:
   [device.md](device.md#what-keeps-the-rest-of-the-chip-safe).
 - **Found while preparing:** our backup of the second partition table is a copy of the first one.
   The real second copy, in the chip's last sectors, was only saved on 2027-01-02.
+  It and today's state of five partitions are now also outside the laptop, see
+  [backup.md](backup.md#two-states-of-five-partitions).
 - **The rules by themselves** (`scripts/test_guard.sh`): every limit, then 197 million random checks
   against a second set of rules written in another way, and against a made-up card that obeys
   whatever gets through. No difference. Then the rules were broken on purpose in 55 ways, one at a
