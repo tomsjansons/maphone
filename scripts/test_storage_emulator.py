@@ -152,7 +152,7 @@ def check_commands(path):
 class Phone:
     running = []
 
-    def __init__(self, name, write=None, card=None, faults=0, seed=1, ramdisk="ramdisk.gz", kind=""):
+    def __init__(self, name, write=None, card=None, faults=0, seed=1, ramdisk="ramdisk.gz", kind="", append=""):
         """KIND of card: "" has reliable write and a cache, NO_REL and NO_CACHE lack one of them"""
         DIR.mkdir(parents=True, exist_ok=True)
         Phone.running.append(self)
@@ -168,7 +168,7 @@ class Phone:
         self.qemu = subprocess.Popen(
             [QEMU, "-M", "virt", "-cpu", "cortex-a7", "-m", "512", "-nographic", "-net", "none", "-L",
              ROOT / "build/qemu/qemu-10.0.11/pc-bios", "-serial", "mon:stdio", "-kernel", KERNEL, "-initrd", DIR / ramdisk,
-             "-append", "console=ttyAMA0 loglevel=1 panic=1 maphone.tty=ttyAMA0",
+             "-append", f"console=ttyAMA0 loglevel=1 panic=1 maphone.tty=ttyAMA0 {append}",
              "-drive", f"if=sd,format=raw,file={self.card}"],
             env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.wait_for_shell()
