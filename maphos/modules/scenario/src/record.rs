@@ -6,7 +6,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use device_api::Millis;
 use sim_api::{
-    ClockMode, Coverage, Live, ScreenReport, SetClock, Situation, WorldCommand, WorldDone,
+    ClockMode, Coverage, Live, ScreenReport, SetClock, Situation, Target, WorldCommand, WorldDone,
     WorldReport,
 };
 
@@ -110,6 +110,13 @@ impl Recorder {
                 self.write_typed(&mut lines);
                 self.at = self.at.max(at.unwrap_or(self.at));
                 self.write_time(&mut lines);
+                if matches!(target, Target::Label(label) if label.is_empty()) {
+                    lines.push(
+                        "# Something without a label was tapped here. The screen didn't say where, so it isn't in here."
+                            .into(),
+                    );
+                    return lines;
+                }
                 let tap = Command::Screen(Window::Phone, Act::Tap(target.clone().into()));
                 lines.push(tap.to_string());
             }

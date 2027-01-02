@@ -30,7 +30,8 @@ pub(crate) fn meant<'a>(
 ) -> Option<&'a str> {
     let best = closest(wanted, there_are, 1).pop()?;
     let wanted = letters(wanted);
-    (distance(&wanted, &letters(best)) <= wanted.len().div_ceil(3).min(3)).then_some(best)
+    // One letter in three, but one is always fine. With more, `exit` would be `wait`, and `visible` would be `disabled`.
+    (distance(&wanted, &letters(best)) <= (wanted.len() / 3).clamp(1, 3)).then_some(best)
 }
 
 fn letters(text: &str) -> Vec<char> {

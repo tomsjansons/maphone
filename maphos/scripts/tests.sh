@@ -32,8 +32,10 @@ if [ "${1:-}" = one ]; then
 	else
 		echo "$name: FAILED with $result after $seconds s"
 		cat "$log"
+		# Not with its own number: after 255, xargs would leave out the rest.
+		exit 1
 	fi
-	exit "$result"
+	exit 0
 fi
 
 mkdir -p "$logs"

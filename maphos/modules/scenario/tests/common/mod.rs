@@ -209,6 +209,13 @@ impl Outside {
                 RunEvent::Screen(self.screen(command))
             }
             Next::Log => RunEvent::Logged,
+            Next::Sleep(nap) => {
+                self.steps.push(format!("Sleep {}", nap.0));
+                // The laptop's clock has gone on. The shell of the world tells it that.
+                let at = self.world.at().plus(nap);
+                self.event(Event::Tick { at });
+                RunEvent::Slept
+            }
             Next::End(_) => panic!("the end needs no answer"),
         }
     }

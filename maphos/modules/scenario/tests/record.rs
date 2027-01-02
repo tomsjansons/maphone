@@ -129,6 +129,20 @@ fn with_the_real_clock_time_becomes_lines() {
     );
 }
 
+/// Nobody can tap that again, and the line for it couldn't be read.
+#[test]
+fn a_tap_on_something_without_a_label() {
+    let (mut recorder, _) = Recorder::new(&Outside::new().situation());
+    let tap = |target| ScreenReport::Tapped(target);
+    let lines = recorder.screen(&tap(Target::Label("".into())), Some(Millis(500)));
+    assert_eq!(lines[0], "time +500ms");
+    assert!(lines[1].starts_with("# Something without a label was tapped here"));
+    assert_eq!(read(&lines.join("\n")).unwrap().len(), 1);
+    // This is how the screen should say it.
+    let lines = recorder.screen(&tap(Target::At { x: 3, y: 4 }), None);
+    assert_eq!(lines, ["tap 3,4"]);
+}
+
 #[test]
 fn it_begins_with_how_it_was() {
     let mut outside = Outside::new();

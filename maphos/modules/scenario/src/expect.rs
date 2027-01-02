@@ -183,13 +183,13 @@ impl Expect {
     pub fn question(&self) -> ScreenCommand {
         match self {
             Self::Rules => ScreenCommand::Rules,
-            // Also for what needs no style: only that says which of several elements are covered.
-            Self::Element { .. } => ScreenCommand::Tree { style: true },
-            Self::Lit(_) | Self::Text { .. } => ScreenCommand::Tree { style: false },
+            // Also for what needs no style: only that says what can be seen.
+            _ => ScreenCommand::Tree { style: true },
         }
     }
 
-    /// Whether the screen is like this. Rules can't be judged by a tree, so they fail here.
+    /// Whether the screen is like this. What can't be seen counts as not there, so the tree needs its style. Rules can't be judged
+    /// by a tree, so they fail here.
     pub fn judge(&self, tree: &Tree) -> Result<(), Mismatch> {
         match self {
             Self::Lit(lit) if tree.on == *lit => Ok(()),
@@ -197,7 +197,10 @@ impl Expect {
                 Err(self.but(format!("the screen is {}", crate::command::on_off(tree.on))))
             }
             Self::Rules => Err(self.but("a tree doesn't say that".into())),
-            Self::Text { what, there } => match (what.find(tree).as_slice(), there) {
+            // Nobody could tell then whether a text is hidden, and `not` would pass.
+            Self::Text { .. } | Self::Element { .. } if no_style(tree) => Err(self
+                .but("the tree came without its style, so it doesn't say what can be seen".into())),
+            Self::Text { what, there } => match (what.seen(tree).as_slice(), there) {
                 ([_, ..], true) | ([], false) => Ok(()),
                 ([], true) => Err(self.not_there(tree, what)),
                 (found, false) => Err(self.but(format!("it is there: {}", list(found)))),
@@ -208,7 +211,7 @@ impl Expect {
 
     /// Several elements can be meant. If all are so, or none, it doesn't matter which one. Otherwise it has to be said.
     fn all_are(&self, tree: &Tree, which: &Named, check: &Check) -> Result<(), Mismatch> {
-        let found = which.find(tree);
+        let found = which.seen(tree);
         let scale = scale_of(tree);
         let judged: Vec<Result<(), String>> =
             found.iter().map(|node| check.judge(node, scale)).collect();
@@ -276,6 +279,11 @@ impl Expect {
     }
 }
 
+fn no_style(tree: &Tree) -> bool {
+    let nodes = tree.nodes();
+    tree.on && nodes.iter().any(|(_, node)| node.style.is_none())
+}
+
 /// The size of a length of 100, in pixels, as `ui` calls it.
 ///
 /// `sim_api::Tree` is getting a field `scale` for it. Until it is there, every screen counts as one of 100 %, so `48` is 48
@@ -306,11 +314,10 @@ impl Check {
             Self::Focused => "isn't focused".into(),
             Self::Paint { of, same, shade } => {
                 let paint = of.get(style()?);
-                if paint.is_some_and(|paint| shade.is(paint)) == *same {
-                    return Ok(());
-                }
                 match paint {
+                    // Also for `!=`: a colour that isn't there is no other colour.
                     None => "has none".into(),
+                    Some(paint) if shade.is(paint) == *same => return Ok(()),
                     Some(Paint {
                         color,
                         theme: Some(name),
@@ -339,10 +346,11 @@ impl Check {
                     Words::Value => node.value.as_deref(),
                     Words::Font => style()?.font.as_deref(),
                 };
-                if (got == Some(text)) == *same {
-                    return Ok(());
+                match got {
+                    None => "has none".into(),
+                    Some(got) if (got == text) == *same => return Ok(()),
+                    Some(got) => format!("has {}", Quoted(got)),
                 }
-                got.map_or_else(|| "has none".into(), |got| format!("has {}", Quoted(got)))
             }
         };
         Err(instead)

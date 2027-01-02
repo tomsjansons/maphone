@@ -21,6 +21,12 @@ fn says(line: &str, parts: &[&str]) {
     }
 }
 
+#[track_caller]
+fn says_not(line: &str, part: &str) {
+    let said = problem(line);
+    assert!(!said.contains(part), "{line:?}: {said}");
+}
+
 /// Each of these is written the way it comes back.
 #[test]
 fn everything_comes_back_the_same() {
@@ -288,6 +294,21 @@ fn errors_say_what_is_possible() {
     says("time 2027-01-04 10:00 +15:00", &["at most 14 hours"]);
     says("tree --styl", &["--styl is too much", "--style"]);
     says("tap", &["the label or position is missing"]);
+    // Words that no scenario has. None of them is a slip of the pen.
+    for (word, why) in [
+        ("stop", "ends by itself after its last line"),
+        ("exit", "ends by itself after its last line"),
+        ("quit", "ends by itself after its last line"),
+        ("start", "only of the program sim"),
+        ("record", "only of the program sim"),
+        ("shell", "only of the program sim"),
+        ("sim battery 3", "without sim in front"),
+    ] {
+        says(word, &[why, "possible: call, text"]);
+        says_not(word, "Did you mean");
+    }
+    // Half of its letters are others, so that wasn't meant.
+    says_not("halt", "Did you mean");
     says("tap 10 20", &["20 is too much", "tap X,Y"]);
     says(
         "expect",
@@ -301,8 +322,62 @@ fn errors_say_what_is_possible() {
     says("expect \"Answer\" enable", &["Did you mean enabled?"]);
     says(
         "expect \"Answer\" height 48",
-        &["height needs a comparison", "In a shell"],
+        &["height needs a comparison"],
     );
+    // Nothing was taken away from a file.
+    says_not("expect \"Answer\" height 48", "In a shell");
+    let shell = Command::from_shell(&["expect", "Answer", "height", "48"]);
+    let said = shell.unwrap_err().to_string();
+    assert!(said.contains("In a shell, put it in quotes"), "{said}");
+    for (sign, meant) in [
+        ("=>", ">="),
+        ("==", "="),
+        ("=<", "<="),
+        ("<>", "!="),
+        ("=!", "!="),
+    ] {
+        for blank in ["", " "] {
+            let line = format!("expect \"Answer\" height{blank}{sign}{blank}48");
+            let why = format!("{sign} is no comparison. Did you mean {meant}?");
+            says(&line, &[&why]);
+        }
+    }
+    says(
+        "expect \"A\" color == theme.accept",
+        &["== is no comparison"],
+    );
+    says("expect \"A\" height ><= 4", &["><= is no comparison\n"]);
+    // The hint about quotes, only where a text without them comes right before.
+    for line in [
+        "tap Hang up",
+        "type On my way",
+        "text from dad On my way",
+        "call from Big Bob",
+        "screenshot my picture.png",
+        "expect Call ended height = 3",
+        "wait Call ended",
+    ] {
+        says(line, &["A text of several words needs quotes"]);
+    }
+    for line in [
+        "battery 3 4",
+        "log all",
+        "tap \"Hang\" up",
+        "tap 3,4 5",
+        "expect Answer color = green",
+        "expect Answer height = tall",
+        "expect Answer heigth = 3",
+        "expect Answer enabled now",
+        "expect \"Call\" ended",
+        "expect off now",
+    ] {
+        says_not(line, "needs quotes");
+    }
+    for line in ["expect \"Answer\" visible", "expect Answer hidden"] {
+        says(line, &["is no field", "text"]);
+        says_not(line, "Did you mean");
+        says_not(line, "needs quotes");
+    }
     says(
         "expect \"Answer\" height >= tall",
         &["tall is no whole number", "100 %"],

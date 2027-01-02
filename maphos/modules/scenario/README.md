@@ -29,7 +29,7 @@ Empty lines do nothing.
 | `charging on` or `off` | `charging on` | |
 | `network none`, `slow` or `good` | `network slow` | |
 | `network 2g 0..100`, or `3g`, `4g`, `5g` | `network 4g 15` | Strength in percent |
-| `time +LENGTH` | `time +1h30m` | Lets time pass. Units `d h m s ms` |
+| `time +LENGTH` | `time +1h30m` | Lets time pass. Units `d h m s ms`. With the real clock it sleeps so long |
 | `time HOUR:MINUTE` | `time 14:30` | Sets the clock. No time passes |
 | `time DATE TIME [ZONE]` | `time 2027-01-04 09:00:00 +02:00` | The same. Seconds can be left out |
 | `device calls`, `texts`, `battery`, `network` or `time`, and `on` or `off` | `device calls off` | As if the phone had none |
@@ -38,7 +38,7 @@ Empty lines do nothing.
 | `situation` | `situation` | How everything in the world is |
 | `tree [--json] [--style]` | `tree --style` | What is on the screen. With `--style` always JSON |
 | `screenshot FILE` | `screenshot now.png` | |
-| `tap [ROLE] LABEL` | `tap "Answer"` | The whole label. Fails if that is nothing to tap |
+| `tap [ROLE] LABEL` | `tap "Answer"` | The whole label. Fails if that is nothing to tap, and with a role if something else was tapped |
 | `tap X,Y` | `tap 270,900` | Pixels from the top left. Tapping nothing is fine |
 | `type TEXT` | `type "On my way"` | |
 | `expect WHAT` | `expect "Answer" height >= 48` | Fails if it isn't so now |
@@ -53,8 +53,8 @@ Requests: `calls-state`, `call-start`, `call-answer`, `call-hang-up`, `call-hold
 
 | | It is so when |
 |---|---|
-| `"Mum"` | This is a whole label, or what a text field holds. Large and small letters matter |
-| `not "Mum"` | It isn't |
+| `"Mum"` | This is a whole label, or what a text field holds, and somebody can see it. Large and small letters matter |
+| `not "Mum"` | It isn't, or nobody can see it |
 | `button "Answer"`, `not button "Answer"` | The same, but it has to be a button. Possible wherever a label stands |
 | `on`, `off` | The screen is lit, or isn't |
 | `rules` | The screen breaks none of the rules for every screen |
@@ -67,8 +67,17 @@ Requests: `calls-state`, `call-start`, `call-answer`, `call-hang-up`, `call-hold
 
 Roles: `window`, `group`, `label`, `heading`, `button`, `switch`, `slider`, `text_field`, `list`, `list_item`, `image`, `alert`.
 
+**What can't be seen isn't there**, for `expect` and `wait`. The error says "it is in the tree, but can't be seen", and why:
+- It is scrolled away or cut off, has no size, or has opacity 0.
+- Others cover all of it, together or one alone. Only what is filled and lets nothing through counts. Round corners
+  count as if they weren't round.
+
+What is covered in part can be seen. `tap` is different: it finds what is scrolled away, and the screen scrolls there.
+
+**`!=` needs something to compare.** An element without a border has no other colour there, so `border_color != #ffffff` fails with "it has none".
+
 **If several elements have the label:**
-- One that nothing lies on, and that can be seen, comes before the others.
+- One that nothing lies on comes before the others.
 - A text inside a button of the same name means the button.
 - If all that are left are so, it passes, and if none is, it fails. If they differ, it fails too, lists them, and asks for the role.
 - `tap "Answer"` leaves it to the screen, which takes the one that can be tapped. `tap button "Answer"` looks for it first. A position in
@@ -100,6 +109,7 @@ line 7: expect "Answre" -> FAILED: expected "Answre", but nothing is called that
 | `World(command)` | Send it to `world.sock` | `World(reply)` |
 | `Screen(window, command)` | Send it to `screen.sock` or `controls.sock` | `Screen(reply)` |
 | `Log` | Show the log | `Logged` |
+| `Sleep(length)` | Let so much real time pass. Only with the real clock | `Slept` |
 | `End(result)` | Stop. An error names the command and the reason | |
 
 If a step can't be done at all, the event is `Trouble(why)`, and the run ends with that. The first event is `Begin`.
@@ -107,11 +117,16 @@ If a step can't be done at all, the event is `Trouble(why)`, and the run ends wi
 - **Quiet** comes before the first command, after each one, and after each stop of the time.
 - **Time** goes from one thing that is due to the next. After 100,000 of them within one command the run fails, so it always comes to
   an end.
+- **A reply of the wrong kind** ends the run, such as a battery after `network slow`.
 - **`tap` with a role** asks for the tree first, as `sim-api` knows only labels and positions. If the label is there twice, it is tapped
-  by its position, so it can't be scrolled to then.
+  by its position, so it can't be scrolled to then. The reply must have its label, or that of something around it: a text inside
+  a button can't be tapped alone.
 - **The scale** of the screen isn't in `sim_api::Tree` yet, so everything counts as 100 %. When it is, `scale_of` in `src/expect.rs`
   is the only place to change.
-- **`wait`** looks at the screen first, and then after each stop. It works only with the clock that is moved by hand.
+- **`wait`** looks at the screen first, and then after each stop.
+- **With the real clock** nobody can move the time. The world says so, and then `time +` sleeps its whole length. `wait` sleeps 100 ms, or a
+  600th of its limit if that is longer, waits for quiet and looks again. Its limit counts only the sleeps. This is for trying things in
+  a window. Tests use the clock that is moved by hand: it is faster, and the same each time.
 - **Nothing after a failure is done.** That is the moment to keep the log, the tree and a picture.
 
 ## Recording one
@@ -124,10 +139,12 @@ Send `watch` to the world and to the phone's screen. The answer of the world goe
 - **With the real clock** the time between two things becomes a line, such as `time +1s300ms`. A screen doesn't know the time of the world.
   So ask the world for its `situation` at each report of the screen, and hand in its `at`. Otherwise a tap is as early as what
   came before it.
+- **A tap on something without a label** has to be reported with its position. With an empty label nobody knows where it was, so the recorder
+  writes only a comment.
 - Keys that come one after the other become one `type`. The time between them is lost.
 
 ## Tests
 `cargo test -p scenario`. `tests/common` has the real `world` and a tiny phone, so scenarios are really played there,
 the one from the roadmap too. The fuzz target throws in texts, commands, screens, replies and reports. It asserts
-that print and read agree, that a run ends and does its commands in order, and that a recording lasts as long as what
-was recorded.
+that print and read agree, that a run ends and does its commands in order, that only what has a visible pixel is there, and that
+a recording lasts as long as what was recorded.

@@ -254,7 +254,6 @@ fn a_label_that_is_there_twice() {
         "expect heading \"Answer\"",
         "expect not image \"Answer\"",
         "expect button \"Answer\" color = theme.accept",
-        "expect heading \"Answer\" background != theme.accept",
         // Both are, so it doesn't matter which one is meant.
         "expect \"Answer\" height = 72",
     ] {
@@ -283,7 +282,7 @@ fn what_is_covered_comes_last() {
     let tree = screen(vec![heading.clone(), button]);
     let green = "expect \"Answer\" background = theme.accept";
     assert_eq!(judge(&tree, green), Ok(()));
-    // But alone it counts.
+    // But alone it counts, as no cover hides all of it.
     let tree = screen(vec![heading]);
     assert!(judge(&tree, green).unwrap_err().ends_with("it has none"));
 }
@@ -340,6 +339,11 @@ fn tapping_by_role() {
     away.style.as_mut().unwrap().visible = None;
     let said = fails(tap(line, screen(vec![heading, away])));
     assert!(said.contains("covered or scrolled away"), "{said}");
+    // With only one of that name, the screen can scroll there.
+    let mut away = common::node(1, Role::Button, "Answer", None);
+    away.style.as_mut().unwrap().visible = None;
+    let scrolls = tap(line, screen(vec![away]));
+    assert_eq!(scrolls, tapped(Target::Label("Answer".into())));
 
     let mut outside = Outside::new();
     outside.passes("call from mum\ntap button \"Answer\"\nexpect \"00:00\"");
@@ -404,10 +408,291 @@ fn nothing_to_do() {
 }
 
 #[test]
-fn the_real_clock_cant_be_moved() {
+fn with_the_real_clock_it_sleeps() {
     let mut outside = Outside::with(ClockMode::Real);
-    let said = outside.fails("wait \"Mum\"");
-    assert!(said.contains("follows the laptop's clock"), "{said}");
+    let told = outside.passes(
+        "call from mum\ntap \"Answer\"\ntime +5s\nexpect \"00:05\"\nwait \"00:07\"\nwait \"00:07\"",
+    );
+    assert_eq!(
+        told[2..],
+        [
+            "line 3: time +5s -> 5s have passed on the laptop's clock",
+            "line 4: expect \"00:05\" -> it is so",
+            "line 5: wait \"00:07\" -> it is so after 2s",
+            "line 6: wait \"00:07\" -> it is so already",
+        ]
+    );
+    let naps = |outside: &Outside| -> Vec<u64> {
+        let naps = outside.steps.iter();
+        naps.filter_map(|step| step.strip_prefix("Sleep ")?.parse().ok())
+            .collect()
+    };
+    assert_eq!(naps(&outside)[..1], [5000]);
+    assert_eq!(naps(&outside)[1..], [100; 20]);
+
+    // The limit holds, whatever it is, and nobody looks a million times.
+    for (limit, count, first, last) in [
+        ("0s", 1, 0, 0),
+        ("250ms", 3, 100, 50),
+        ("1m", 600, 100, 100),
+        ("1h", 600, 6000, 6000),
+        ("100d", 600, 14_400_000, 14_400_000),
+    ] {
+        let mut outside = Outside::with(ClockMode::Real);
+        let said = outside.fails(&format!("wait \"Mum\" within {limit}"));
+        assert!(said.ends_with(&format!(". Waited {limit}")), "{said}");
+        let naps = naps(&outside);
+        assert_eq!(naps.len(), count, "{limit}");
+        assert_eq!((naps[0], naps[count - 1]), (first, last), "{limit}");
+        assert_eq!(
+            outside.world.at(),
+            Millis(naps.iter().sum()),
+            "the clock went on so long"
+        );
+    }
+}
+
+/// Between two looks, all is quiet.
+#[test]
+fn each_sleep_is_followed_by_quiet() {
+    let mut run = Run::new(read("wait \"Mum\"").unwrap());
+    let empty = || Event::Screen(Ok(ScreenDone::Tree(screen(vec![]))));
+    let real = || Event::World(Err(WorldProblem::ClockIsReal));
+    run.step(Event::Begin);
+    let look = run.step(Event::Quiet).next;
+    run.step(empty());
+    for slept in 0..3 {
+        let event = if slept == 0 { real() } else { empty() };
+        assert_eq!(run.step(event).next, Next::Sleep(Millis(100)));
+        assert_eq!(run.step(Event::Slept).next, Next::Quiet);
+        assert_eq!(run.step(Event::Quiet).next, look);
+    }
+}
+
+/// A node that lies on "Answer" from `twice`, which is at 10,20 and 200x72.
+fn cover(id: u32, x: i32, width: u32) -> Node {
+    let white = Paint {
+        color: Color::rgb(255, 255, 255),
+        theme: Some("surface".into()),
+    };
+    let mut cover = common::node(id, Role::Button, "Menu", Some(white));
+    cover.rect = Rect {
+        x,
+        y: 0,
+        width,
+        height: 300,
+    };
+    cover.style.as_mut().unwrap().visible = Some(cover.rect);
+    cover
+}
+
+#[test]
+fn what_cant_be_seen_isnt_there() {
+    let [_, mut button] = twice();
+    button.rect.y = 20;
+    button.style.as_mut().unwrap().visible = Some(button.rect);
+    let with = |change: &dyn Fn(&mut Node), covers: Vec<Node>| {
+        let mut button = button.clone();
+        change(&mut button);
+        let ids = covers.iter().map(|cover| cover.id).collect();
+        button.style.as_mut().unwrap().covered_by = ids;
+        let mut all = vec![button];
+        all.extend(covers);
+        screen(all)
+    };
+    let style =
+        |change: fn(&mut Style)| move |node: &mut Node| change(node.style.as_mut().unwrap());
+    let hidden = [
+        (
+            with(&style(|style| style.visible = None), vec![]),
+            "is scrolled away, or cut off by what is around it",
+        ),
+        (
+            with(&style(|style| style.opacity = 0), vec![]),
+            "is there with opacity 0",
+        ),
+        (with(&|node| node.rect.width = 0, vec![]), "has no size"),
+        (
+            with(&|_| (), vec![cover(8, 0, 540)]),
+            "is covered by button \"Menu\" at 0,0 540x300",
+        ),
+        // Each hides only a part.
+        (
+            with(&|_| (), vec![cover(8, 100, 200), cover(9, 0, 100)]),
+            "is covered by button \"Menu\" at 100,0 200x300 and button \"Menu\" at 0,0 100x300",
+        ),
+    ];
+    for (tree, why) in hidden {
+        for what in [
+            "\"Answer\"",
+            "button \"Answer\"",
+            "button \"Answer\" enabled",
+            "\"Answer\" color = theme.accept",
+        ] {
+            let said = judge(&tree, &format!("expect {what}")).unwrap_err();
+            let start = format!(
+                "expected {what}, but it is in the tree, but can't be seen: button at 10,20 "
+            );
+            assert!(said.starts_with(&start) && said.ends_with(why), "{said}");
+        }
+        let said = judge(&tree, "expect image \"Answer\"").unwrap_err();
+        assert!(said.contains("only something else called that"), "{said}");
+        assert_eq!(judge(&tree, "expect not \"Answer\""), Ok(()));
+    }
+
+    let see_through = |change: fn(&mut Style)| {
+        let mut cover = cover(8, 0, 540);
+        change(cover.style.as_mut().unwrap());
+        cover
+    };
+    for covers in [
+        // One column of pixels is left, at the edge or in the middle.
+        vec![cover(8, 0, 209)],
+        vec![cover(8, 0, 100), cover(9, 101, 300)],
+        vec![see_through(|style| style.opacity = 254)],
+        vec![see_through(|style| style.background = None)],
+        vec![see_through(|style| {
+            style.background.as_mut().unwrap().color.a = 254;
+        })],
+    ] {
+        let tree = with(&|_| (), covers);
+        assert_eq!(judge(&tree, "expect button \"Answer\""), Ok(()));
+        assert!(judge(&tree, "expect not \"Answer\"").is_err());
+    }
+    // One of several is enough, and the others don't confuse it.
+    let [heading, mut away] = twice();
+    away.style.as_mut().unwrap().visible = None;
+    let tree = screen(vec![heading, away]);
+    assert_eq!(judge(&tree, "expect \"Answer\" font_size = 24"), Ok(()));
+    assert!(judge(&tree, "expect button \"Answer\"").is_err());
+}
+
+/// Without the style nobody knows what can be seen, so it is always asked for, and has to come.
+#[test]
+fn the_style_is_needed() {
+    for line in [
+        "expect \"Answer\"",
+        "expect not \"Answer\"",
+        "wait \"Answer\"",
+    ] {
+        let mut run = Run::new(read(line).unwrap());
+        run.step(Event::Begin);
+        let asked = run.step(Event::Quiet).next;
+        let tree = ScreenCommand::Tree { style: true };
+        assert_eq!(asked, Next::Screen(Window::Phone, tree), "{line}");
+    }
+    let [mut heading, _] = twice();
+    heading.style = None;
+    let tree = screen(vec![heading]);
+    for line in ["expect \"Answer\"", "expect not \"Answer\""] {
+        let said = judge(&tree, line).unwrap_err();
+        assert!(said.contains("came without its style"), "{said}");
+    }
+}
+
+/// What isn't there is no other one.
+#[test]
+fn different_from_nothing_fails() {
+    let mut plain = common::node(1, Role::Label, "Mum", None);
+    plain.style.as_mut().unwrap().font_size = None;
+    plain.style.as_mut().unwrap().font = None;
+    let tree = screen(vec![plain]);
+    for check in [
+        "background != theme.accept",
+        "border_color != #ffffff",
+        "value != \"x\"",
+        "font != \"Inter\"",
+        "font_size != 3",
+    ] {
+        let said = judge(&tree, &format!("expect \"Mum\" {check}")).unwrap_err();
+        assert!(said.ends_with("but it has none"), "{said}");
+    }
+    assert_eq!(judge(&tree, "expect \"Mum\" color != theme.accept"), Ok(()));
+}
+
+#[test]
+fn something_else_was_tapped() {
+    let play = |line: &str, tree: Tree, label: &str| {
+        let mut run = Run::new(read(line).unwrap());
+        run.step(Event::Begin);
+        run.step(Event::Quiet);
+        run.step(Event::Screen(Ok(ScreenDone::Tree(tree))));
+        let label = Some(label.into());
+        let turn = run.step(Event::Screen(Ok(ScreenDone::Tapped { label, x: 3, y: 4 })));
+        match turn.next {
+            Next::End(Err(failed)) => Err(failed.to_string()),
+            next => {
+                assert_eq!(next, Next::Quiet);
+                Ok(turn.told.unwrap().to_string())
+            }
+        }
+    };
+    let [heading, button] = twice();
+    let line = "tap button \"Answer\"";
+    let wrong = "line 1: tap button \"Answer\" -> FAILED: button \"Answer\" should have been tapped, but it was \"Menu\" at 3,4";
+    // By its position, and by its label.
+    for tree in [screen(twice().into()), screen(vec![button.clone()])] {
+        assert_eq!(play(line, tree.clone(), "Menu").unwrap_err(), wrong);
+        assert!(play(line, tree.clone(), "").is_err());
+        assert!(play(line, tree, "Answer").is_ok());
+    }
+    // A text in a larger button can't be tapped alone.
+    let mut around = common::node(3, Role::Button, "Answer the call", None);
+    around.children = vec![heading];
+    let tree = screen(vec![around, button]);
+    let line = "tap heading \"Answer\"";
+    assert!(play(line, tree.clone(), "Answer the call").is_ok());
+    assert!(play(line, tree, "Menu").is_err());
+}
+
+/// Each command with an answer to another one.
+#[test]
+fn an_answer_to_something_else_is_no_success() {
+    let faults = || Event::World(Ok(WorldDone::Faults(vec![])));
+    let watching = || Event::Screen(Ok(ScreenDone::Watching));
+    let tree = || Event::Screen(Ok(ScreenDone::Tree(screen(vec![]))));
+    let rules = || Event::Screen(Ok(ScreenDone::Rules(vec![])));
+    for (line, event) in [
+        ("call from mum", faults()),
+        ("text from mum hi", faults()),
+        ("other side answers", faults()),
+        ("battery 3", faults()),
+        ("charging on", faults()),
+        ("network good", faults()),
+        ("time 14:30", faults()),
+        ("device calls off", faults()),
+        ("situation", faults()),
+        ("time +1s", faults()),
+        ("battery 3", Event::Logged),
+        ("battery 3", watching()),
+        ("log", faults()),
+        ("tree", watching()),
+        ("tree", faults()),
+        ("tree", Event::Logged),
+        ("screenshot a.png", tree()),
+        ("tap Answer", tree()),
+        ("tap 1,2", tree()),
+        ("tap button Answer", rules()),
+        ("type hi", tree()),
+        ("expect rules", tree()),
+        ("expect on", rules()),
+        ("expect Answer", watching()),
+        ("wait rules", tree()),
+        ("wait on", rules()),
+    ] {
+        let mut run = Run::new(read(line).unwrap());
+        run.step(Event::Begin);
+        run.step(Event::Quiet);
+        let turn = run.step(event.clone());
+        assert_eq!(turn.told, None, "{line}: {event:?}");
+        match turn.next {
+            Next::End(Err(Failed {
+                why: Why::Trouble(why),
+                ..
+            })) => assert!(!why.is_empty()),
+            other => panic!("{line}: {event:?}: {other:?}"),
+        }
+    }
 }
 
 #[test]

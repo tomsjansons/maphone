@@ -68,15 +68,17 @@ impl Command {
         if words.is_empty() {
             return Ok(None);
         }
-        command(&words).map(Some)
+        command(&words, false).map(Some)
     }
 
     /// The words after `sim`, as a shell hands them over. A shell takes quotes away, so a word that could be both is one of the
     /// language: `sim expect off` asks for the screen, and `sim expect '"off"'` for the text. A whole line in one word is fine
     /// too: `sim 'expect "Answer" height >= 48'`.
     pub fn from_shell(words: &[impl AsRef<str>]) -> Result<Self, Problem> {
+        // One word is a whole line in quotes. A shell has changed nothing in it.
+        let shell = words.len() > 1;
         let words = from_shell(words).map_err(|wrong| problem("", wrong.into()))?;
-        command(&words)
+        command(&words, shell)
     }
 }
 
@@ -121,12 +123,19 @@ fn all_commands() -> String {
 }
 
 /// The words of a command that haven't been read yet.
-struct Rest<'a>(&'a [Word]);
+struct Rest<'a> {
+    words: &'a [Word],
+    /// The last one that was read was a text without quotes, so the next one may belong to it.
+    after_bare_text: bool,
+    /// A shell has handed them over, and may have taken something away.
+    shell: bool,
+}
 
 impl<'a> Rest<'a> {
     fn next(&mut self) -> Option<&'a Word> {
-        let (first, rest) = self.0.split_first()?;
-        self.0 = rest;
+        let (first, rest) = self.words.split_first()?;
+        self.words = rest;
+        self.after_bare_text = false;
         Some(first)
     }
 
@@ -137,10 +146,18 @@ impl<'a> Rest<'a> {
             .ok_or_else(|| format!("{what} is missing at the end").into())
     }
 
+    /// The same for a text, which can have several words if it is in quotes.
+    fn text(&mut self, what: &str) -> Result<&'a str, Wrong> {
+        let bare = self.words.first().is_some_and(|word| !word.quoted);
+        let text = self.any(what)?;
+        self.after_bare_text = bare;
+        Ok(text)
+    }
+
     /// The next one, if it is this word of the language.
     fn is(&mut self, word: &str) -> bool {
         let found = self
-            .0
+            .words
             .first()
             .is_some_and(|next| !next.quoted && next.text == word);
         if found {
@@ -154,7 +171,7 @@ impl<'a> Rest<'a> {
         if self.is(word) {
             return Ok(());
         }
-        Err(match self.0.first() {
+        Err(match self.words.first() {
             Some(next) => format!("{} should be {word}", shown(next)),
             None => format!("{word} is missing at the end"),
         }
@@ -178,19 +195,21 @@ impl<'a> Rest<'a> {
 
     /// Nothing may be left.
     fn end(&self) -> Result<(), Wrong> {
-        let Some(next) = self.0.first() else {
+        let Some(next) = self.words.first() else {
             return Ok(());
         };
         let hint = if next.text.starts_with('#') {
             ". A comment after a command needs a blank behind its #"
-        } else if !next.quoted {
-            ". A text of several words needs quotes"
+        } else if self.after_bare_text && !next.quoted {
+            NEEDS_QUOTES
         } else {
             ""
         };
         Err(format!("{} is too much{hint}", shown(next)).into())
     }
 }
+
+const NEEDS_QUOTES: &str = ". A text of several words needs quotes";
 
 /// A word as it was written.
 fn shown(word: &Word) -> String {
@@ -214,8 +233,12 @@ fn no_such<'a>(what: &str, word: &Word, names: impl Iterator<Item = &'a str>) ->
     )
 }
 
-fn command(words: &[Word]) -> Result<Command, Problem> {
-    let mut rest = Rest(words);
+fn command(words: &[Word], shell: bool) -> Result<Command, Problem> {
+    let mut rest = Rest {
+        words,
+        after_bare_text: false,
+        shell,
+    };
     let begins = rest.next().filter(|word| !word.quoted);
     let begins = begins.map_or("", |word| word.text.as_str());
     let (begins, window) = if begins == "controls" {
@@ -252,7 +275,7 @@ fn other(begins: &str, rest: &mut Rest<'_>, words: &[Word]) -> Result<Command, W
         "text" => {
             rest.must("from")?;
             let who = who(rest)?;
-            let body = rest.any("the text")?;
+            let body = rest.text("the text")?;
             if body.is_empty() {
                 return Err(String::from("the text is empty").into());
             }
@@ -317,14 +340,33 @@ fn other(begins: &str, rest: &mut Rest<'_>, words: &[Word]) -> Result<Command, W
             let Some(first) = words.first() else {
                 return Err(String::from("there is no command").into());
             };
+            if let Some(why) = belongs_to_sim(first) {
+                return Err(why.into());
+            }
             let names = GUIDE.iter().map(|usage| usage.begins);
             return Err(no_such("command", first, names).into());
         }
     }))
 }
 
+/// Words that somebody knows from `sim`, or from elsewhere, but that no scenario has.
+fn belongs_to_sim(word: &Word) -> Option<String> {
+    let text = word.text.as_str();
+    match text {
+        _ if word.quoted => None,
+        "stop" | "exit" | "quit" | "end" => Some(format!(
+            "{text} is no command of a scenario. It ends by itself after its last line"
+        )),
+        "start" | "record" | "shell" | "help" => Some(format!(
+            "{text} is no command of a scenario, only of the program sim"
+        )),
+        "sim" => Some("here a command is written without sim in front".into()),
+        _ => None,
+    }
+}
+
 fn who(rest: &mut Rest<'_>) -> Result<Who, Wrong> {
-    let word = rest.any("the name or number")?;
+    let word = rest.text("the name or number")?;
     if word.is_empty() {
         return Err(String::from("the name is empty").into());
     }
@@ -410,7 +452,7 @@ fn act(begins: &str, rest: &mut Rest<'_>) -> Result<Act, Wrong> {
     Ok(match begins {
         "tree" => {
             let (mut style, mut json) = (false, false);
-            while !rest.0.is_empty() {
+            while !rest.words.is_empty() {
                 if rest.is("--style") {
                     style = true;
                 } else if rest.is("--json") {
@@ -422,20 +464,20 @@ fn act(begins: &str, rest: &mut Rest<'_>) -> Result<Act, Wrong> {
             Act::Tree { style, json }
         }
         "screenshot" => {
-            let file = rest.any("the name of the file")?;
+            let file = rest.text("the name of the file")?;
             if file.is_empty() || file.contains('\0') {
                 return Err(String::from("no file can be called that").into());
             }
             Act::Screenshot { file: file.into() }
         }
         "tap" => {
-            let position = rest.0.first().and_then(position);
+            let position = rest.words.first().and_then(position);
             if let Some(position) = position {
                 rest.next();
                 return Ok(Act::Tap(position));
             }
             let role = role(rest, |_| false);
-            let word = rest.any("the label or position")?;
+            let word = rest.text("the label or position")?;
             if word.is_empty() {
                 return Err(String::from(
                     "the label is empty. What has none is tapped by its position",
@@ -448,7 +490,7 @@ fn act(begins: &str, rest: &mut Rest<'_>) -> Result<Act, Wrong> {
             }))
         }
         "type" => Act::Type {
-            text: rest.any("the text")?.into(),
+            text: rest.text("the text")?.into(),
         },
         "expect" => Act::Expect(expect(rest, false)?),
         _ => {
@@ -474,7 +516,7 @@ fn position(word: &Word) -> Option<Aim> {
 /// A role, if a label follows. Alone it is a label itself: `expect button` looks for the text "button". `goes_on` says which
 /// words without quotes can follow a label.
 fn role(rest: &mut Rest<'_>, goes_on: impl Fn(&str) -> bool) -> Option<Role> {
-    let [first, next, ..] = rest.0 else {
+    let [first, next, ..] = rest.words else {
         return None;
     };
     if first.quoted || (!next.quoted && goes_on(&next.text)) {
@@ -508,7 +550,8 @@ fn expect(rest: &mut Rest<'_>, waiting: bool) -> Result<Expect, Wrong> {
     if label.is_empty() {
         return wrong(String::from("the text is empty"), WHAT);
     }
-    let more = rest.0.first();
+    rest.after_bare_text = !quoted;
+    let more = rest.words.first();
     let more = more.filter(|next| !(waiting && !next.quoted && next.text == "within"));
     if more.is_none() {
         let what = Named { role, label };
@@ -520,18 +563,7 @@ fn expect(rest: &mut Rest<'_>, waiting: bool) -> Result<Expect, Wrong> {
             "not [ROLE] TEXT, TEXT disabled, or TEXT FIELD != VALUE",
         );
     }
-    let check = check(rest, waiting).map_err(|one| Wrong {
-        // `expect Call ended`
-        possible: one.possible.map(|possible| {
-            let hint = if quoted {
-                ""
-            } else {
-                ". A text of several words needs quotes"
-            };
-            format!("{possible}{hint}")
-        }),
-        ..one
-    })?;
+    let check = check(rest, waiting)?;
     let which = Named { role, label };
     Ok(Expect::Element { which, check })
 }
@@ -559,6 +591,7 @@ fn check(rest: &mut Rest<'_>, waiting: bool) -> Result<Check, Wrong> {
             return Ok(check);
         }
     }
+    let after_bare_text = rest.after_bare_text;
     let Some(first) = rest.next() else {
         return wrong(String::from("the field is missing at the end"), FIELDS);
     };
@@ -572,10 +605,25 @@ fn check(rest: &mut Rest<'_>, waiting: bool) -> Result<Check, Wrong> {
             quoted: first.quoted,
         };
         let hint = if waiting { ", or within LENGTH" } else { "" };
-        return wrong(
-            no_such("field", &word, states_and_fields()),
-            format!("enabled, disabled, focused, {FIELDS}{hint}"),
-        );
+        let possible = format!("enabled, disabled, focused, {FIELDS}{hint}");
+        let seen = match word.text.as_str() {
+            _ if word.quoted => None,
+            "visible" | "shown" => Some("A text alone means already that it can be seen"),
+            "hidden" | "invisible" => Some("For that, put not in front of the text"),
+            _ => None,
+        };
+        if let Some(seen) = seen {
+            return wrong(format!("{} is no field. {seen}", word.text), possible);
+        }
+        // `expect Call ended`
+        let guess = meant(&word.text, states_and_fields()).is_some();
+        let hint = if after_bare_text && !word.quoted && !guess {
+            NEEDS_QUOTES
+        } else {
+            ""
+        };
+        let why = no_such("field", &word, states_and_fields());
+        return wrong(format!("{why}{hint}"), possible);
     }
 
     let sign = if glued.is_empty() {
@@ -584,16 +632,30 @@ fn check(rest: &mut Rest<'_>, waiting: bool) -> Result<Check, Wrong> {
         None
     };
     let signed = sign.map_or(glued, |word| word.text.as_str());
-    // The longer ones first, or `>=` would be taken for `>`.
-    let mut known = COMPARISONS;
-    known.sort_by_key(|(name, _)| core::cmp::Reverse(name.len()));
-    let found = known
-        .iter()
-        .find_map(|(name, is)| Some((*is, signed.strip_prefix(name)?)));
-    let Some((is, glued)) = found else {
+    // All of them, or `=>` would be taken for `=`, and `>` for the value.
+    let end = signed.find(|c| !SIGNS.contains(&c));
+    let (sign, glued) = signed.split_at(end.unwrap_or(signed.len()));
+    let known = COMPARISONS.iter().find(|(name, _)| *name == sign);
+    let Some((_, is)) = known.copied() else {
+        let all = "=, !=, >=, <=, >, <";
+        if !sign.is_empty() {
+            let hint = match sign {
+                "==" | "===" => ". Did you mean =?",
+                "=>" => ". Did you mean >=?",
+                "=<" => ". Did you mean <=?",
+                "<>" | "=!" | "!==" => ". Did you mean !=?",
+                _ => "",
+            };
+            return wrong(format!("{sign} is no comparison{hint}"), all);
+        }
+        let hint = if rest.shell {
+            ". In a shell, put it in quotes, as > writes into a file there: '>='"
+        } else {
+            ""
+        };
         return wrong(
             format!("{name} needs a comparison behind it"),
-            "=, !=, >=, <=, >, <. In a shell, put it in quotes, as > writes into a file there: '>='",
+            format!("{all}{hint}"),
         );
     };
     let value = if glued.is_empty() {

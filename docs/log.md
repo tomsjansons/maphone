@@ -788,3 +788,11 @@ With the user, on the images with suspend:
 - `maphos/check` runs test programs at the same time, and the short round of fuzzing too. Warm it took 73 seconds, and now
   19 to 27, with other builds going on. Most of it was the test of the fuzzer itself, which looked for six certain bytes, twice.
   Now it looks for four.
+- Then a review of `scenario`, and its findings fixed:
+  - `expect` and `wait` don't find what nobody can see: scrolled away, with opacity 0, or covered as a whole.
+  - `tap` with a role fails if something else was tapped, and a reply of the wrong kind ends the run.
+  - `wait` and `time +` work with the real clock too, by sleeping. Tests go on with the clock that is moved by hand.
+  - `!=` fails if there is nothing to compare. Errors no longer suggest what can't be meant.
+  - A tap on something without a label gives a comment in the recording, as the screen didn't say where it was.
+  - A test program that ends with 255 no longer stops the tests after it.
+  - Each fix was taken out again once, and a test failed each time. Fuzzed for 45 seconds, 188,000 runs. Nothing found.

@@ -3,11 +3,14 @@ use crate::*;
 use alloc::borrow::ToOwned;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use device_api::{Choose, Device, MAX_TEXT, Millis, Network, Percent, RequestKind, WallTime};
+use device_api::{
+    Battery, CallId, CallState, Choose, Device, MAX_TEXT, Millis, Network, Percent, RequestKind,
+    WallTime,
+};
 use sim_api::{
     Border, BrokenRule, Color, Coverage, Fault, FaultKind, FaultOn, Node, NodeId, OtherSide, Paint,
-    Rect, Role, ScreenCommand, ScreenDone, ScreenProblem, ScreenReport, SetClock, Style, Target,
-    Tree, Who, WorldCommand, WorldDone, WorldProblem, WorldReport,
+    Rect, Role, ScreenCommand, ScreenDone, ScreenProblem, ScreenReport, Screenshot, SetClock,
+    Situation, Style, Target, Tree, Who, WorldCommand, WorldDone, WorldProblem, WorldReport,
 };
 use wire::chance::Bytes;
 
@@ -383,10 +386,13 @@ fn some_tree(bytes: &mut Bytes<'_>, style: bool) -> Tree {
             border: paint(bytes).map(|paint| Border { width: 1, paint }),
             radius: bytes.byte().into(),
             padding: [0; 4],
-            opacity: bytes.byte(),
-            visible: bytes.yes().then(Rect::default),
+            opacity: match bytes.below(4) {
+                0 => bytes.byte(),
+                _ => 255,
+            },
+            visible: bytes.yes().then(|| some_area(bytes)),
             text_cut_off: false,
-            covered_by: bytes.yes().then_some(NodeId(1)).into_iter().collect(),
+            covered_by: (1..4).filter(|_| bytes.yes()).map(NodeId).collect(),
         }),
         children: Vec::new(),
     };
@@ -398,6 +404,45 @@ fn some_tree(bytes: &mut Bytes<'_>, style: bool) -> Tree {
         on: bytes.below(8) > 0,
         root,
     }
+}
+
+/// Small, so that it often covers others, or is covered. Sometimes empty.
+fn some_area(bytes: &mut Bytes<'_>) -> Rect {
+    Rect {
+        x: bytes.below(3).into(),
+        y: bytes.below(3).into(),
+        width: bytes.below(5).into(),
+        height: bytes.below(5).into(),
+    }
+}
+
+/// Whether one of its pixels can be seen, by looking at each.
+fn can_be_seen(tree: &Tree, node: &Node) -> bool {
+    let Some(style) = node.style.as_ref() else {
+        return false;
+    };
+    let nodes = tree.nodes();
+    let hides = |x, y| {
+        nodes.iter().any(|(_, other)| {
+            let look = other.style.as_ref();
+            let filled = look.and_then(|look| Some((look, look.background.as_ref()?)));
+            other.id != node.id
+                && style.covered_by.contains(&other.id)
+                && filled.is_some_and(|(look, paint)| {
+                    paint.color.a == 255
+                        && look.opacity == 255
+                        && look.visible.is_some_and(|area| area.contains(x, y))
+                })
+        })
+    };
+    let pixels = (0..8).flat_map(|x| (0..8).map(move |y| (x, y)));
+    node.rect.width > 0
+        && node.rect.height > 0
+        && style.opacity > 0
+        && style.visible.is_some_and(|area| {
+            let mut inside = pixels.filter(|(x, y)| area.contains(*x, *y));
+            inside.any(|(x, y)| !hides(x, y))
+        })
 }
 
 fn judge(bytes: &mut Bytes<'_>) {
@@ -415,10 +460,23 @@ fn judge(bytes: &mut Bytes<'_>) {
         let what = named.clone();
         so(Expect::Text { what, there })
     };
-    let how_many = named.find(&tree).len();
+    let found = named.seen(&tree);
+    let how_many = found.len();
+    assert!(found.iter().all(|node| can_be_seen(&tree, node)));
+    let all = named.all(&tree);
+    assert_eq!(
+        all.iter().any(|node| can_be_seen(&tree, node)),
+        how_many > 0
+    );
     assert_eq!((there(true), there(false)), (how_many > 0, how_many == 0));
     assert_ne!(so(Expect::Lit(true)), so(Expect::Lit(false)));
     let check = some_check(bytes);
+    let which = named.clone();
+    let what = Expect::Element {
+        which,
+        check: check.clone(),
+    };
+    let why = what.judge(&tree).err().map(|why| why.instead);
     let opposite = match check.clone() {
         Check::Enabled => Check::Disabled,
         Check::Disabled => Check::Enabled,
@@ -442,7 +500,8 @@ fn judge(bytes: &mut Bytes<'_>) {
     assert!(!(is && isnt), "so and not so");
     match how_many {
         0 => assert!(!is && !isnt),
-        1 => assert!(is || isnt),
+        // Neither, if it has no such colour or text.
+        1 => assert!(is || isnt || why.is_some_and(|why| why == "it has none")),
         // They can differ, and then it isn't clear which one is meant.
         _ => {}
     }
@@ -460,6 +519,8 @@ fn play(bytes: &mut Bytes<'_>) {
         .collect();
     let mut run = Run::new(lines.clone());
     run.most_stops = STOPS;
+    run.most_looks = STOPS;
+    let real = bytes.below(4) == 0;
     let (mut done, mut steps) = (0, 0);
     let mut now = Millis(0);
     let mut moved = Millis(0);
@@ -475,6 +536,12 @@ fn play(bytes: &mut Bytes<'_>) {
             if let Command::World(WorldCommand::TimeBy { by }) = told.line.command {
                 assert!(!honest || moved == by, "all of the time has passed");
             }
+            if let (Command::Screen(_, Act::Wait { within, .. }), Done::After(waited)) =
+                (&told.line.command, &told.done)
+            {
+                assert!(!honest || moved == *waited, "it says how long it was");
+                assert!(!honest || waited <= within, "and that isn't too long");
+            }
             (moved, honest) = (Millis(0), true);
             done += 1;
         }
@@ -485,7 +552,7 @@ fn play(bytes: &mut Bytes<'_>) {
                     honest = false;
                     event
                 }
-                None => reply(bytes, next, &mut now, &mut moved),
+                None => reply(bytes, next, real, &mut now, &mut moved),
             },
         };
     };
@@ -502,7 +569,7 @@ fn lie(bytes: &mut Bytes<'_>) -> Option<Event> {
     if bytes.byte() != 1 {
         return None;
     }
-    Some(match bytes.below(5) {
+    Some(match bytes.below(6) {
         0 => Event::World(Ok(WorldDone::Time {
             at: Millis::choose(bytes),
             target: Millis::choose(bytes),
@@ -511,17 +578,32 @@ fn lie(bytes: &mut Bytes<'_>) -> Option<Event> {
         1 => Event::Screen(Ok(ScreenDone::Watching)),
         2 => Event::Quiet,
         3 => Event::Trouble("the phone doesn't answer".into()),
+        4 => Event::Slept,
         _ => Event::Logged,
     })
 }
 
-fn reply(bytes: &mut Bytes<'_>, to: Next, now: &mut Millis, moved: &mut Millis) -> Event {
+fn reply(
+    bytes: &mut Bytes<'_>,
+    to: Next,
+    real: bool,
+    now: &mut Millis,
+    moved: &mut Millis,
+) -> Event {
     let wrong = bytes.byte() == 1;
     match to {
         Next::Quiet => Event::Quiet,
         Next::Log => Event::Logged,
-        Next::World(WorldCommand::TimeBy { .. } | WorldCommand::TimeTo { .. }) if wrong => {
+        Next::Sleep(nap) => {
+            assert!(real, "only if the clock is real");
+            *moved = moved.plus(nap);
+            Event::Slept
+        }
+        Next::World(WorldCommand::TimeBy { .. }) if real => {
             Event::World(Err(WorldProblem::ClockIsReal))
+        }
+        Next::World(WorldCommand::TimeBy { .. } | WorldCommand::TimeTo { .. }) if wrong => {
+            Event::World(Err(WorldProblem::NoSuchTime))
         }
         Next::World(WorldCommand::TimeBy { by }) => {
             *now = Millis(0);
@@ -529,7 +611,7 @@ fn reply(bytes: &mut Bytes<'_>, to: Next, now: &mut Millis, moved: &mut Millis) 
         }
         Next::World(WorldCommand::TimeTo { at }) => time(bytes, at, now, moved),
         Next::World(_) if wrong => Event::World(Err(WorldProblem::NoCall)),
-        Next::World(_) => Event::World(Ok(WorldDone::Faults(Vec::new()))),
+        Next::World(command) => Event::World(Ok(world_done(bytes, &command))),
         Next::Screen(_, command) => Event::Screen(match command {
             _ if wrong => Err(ScreenProblem::NoField),
             ScreenCommand::Tree { style } => Ok(ScreenDone::Tree(some_tree(bytes, style))),
@@ -542,13 +624,55 @@ fn reply(bytes: &mut Bytes<'_>, to: Next, now: &mut Millis, moved: &mut Millis) 
                     what: "is too small".into(),
                 }])
             })),
-            _ => Ok(ScreenDone::Tapped {
-                label: bytes.yes().then(|| "x".into()),
+            ScreenCommand::Tap(target) => Ok(ScreenDone::Tapped {
+                label: bytes.yes().then(|| match target {
+                    Target::Label(label) => label,
+                    Target::At { .. } => "x".into(),
+                }),
                 x: 0,
                 y: 0,
             }),
+            ScreenCommand::Screenshot { file } => Ok(ScreenDone::Screenshot(Screenshot {
+                file,
+                width: 1,
+                height: 1,
+            })),
+            ScreenCommand::Type { text } => Ok(ScreenDone::Typed {
+                into: "x".into(),
+                value: text,
+            }),
+            ScreenCommand::Watch => Ok(ScreenDone::Watching),
         }),
         Next::End(_) => Event::Quiet,
+    }
+}
+
+/// What an honest world says to a command that doesn't move the time.
+fn world_done(bytes: &mut Bytes<'_>, command: &WorldCommand) -> WorldDone {
+    let from = String::from("Mum");
+    match command {
+        WorldCommand::CallFrom { .. } => WorldDone::Calling {
+            call: CallId(1),
+            from,
+        },
+        WorldCommand::TextFrom { .. } => WorldDone::TextWaits { from },
+        WorldCommand::OtherSide { .. } => WorldDone::Call {
+            call: CallId(1),
+            with: from,
+            state: CallState::RingingHere,
+        },
+        WorldCommand::Battery { .. } | WorldCommand::Charging { .. } => {
+            WorldDone::Battery(Battery::choose(bytes))
+        }
+        WorldCommand::Network(_) => WorldDone::Network(Network::choose(bytes)),
+        WorldCommand::SetClock(_) => WorldDone::Clock(WallTime::choose(bytes)),
+        WorldCommand::Device { device, here } => WorldDone::Device {
+            device: *device,
+            here: *here,
+        },
+        WorldCommand::Situation | WorldCommand::Watch => WorldDone::Situation(situation(bytes)),
+        // The others are asked for elsewhere.
+        _ => WorldDone::Faults(Vec::new()),
     }
 }
 
@@ -568,10 +692,9 @@ fn time(bytes: &mut Bytes<'_>, target: Millis, now: &mut Millis, moved: &mut Mil
     }))
 }
 
-fn record(bytes: &mut Bytes<'_>) {
-    let start = Millis(bytes.byte().into());
-    let situation = sim_api::Situation {
-        at: start,
+fn situation(bytes: &mut Bytes<'_>) -> Situation {
+    Situation {
+        at: Millis(bytes.byte().into()),
         mode: if bytes.yes() {
             sim_api::ClockMode::Real
         } else {
@@ -586,7 +709,12 @@ fn record(bytes: &mut Bytes<'_>) {
         faults: Vec::new(),
         phones: 1,
         people: Vec::new(),
-    };
+    }
+}
+
+fn record(bytes: &mut Bytes<'_>) {
+    let situation = situation(bytes);
+    let start = situation.at;
     let (mut recorder, mut lines) = Recorder::new(&situation);
     let mut at = start;
     let mut typed = String::new();
@@ -600,8 +728,14 @@ fn record(bytes: &mut Bytes<'_>) {
                 recorder.screen(&ScreenReport::Typed { text }, Some(at))
             }
             1 => {
-                expected += 1;
-                let target = Target::Label(some_text(bytes));
+                let mut label = some_text(bytes);
+                if bytes.below(4) == 0 {
+                    // Nobody can tap that again.
+                    label.clear();
+                } else {
+                    expected += 1;
+                }
+                let target = Target::Label(label);
                 recorder.screen(&ScreenReport::Tapped(target), Some(at))
             }
             2 => {

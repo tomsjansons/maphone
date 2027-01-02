@@ -1,11 +1,13 @@
 //! Plays a scenario. It is told what came of the last step, and says the next one.
 use crate::command::{Act, Aim, Command, Line, Window};
 use crate::expect::{Expect, Mismatch};
-use crate::find::{Named, is_free, list};
+use crate::find::{Named, around, is_free, list};
 use crate::times::Span;
+use crate::words::Quoted;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use core::fmt;
 use device_api::Millis;
 use sim_api::{
@@ -26,6 +28,8 @@ pub enum Event {
     Screen(Result<ScreenDone, ScreenProblem>),
     /// The log was shown. For [`Next::Log`].
     Logged,
+    /// So much real time has passed. For [`Next::Sleep`].
+    Slept,
     /// It didn't work at all: it doesn't get quiet, a program doesn't answer, the log can't be read. Says why.
     Trouble(String),
 }
@@ -41,6 +45,8 @@ pub enum Next {
     Screen(Window, ScreenCommand),
     /// Show the log.
     Log,
+    /// Let so much real time pass. Only if the clock of the world is the real one, which nobody can move.
+    Sleep(Millis),
     /// Nothing more. This is how it went.
     End(Result<(), Failed>),
 }
@@ -77,6 +83,8 @@ pub enum Done {
     After(Millis),
     /// The log was shown.
     Logged,
+    /// So much real time has passed.
+    Slept(Millis),
 }
 
 /// The command that failed. Nothing after it was done.
@@ -107,6 +115,11 @@ pub enum Why {
 /// second has fewer.
 const MOST_STOPS: u32 = 100_000;
 
+/// With the real clock, `wait` looks this often at most.
+const MOST_LOOKS: u32 = 600;
+/// And not more often than this. Somebody who waits for a screen doesn't notice it.
+const SHORTEST_NAP: Millis = Millis(100);
+
 /// A scenario that is played.
 ///
 /// It stops at the first command that fails. It always comes to an end: each command has a limit to what it does.
@@ -116,6 +129,7 @@ pub struct Run {
     lines: VecDeque<Line>,
     doing: Doing,
     pub(crate) most_stops: u32,
+    pub(crate) most_looks: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -128,13 +142,30 @@ enum Doing {
     Asked,
     /// Waits for the tree, to find what to tap.
     Aiming,
+    /// It was found and tapped. It has one of these labels: its own, or that of something around it.
+    Tapping(Vec<String>),
     /// Waits for the world to move the time. `None` if it is the first move of this command.
     Moving(Option<Moved>),
     /// The time was moved, and the effects settle.
     Pausing(Moved),
-    /// Looks whether what it waits for is there. `None` if no time was moved yet.
-    Looking(Option<Moved>),
+    /// Looks whether what it waits for is there.
+    Looking(Waited),
+    /// The clock is real, so time passes by itself. So much of it with this sleep.
+    Sleeping(Millis),
+    /// That has passed, and the effects settle.
+    Waking(Millis),
     Ended(Result<(), Failed>),
+}
+
+/// How far `wait` has come.
+#[derive(Clone, Copy, Debug)]
+enum Waited {
+    /// No time has passed yet.
+    Not,
+    /// The time was moved.
+    Moved(Moved),
+    /// The clock is real, and it has slept so long in all.
+    Slept(Millis),
 }
 
 /// How far the time has come.
@@ -153,6 +184,7 @@ impl Run {
             lines: lines.into_iter().collect(),
             doing: Doing::Nothing,
             most_stops: MOST_STOPS,
+            most_looks: MOST_LOOKS,
         }
     }
 
@@ -166,14 +198,18 @@ impl Run {
             (Doing::Nothing, Event::Begin) => next(Next::Quiet),
             (Doing::Settling, Event::Quiet) => self.begin(),
             (Doing::Asked, Event::World(reply)) => match reply {
-                Ok(done) => self.done(Done::World(done)),
+                Ok(done) => self.answered(Done::World(done)),
                 Err(why) => self.fail(Why::World(why)),
             },
             (Doing::Asked, Event::Screen(reply)) => match reply {
                 Ok(done) => self.screen_done(done),
                 Err(why) => self.fail(Why::Screen(why)),
             },
-            (Doing::Asked, Event::Logged) => self.done(Done::Logged),
+            (Doing::Asked, Event::Logged) => self.answered(Done::Logged),
+            (Doing::Tapping(labels), Event::Screen(reply)) => match reply {
+                Ok(done) => self.tapped(&labels, done),
+                Err(why) => self.fail(Why::Screen(why)),
+            },
             (Doing::Aiming, Event::Screen(reply)) => match reply {
                 Ok(done) => self.aimed(&done),
                 Err(why) => self.fail(Why::Screen(why)),
@@ -185,11 +221,14 @@ impl Run {
                 Ok(other) => self.fail(Why::Trouble(format!(
                     "the world should have moved the time, but says \"{other}\""
                 ))),
+                Err(WorldProblem::ClockIsReal) if before.is_none() => self.sleep(Millis(0)),
                 Err(why) => self.fail(Why::World(why)),
             },
+            (Doing::Sleeping(slept), Event::Slept) => self.slept(slept),
+            (Doing::Waking(slept), Event::Quiet) => self.look(Waited::Slept(slept)),
             (Doing::Pausing(moved), Event::Quiet) => self.go_on(moved),
-            (Doing::Looking(moved), Event::Screen(reply)) => match reply {
-                Ok(done) => self.looked(moved, &done),
+            (Doing::Looking(waited), Event::Screen(reply)) => match reply {
+                Ok(done) => self.looked(waited, &done),
                 Err(why) => self.fail(Why::Screen(why)),
             },
             (_, event) => self.fail(Why::Trouble(format!(
@@ -234,7 +273,7 @@ impl Run {
                         (Doing::Asked, ScreenCommand::Type { text: text.clone() })
                     }
                     Act::Expect(what) => (Doing::Asked, what.question()),
-                    Act::Wait { what, .. } => (Doing::Looking(None), what.question()),
+                    Act::Wait { what, .. } => (Doing::Looking(Waited::Not), what.question()),
                 };
                 (doing, Next::Screen(*window, command))
             }
@@ -262,7 +301,39 @@ impl Run {
                 let why = format!("{what} is there, but it isn't something to tap");
                 self.fail(Why::Trouble(why))
             }
-            _ => self.done(Done::Screen(done)),
+            _ => self.answered(Done::Screen(done)),
+        }
+    }
+
+    /// A reply that says that it worked. If it belongs to another command, nobody knows what has happened.
+    fn answered(&mut self, done: Done) -> Turn {
+        let fits = self.lines.front();
+        if fits.is_some_and(|line| fits_to(&line.command, &done)) {
+            return self.done(done);
+        }
+        self.fail(Why::Trouble(format!(
+            "this answer belongs to another command, so nobody knows whether it was done: \"{done}\""
+        )))
+    }
+
+    /// Between finding it and the tap, or by a fault of the screen, something else can have got in the way.
+    fn tapped(&mut self, labels: &[String], done: ScreenDone) -> Turn {
+        match (self.act(), &done) {
+            (
+                Some(Act::Tap(Aim::At(what))),
+                ScreenDone::Tapped {
+                    label: Some(label),
+                    x,
+                    y,
+                },
+            ) if !labels.contains(label) => {
+                let why = format!(
+                    "{what} should have been tapped, but it was {} at {x},{y}",
+                    Quoted(label)
+                );
+                self.fail(Why::Trouble(why))
+            }
+            _ => self.screen_done(done),
         }
     }
 
@@ -275,8 +346,8 @@ impl Run {
             _ => Err(other_answer(done)),
         };
         match target {
-            Ok((window, target)) => {
-                self.doing = Doing::Asked;
+            Ok((window, (target, labels))) => {
+                self.doing = Doing::Tapping(labels);
                 next(Next::Screen(window, ScreenCommand::Tap(target)))
             }
             Err(why) => self.fail(why),
@@ -331,19 +402,43 @@ impl Run {
 
     /// The time was moved, and all is quiet.
     fn go_on(&mut self, moved: Moved) -> Turn {
-        let question = match self.lines.front().map(|line| &line.command) {
-            Some(Command::Screen(window, Act::Wait { what, .. })) => {
-                Some((*window, what.question()))
-            }
-            _ => None,
-        };
-        match question {
-            Some((window, question)) => {
-                self.doing = Doing::Looking(Some(moved));
-                next(Next::Screen(window, question))
-            }
-            None => self.move_on(moved),
+        if self.act().is_some() {
+            self.look(Waited::Moved(moved))
+        } else {
+            self.move_on(moved)
         }
+    }
+
+    /// Asks the screen again, for `wait`.
+    fn look(&mut self, waited: Waited) -> Turn {
+        let question = match self.lines.front().map(|line| &line.command) {
+            Some(Command::Screen(window, Act::Wait { what, .. })) => (*window, what.question()),
+            _ => return self.fail(Why::Trouble("nothing was waited for".into())),
+        };
+        self.doing = Doing::Looking(waited);
+        next(Next::Screen(question.0, question.1))
+    }
+
+    /// The clock is real: `time +` sleeps once, and `wait` again and again. `slept` is how long it has in all.
+    fn sleep(&mut self, slept: Millis) -> Turn {
+        let nap = match self.lines.front().map(|line| &line.command) {
+            Some(Command::World(WorldCommand::TimeBy { by })) => *by,
+            Some(Command::Screen(_, Act::Wait { within, .. })) => {
+                let part = Millis(within.0.div_ceil(self.most_looks.max(1).into()));
+                part.max(SHORTEST_NAP).min(within.since(slept))
+            }
+            _ => Millis(0),
+        };
+        self.doing = Doing::Sleeping(slept.plus(nap));
+        next(Next::Sleep(nap))
+    }
+
+    fn slept(&mut self, slept: Millis) -> Turn {
+        if self.act().is_none() {
+            return self.done(Done::Slept(slept));
+        }
+        self.doing = Doing::Waking(slept);
+        next(Next::Quiet)
     }
 
     fn move_on(&mut self, moved: Moved) -> Turn {
@@ -352,26 +447,30 @@ impl Run {
     }
 
     /// What the screen shows while waiting for something.
-    fn looked(&mut self, moved: Option<Moved>, done: &ScreenDone) -> Turn {
+    fn looked(&mut self, waited: Waited, done: &ScreenDone) -> Turn {
         let Some(Act::Wait { what, within }) = self.act() else {
             return self.fail(Why::Trouble("nothing was waited for".into()));
         };
         let within = *within;
         let mismatch = match judge(what, done) {
             Ok(Ok(())) => {
-                let waited = moved.map_or(Millis(0), |moved| moved.at.since(moved.from));
-                return self.done(Done::After(waited));
+                return self.done(Done::After(match waited {
+                    Waited::Not => Millis(0),
+                    Waited::Moved(moved) => moved.at.since(moved.from),
+                    Waited::Slept(slept) => slept,
+                }));
             }
             Ok(Err(mismatch)) => mismatch,
             Err(why) => return self.fail(why),
         };
-        match moved {
-            None => {
+        match waited {
+            Waited::Not => {
                 self.doing = Doing::Moving(None);
                 next(Next::World(WorldCommand::TimeBy { by: within }))
             }
-            Some(moved) if moved.at < moved.target => self.move_on(moved),
-            Some(_) => self.fail(Why::Waited(within, mismatch)),
+            Waited::Moved(moved) if moved.at < moved.target => self.move_on(moved),
+            Waited::Slept(slept) if slept < within => self.sleep(slept),
+            Waited::Moved(_) | Waited::Slept(_) => self.fail(Why::Waited(within, mismatch)),
         }
     }
 
@@ -399,24 +498,65 @@ fn next(next: Next) -> Turn {
     Turn { told: None, next }
 }
 
+/// Whether this can be what came of the command.
+fn fits_to(command: &Command, done: &Done) -> bool {
+    match (command, done) {
+        (Command::Log, Done::Logged) => true,
+        (Command::World(command), Done::World(done)) => match command {
+            WorldCommand::CallFrom { .. } => matches!(done, WorldDone::Calling { .. }),
+            WorldCommand::TextFrom { .. } => {
+                matches!(
+                    done,
+                    WorldDone::TextArrived { .. } | WorldDone::TextWaits { .. }
+                )
+            }
+            WorldCommand::OtherSide { .. } => matches!(done, WorldDone::Call { .. }),
+            WorldCommand::Battery { .. } | WorldCommand::Charging { .. } => {
+                matches!(done, WorldDone::Battery(_))
+            }
+            WorldCommand::Network(_) => matches!(done, WorldDone::Network(_)),
+            WorldCommand::TimeBy { .. } | WorldCommand::TimeTo { .. } => {
+                matches!(done, WorldDone::Time { .. })
+            }
+            WorldCommand::SetClock(_) => matches!(done, WorldDone::Clock(_)),
+            WorldCommand::Device { .. } => matches!(done, WorldDone::Device { .. }),
+            WorldCommand::Fault(_) | WorldCommand::NoFaults => matches!(done, WorldDone::Faults(_)),
+            WorldCommand::Situation | WorldCommand::Watch => {
+                matches!(done, WorldDone::Situation(_))
+            }
+        },
+        (Command::Screen(_, act), Done::Screen(done)) => match act {
+            Act::Tree { .. } => matches!(done, ScreenDone::Tree(_)),
+            Act::Screenshot { .. } => matches!(done, ScreenDone::Screenshot(_)),
+            Act::Tap(_) => matches!(done, ScreenDone::Tapped { .. }),
+            Act::Type { .. } => matches!(done, ScreenDone::Typed { .. }),
+            // Those are judged, and not only done.
+            Act::Expect(_) | Act::Wait { .. } => false,
+        },
+        _ => false,
+    }
+}
+
 /// The outer error is for a screen that answers something else.
 fn judge(what: &Expect, done: &ScreenDone) -> Result<Result<(), Mismatch>, Why> {
-    match done {
-        ScreenDone::Tree(tree) => Ok(what.judge(tree)),
-        ScreenDone::Rules(broken) => Ok(what.judge_rules(broken)),
-        other => Err(other_answer(other)),
+    match (what, done) {
+        (Expect::Rules, ScreenDone::Rules(broken)) => Ok(what.judge_rules(broken)),
+        (Expect::Rules, other) => Err(other_answer(other)),
+        (_, ScreenDone::Tree(tree)) => Ok(what.judge(tree)),
+        (_, other) => Err(other_answer(other)),
     }
 }
 
 fn other_answer(done: &ScreenDone) -> Why {
     Why::Trouble(format!(
-        "the screen should have said what is on it, but says \"{done}\""
+        "the screen should have said how it is, but says \"{done}\""
     ))
 }
 
 /// How to tell a screen, which knows only labels and positions, to tap this. By label where that is enough, as it can scroll
-/// there then.
-fn aim(what: &Named, tree: &Tree) -> Result<Target, Why> {
+/// there then. Also the labels that the reply can have: its own, or that of something around it, as a text inside a button can't be
+/// tapped alone.
+fn aim(what: &Named, tree: &Tree) -> Result<(Target, Vec<String>), Why> {
     let found = what.find(tree);
     let node = match found.as_slice() {
         [node] => *node,
@@ -436,14 +576,18 @@ fn aim(what: &Named, tree: &Tree) -> Result<Target, Why> {
             )));
         }
     };
+    let path = around(tree, node).into_iter().map(|one| one.label.clone());
+    let mut labels: Vec<String> = path.filter(|label| !label.is_empty()).collect();
+    // A field that was found by what it holds may have none.
+    labels.push(node.label.clone());
     if tree.labelled(&what.label).len() == 1 && node.label == what.label {
-        return Ok(Target::Label(node.label.clone()));
+        return Ok((Target::Label(node.label.clone()), labels));
     }
     let visible = node.style.as_ref().and_then(|style| style.visible);
     match visible.filter(|_| is_free(node)) {
         Some(area) => {
             let (x, y) = area.middle();
-            Ok(Target::At { x, y })
+            Ok((Target::At { x, y }, labels))
         }
         None => Err(Why::Trouble(format!(
             "{what} is there, but it is covered or scrolled away"
@@ -479,6 +623,7 @@ impl fmt::Display for Done {
             Self::After(Millis(0)) => f.write_str("it is so already"),
             Self::After(waited) => write!(f, "it is so after {}", Span(*waited)),
             Self::Logged => f.write_str("shown"),
+            Self::Slept(slept) => write!(f, "{} have passed on the laptop's clock", Span(*slept)),
         }
     }
 }
