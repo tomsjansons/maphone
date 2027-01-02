@@ -15,7 +15,8 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
-		bootargs = "console=tty0 BUILD_OPTIONS";
+		/* kernel/launcher.S replaces the zeros with the reason of the restart. */
+		bootargs = "console=tty0 BUILD_OPTIONS maphone.reset=00000000";
 		linux,initrd-start = <0x84000000>;	/* where the bootloader puts it */
 		linux,initrd-end = <INITRD_END>;
 
@@ -56,11 +57,13 @@
 			no-map;
 		};
 
-		/* Survives a restart; scripts/try_kernel.py reads it after a crash. */
+		/* Survives a restart; scripts/try_kernel.py reads the first 64 KB after a crash. The
+		 * 4 KB behind them are for rootfs/bin/startup. */
 		ramoops@83f10000 {
 			compatible = "ramoops";
-			reg = <0x83f10000 0x10000>;
+			reg = <0x83f10000 0x11000>;
 			console-size = <0x10000>;
+			pmsg-size = <0x1000>;
 		};
 
 		/* kernel/launcher.S leaves a mark here for the bootloader. Keep it. */

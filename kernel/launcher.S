@@ -76,6 +76,24 @@ start:
 	str	r5, [r4, #0x68]
 #endif
 
+	/* The bootloader's reason for this start, as eight digits for the kernel's command line:
+	 * 1 the watchdog, 2 a restart by software or a panic, 0x20 too hot. Linux reuses that memory. */
+	ldr	r4, =0x83f00040
+	ldr	r5, [r4]
+	ldr	r4, =RESET_DIGITS
+	adr	r6, _start
+	add	r4, r4, r6
+	mov	r6, #8
+1:	mov	r5, r5, ror #28		/* the highest digit comes first */
+	and	r7, r5, #15
+	cmp	r7, #10
+	addlt	r7, r7, #'0'
+	addge	r7, r7, #'a' - 10
+	strb	r7, [r4], #1
+	subs	r6, r6, #1
+	bne	1b
+	dsb
+
 	ldr	r4, =0x83f10000		/* wipe the crash log, so we never read an old one */
 	mov	r5, #0
 	str	r5, [r4]

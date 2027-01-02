@@ -37,7 +37,7 @@ docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/
 	mk() { make -s O=$OUT ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- "$@"; }
 	mkdir -p $OUT
 	first=; [ $KIND != emulator-wifi ] || first=/w/kernel/emulator.config
-	configs="/w/kernel/base.config $first /w/kernel/$KIND.config ${SMP:+/w/kernel/smp.config} ${DEBUG:+/w/kernel/debug.config}"
+	configs="/w/kernel/base.config /w/kernel/alpine.config $first /w/kernel/$KIND.config ${SMP:+/w/kernel/smp.config} ${DEBUG:+/w/kernel/debug.config}"
 	mk tinyconfig
 	scripts/kconfig/merge_config.sh -m -O $OUT $OUT/.config $configs >$OUT/merge.log
 	mk olddefconfig
@@ -55,7 +55,9 @@ docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/
 		sed -i "s/TOUCH_KIND/$TOUCH/; s/BUILD_OPTIONS/${FINAL:-loglevel=8 ignore_loglevel maphone.test}/" a30.dts
 		dtc -q -I dts -O dtb -o a30.dtb a30.dts
 		cat arch/arm/boot/zImage a30.dtb >payload; truncate -s %4096 payload
+		digits=$(grep -abo "maphone.reset=00000000" payload | cut -d: -f1)	# exactly one, or the next line fails
 		arm-linux-gnueabihf-gcc -nostdlib -static -DWATCHDOG_SECONDS=30 $COLD_USB \
+			-DRESET_DIGITS=$((4096 + digits + 14)) \
 			-DSTOCK_DTB_OFFSET=$((4096 + $(stat -c %s payload))) \
 			-Wl,-Ttext=0 -Wl,--build-id=none -o launcher.elf /w/kernel/launcher.S
 		arm-linux-gnueabihf-objcopy -O binary launcher.elf launcher.bin
