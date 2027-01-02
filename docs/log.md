@@ -908,3 +908,8 @@ With the user, on the images with suspend:
 - New: [maphos.md](maphos.md), for people and agents. Each command in it was run, but for deleting the data folder by hand.
 - **Task 00 is done.** Warm, all tests take 20 seconds and the whole `maphos/check` 30, with the laptop's load at about 5 of 8 processors.
 - Not tried: a real mouse and keyboard, and a laptop that really sleeps.
+
+### maphOS: texts from the phone are seen in the controls
+- **First try by hand, with a real mouse and keyboard:** it works. One thing was missing: what the phone sent was nowhere in the controls.
+- The world now keeps to whom a text went and what it says. The controls show the latest 20 under "Texts from the phone", with "on its way", "delivered"
+  or "failed", and `maphos/sim situation` prints them. New scenario: `controls-texts-sent`.

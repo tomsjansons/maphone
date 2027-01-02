@@ -7,7 +7,7 @@ use device_api::{
     Answer, Device, Error, IncomingText, MAX_TEXT, MAX_WAITING, Millis, Network, PhoneNumber,
     Report, Sender, SentState, SentText, TextId, TextsReport, TextsRequest, TextsState, WallTime,
 };
-use sim_api::{WorldDone, WorldProblem};
+use sim_api::{FromPhone, MAX_SHOWN_TEXTS, WorldDone, WorldProblem};
 
 /// Dad types this long.
 pub(crate) const AFTER_REFUSING: Millis = Millis::secs(2);
@@ -32,6 +32,8 @@ struct Coming {
 #[derive(Clone, Debug)]
 struct Sent {
     id: TextId,
+    to: PhoneNumber,
+    body: String,
     /// `None` while the phone can't be told.
     due: Option<Millis>,
     arrives: bool,
@@ -56,6 +58,20 @@ impl Texts {
 
     pub fn on_their_way(&self) -> usize {
         self.coming.len()
+    }
+
+    /// The latest texts from the phone, the oldest first.
+    pub fn latest_sent(&self) -> Vec<FromPhone> {
+        let older = self.sent.len().saturating_sub(MAX_SHOWN_TEXTS);
+        let latest = self.sent.iter().skip(older);
+        latest
+            .map(|text| FromPhone {
+                id: text.id,
+                to: people::name_of(Some(&text.to)),
+                body: text.body.clone(),
+                state: text.state,
+            })
+            .collect()
     }
 
     /// What was accepted and hasn't arrived, and what arrived and wasn't taken, each in its order.
@@ -143,6 +159,8 @@ impl World {
                 let due = Some(self.at.plus(wait));
                 self.texts.sent.push_back(Sent {
                     id,
+                    to,
+                    body,
                     due,
                     arrives,
                     state: SentState::OnItsWay,

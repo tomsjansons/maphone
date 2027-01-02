@@ -1,9 +1,8 @@
 # 00: Development environment
 
-**State:** built on 2027-01-02. Done once a person has clicked through the two windows. **Needs:** nothing, only the laptop. How to use it: [docs/maphos.md](../docs/maphos.md).
+**State:** done on 2027-01-02, and tried by hand with mouse and keyboard. **Needs:** nothing, only the laptop. How to use it: [docs/maphos.md](../docs/maphos.md).
 
 **Still open:**
-- No person has tried it with a real mouse and keyboard yet. Clicks were tested by command, and the windows only opened.
 - The device layer was checked only against the documentation of ModemManager and oFono, not with a modem.
 
 A phone in a window. It runs the real Alpine and our real programs, and only the devices are made

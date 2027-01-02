@@ -28,6 +28,7 @@ pub fn view(controls: &Controls) -> Element<Action> {
         .padding(16, 16);
     };
     let sections = [
+        ("texts", texts(now)),
         ("people", people(controls, now)),
         ("time", time(now)),
         ("battery", battery(now)),
@@ -189,6 +190,18 @@ fn call(now: &Situation, Live { with, call }: &Live, buttons: bool) -> Element<A
         ),
     ];
     column(Vec::from([state, row(all.into()).gap(8)])).gap(4)
+}
+
+/// What the phone has sent, the latest first. Always as high, so that nothing below moves when one comes.
+fn texts(now: &Situation) -> Vec<Element<Action>> {
+    let sent = now.texts_sent.iter().rev();
+    let mut sent: Vec<_> = sent
+        .map(|one| text(one.to_string()).key(format!("text {}", one.id.0)))
+        .collect();
+    if sent.is_empty() {
+        sent.push(text("No texts from the phone").color(Tone::Muted));
+    }
+    Vec::from([heading("Texts from the phone"), place(sent, 88).gap(4)])
 }
 
 fn people(controls: &Controls, now: &Situation) -> Vec<Element<Action>> {

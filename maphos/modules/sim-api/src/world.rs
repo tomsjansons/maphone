@@ -1,10 +1,10 @@
 //! What can be asked of the made-up world.
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 use device_api::{
     Battery, Call, CallId, CallState, DateTime, Device, Direction, EndReason, Millis, Network,
-    Percent, PhoneNumber, RequestKind, TextId, WallTime,
+    Percent, PhoneNumber, RequestKind, SentState, TextId, WallTime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -245,12 +245,30 @@ pub struct Situation {
     pub calls: Vec<Live>,
     /// How many texts are still on their way to the phone.
     pub texts_waiting: u32,
+    /// The latest texts from the phone, at most [`MAX_SHOWN_TEXTS`], the oldest first.
+    pub texts_sent: Vec<FromPhone>,
     /// The faults.
     pub faults: Vec<Fault>,
     /// How many phones are connected. One, if all is well.
     pub phones: u32,
     /// Everybody who can call.
     pub people: Vec<Person>,
+}
+
+/// How many texts from the phone a [`Situation`] has. It is sent after every change, so it has to stay small.
+pub const MAX_SHOWN_TEXTS: usize = 20;
+
+/// A text that the phone has sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FromPhone {
+    /// Its number.
+    pub id: TextId,
+    /// To whom: the name, or the number if nobody has it.
+    pub to: String,
+    /// What it says.
+    pub body: String,
+    /// How far it is.
+    pub state: SentState,
 }
 
 /// A call, and who it is with.
@@ -489,6 +507,17 @@ impl fmt::Display for Fault {
     }
 }
 
+impl fmt::Display for FromPhone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = match self.state {
+            SentState::OnItsWay => "on its way",
+            SentState::Delivered => "delivered",
+            SentState::Failed => "failed",
+        };
+        write!(f, "to {}, {state}: {}", self.to, self.body)
+    }
+}
+
 impl fmt::Display for Situation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mode = if self.mode == ClockMode::Manual {
@@ -518,6 +547,10 @@ impl fmt::Display for Situation {
         }
         if self.texts_waiting > 0 {
             write!(f, "\ntexts on their way: {}", self.texts_waiting)?;
+        }
+        for text in &self.texts_sent {
+            // One line each, whatever it says.
+            write!(f, "\ntext {}", text.to_string().replace('\n', " "))?;
         }
         for fault in &self.faults {
             write!(f, "\n{fault}")?;

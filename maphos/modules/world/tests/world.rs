@@ -685,6 +685,41 @@ fn texts_are_delivered_or_fail() {
 }
 
 #[test]
+fn what_the_phone_sent_can_be_seen() {
+    let mut play = Play::new();
+    let seen = |play: &mut Play| match play.command(WorldCommand::Situation) {
+        Ok(WorldDone::Situation(now)) => now,
+        other => panic!("{other:?}"),
+    };
+    play.send(MUM, "čau\nmamm").unwrap();
+    play.send("12345", "?").unwrap();
+    let words = |now: &Situation| -> Vec<String> {
+        now.texts_sent.iter().map(|text| text.to_string()).collect()
+    };
+    let now = seen(&mut play);
+    assert_eq!(
+        words(&now),
+        ["to Mum, on its way: čau\nmamm", "to 12345, on its way: ?"]
+    );
+    assert!(
+        now.to_string()
+            .contains("\ntext to Mum, on its way: čau mamm\n")
+    );
+    play.pass(5);
+    assert_eq!(
+        words(&seen(&mut play)),
+        ["to Mum, delivered: čau\nmamm", "to 12345, failed: ?"]
+    );
+    // Only the latest.
+    for n in 0..MAX_SHOWN_TEXTS {
+        play.send(MUM, &n.to_string()).unwrap();
+    }
+    let now = seen(&mut play);
+    assert_eq!(now.texts_sent.len(), MAX_SHOWN_TEXTS);
+    assert_eq!(now.texts_sent[0].body, "0");
+}
+
+#[test]
 fn texts_may_overtake_each_other() {
     let mut play = Play::new();
     play.command(WorldCommand::Network(Coverage::Slow)).unwrap();

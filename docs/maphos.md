@@ -28,7 +28,8 @@ Two windows open: the phone, and the controls for the world around it.
 1. Click **Anna calls** in the controls. The phone rings, and the call is at the top of the controls.
 2. Click **Answer** on the phone. The seconds count.
 3. Click **Hang up**. It says "Call ended" and who hung up. **Close** goes back.
-4. **F12** turns the phone off, and on again. Click its window first.
+4. Click **Text Mum** on the phone and send something. It appears in the controls under **Texts from the phone**, and says when it has arrived.
+5. **F12** turns the phone off, and on again. Click its window first.
 
 Closing the phone's window ends everything. Closing the controls leaves the phone alone.
 

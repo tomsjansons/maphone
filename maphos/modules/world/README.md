@@ -41,6 +41,7 @@ numbers is real. When they call, they wait 45 seconds.
 - **Hold or resume while another call is ringing here:** `not_now`. A real modem would answer that one instead.
 - **Texts from the phone** arrive after 2 seconds, or 10 on a slow network, so a later one can be faster. Numbers that nobody
   has, and 112, fail.
+  The latest 20 are told with what they say and how far they are, so the controls and `situation` show them.
 - **Texts to the phone** by command arrive at once. If it is out of reach, they arrive 1 second after it is back. Those from one
   person keep their order, so a new one waits behind an older one.
 - **100 texts** not taken by the phone fill its memory. More have to wait, until 1 second after one was taken. If 100 are waiting,

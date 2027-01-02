@@ -24,6 +24,7 @@ controls --instance FOLDER [--size a30|modern|540x1132@150] [--theme light|dark]
 | Part | Labels |
 |---|---|
 | Calls, always at the top | `No calls`. During one: `call 1 with Anna: ringing there`, `Anna answers`, `Anna hangs up`, `Line to Anna lost` |
+| Texts from the phone | The latest 20, the newest first: `to Mum, delivered: On my way`. Also `on its way` and `failed`. Without any: `No texts from the phone` |
 | People | The field `Text`, `Anna calls`, `Anna texts`, the same for everybody, `A hidden number calls`, `Texts on their way: 0`, `Phones connected: 1` |
 | Time | `+1 s`, `+10 s`, `+1 min`, `+10 min`, `+1 hour`, `+1 day`, `Clock -1 hour`, `Clock +1 hour` |
 | Battery | `Battery -10`, `Battery -1`, `Battery +1`, `Battery +10`, `Charging` |
@@ -36,7 +37,7 @@ Short words on a button, such as `-10`, have a longer label, so that no two are 
 nothing, and `tap "Device calls"` the switch.
 
 ## Good to know
-- **Nothing that can be clicked moves by itself.** Calls, what went wrong and the faults that are set have places that are always there and
+- **Nothing that can be clicked moves by itself.** Calls, texts from the phone, what went wrong and the faults that are set have places that are always there and
   always as large, and can be scrolled. A call keeps its place until it ends, and then the place stays empty until the next one comes. So a double
   click never hits something else. The fuzz target checks that.
 - **Time passes all at once** (`time skip`), and the phone hears of everything in it only afterwards, as if it had slept. `sim time +10m` instead

@@ -175,6 +175,7 @@ impl World {
             missing: self.missing.iter().copied().collect(),
             calls: self.calls.all().into_iter().map(live).collect(),
             texts_waiting: count(self.texts.on_their_way()),
+            texts_sent: self.texts.latest_sent(),
             faults: self.faults.all(),
             phones: count(self.phones.len()),
             people: people::people(),

@@ -25,6 +25,7 @@ fn quiet() -> Situation {
         missing: vec![],
         calls: vec![],
         texts_waiting: 0,
+        texts_sent: vec![],
         faults: vec![],
         phones: 1,
         people: world::people(),
@@ -47,6 +48,15 @@ fn live(id: u64, with: &str, number: Option<&str>, state: CallState) -> Live {
     }
 }
 
+fn sent(id: u64, to: &str, body: &str, state: SentState) -> FromPhone {
+    FromPhone {
+        id: TextId(id),
+        to: to.into(),
+        body: body.into(),
+        state,
+    }
+}
+
 fn busy() -> Situation {
     Situation {
         calls: vec![
@@ -55,6 +65,11 @@ fn busy() -> Situation {
         ],
         missing: vec![Device::Texts],
         texts_waiting: 2,
+        texts_sent: vec![
+            sent(1, "Mum", "On my way", SentState::Delivered),
+            sent(2, "+1", "Kas tu esi?", SentState::Failed),
+            sent(3, "Dad", "Pēc stundas", SentState::OnItsWay),
+        ],
         phones: 0,
         faults: vec![Fault {
             on: FaultOn::Request(RequestKind::CallStart),
@@ -208,6 +223,27 @@ fn texts() {
     assert_eq!(test.0.step(Event::Answered { request, answer }), []);
     let tap = ScreenCommand::Tap(Target::Label("Dad texts".into()));
     assert!(test.command(tap).is_err());
+}
+
+/// The latest is on top, where it is seen without scrolling.
+#[test]
+fn texts_from_the_phone() {
+    let mut test = Test::on(window(440, 900), quiet());
+    test.sees(&["No texts from the phone"]);
+    test.show(busy());
+    let all = [
+        "to Dad, on its way: Pēc stundas",
+        "to +1, failed: Kas tu esi?",
+        "to Mum, delivered: On my way",
+    ];
+    let mut labels = test.labels();
+    labels.retain(|label| all.contains(&&**label));
+    assert_eq!(labels, all);
+    let tree = test.0.frame().tree(true);
+    let nodes = tree.nodes();
+    let (_, latest) = nodes.iter().find(|(_, one)| one.label == all[0]).unwrap();
+    let seen = latest.style.as_ref().and_then(|style| style.visible);
+    assert_eq!(seen, Some(latest.rect));
 }
 
 /// What is shown may be old, so the world is asked first.

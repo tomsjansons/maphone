@@ -758,6 +758,7 @@ fn situation(bytes: &mut Bytes<'_>) -> Situation {
         missing: Vec::from([Device::choose(bytes)]),
         calls: Vec::new(),
         texts_waiting: bytes.below(2).into(),
+        texts_sent: Vec::new(),
         faults: Vec::new(),
         phones: 1,
         people: Vec::new(),

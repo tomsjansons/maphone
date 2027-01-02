@@ -3,7 +3,9 @@ use crate::Controls;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
-use device_api::{CallId, CallsRequest, Choose, Millis, PhoneNumber, Request, WallTime};
+use device_api::{
+    CallId, CallsRequest, Choose, Millis, PhoneNumber, Request, TextsRequest, WallTime,
+};
 use screen_program::{Event, EventOf, Program, Reply};
 use sim_api::{
     ClockMode, Rect, ScreenCommand, Situation, Target, WorldCommand, WorldDone, WorldProblem,
@@ -73,25 +75,32 @@ pub fn fuzz_with(ui: Ui, data: &[u8]) -> Ui {
                 both.connect();
             }
             1 | 2 => {
-                let request = match bytes.below(3) {
-                    0 => CallsRequest::HangUp {
+                let request = match bytes.below(4) {
+                    0 => Request::Calls(CallsRequest::HangUp {
                         call: CallId(bytes.below(6).into()),
-                    },
-                    1 => CallsRequest::Answer {
+                    }),
+                    1 => Request::Calls(CallsRequest::Answer {
                         call: CallId(bytes.below(6).into()),
-                    },
-                    _ => {
+                    }),
+                    what => {
                         let few = ["+99900000001", "+1"].map(PhoneNumber::new);
                         let few = bytes.pick(&few).cloned().and_then(Result::ok);
                         let number = few.unwrap_or_else(|| PhoneNumber::choose(bytes));
-                        CallsRequest::Start { number }
+                        if what == 2 {
+                            Request::Calls(CallsRequest::Start { number })
+                        } else {
+                            let long = "š".repeat(device_api::MAX_TEXT);
+                            let bodies = ["Ceļā", " ", "x\ny\n", &long];
+                            let body = String::from(*bytes.pick(&bodies).unwrap_or(&"b"));
+                            Request::Texts(TextsRequest::Send { to: number, body })
+                        }
                     }
                 };
                 both.id += 1;
                 both.happens(Happens::Asked {
                     link: PHONE,
                     id: both.id,
-                    request: Request::Calls(request),
+                    request,
                 });
             }
             3 if mode == ClockMode::Real => {

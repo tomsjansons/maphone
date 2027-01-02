@@ -15,8 +15,8 @@ pub use screen::{
 };
 pub use wire::{Busy, Counts, LogLine};
 pub use world::{
-    ClockMode, Coverage, Fault, FaultKind, FaultOn, Live, OtherSide, Person, SetClock, Situation,
-    Who, WorldCommand, WorldDone, WorldProblem, WorldReport,
+    ClockMode, Coverage, Fault, FaultKind, FaultOn, FromPhone, Live, MAX_SHOWN_TEXTS, OtherSide,
+    Person, SetClock, Situation, Who, WorldCommand, WorldDone, WorldProblem, WorldReport,
 };
 
 /// The language of `world.sock`.
