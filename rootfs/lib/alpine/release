@@ -1,0 +1,5 @@
+# The Alpine that "alpine install" puts on the phone. How this was checked: docs/build.md
+version=3.25.1
+sha256=8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469
+# Plain HTTP, as the hash decides and BusyBox doesn't check certificates
+url=http://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/alpine-minirootfs-3.25.1-armv7.tar.gz

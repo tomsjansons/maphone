@@ -1,13 +1,14 @@
 #!/bin/sh
-# Stop writing to /data, then restart at once. Also runs as "poweroff" and "halt".
+# Stop Alpine and writing to /data, then restart at once. Also runs as "poweroff" and "halt".
 # If the storage hangs, go on without it: the file system's journal is for that.
 trap '' HUP TERM
 cd /
 exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-  # files open in the shell, which has to let go of them
-{ storage stop; sync; } &	# sync is for an SD card
+{ startup stop; sync; } &	# sync is for an SD card
 n=0
 while kill -0 $! 2>/dev/null && [ $n -lt 16 ]; do sleep 0.5; n=$((n + 1)); done
 # -f: don't ask init. It would stop the storage once more, this time without a limit, and then
 # kill and sync. -n: no sync, which would wait for ever for storage that doesn't answer. Both
 # are done above, for as long as they may take.
+startup clean	# even if that hung: this restart is meant
 exec /bin/busybox "${0##*/}" -f -n

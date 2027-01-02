@@ -1,0 +1,197 @@
+#!/bin/sh
+# Alpine Linux in /data/alpine, beside our own system. See lib/alpine/README.md.
+#   alpine                   go inside. "exit" comes back
+#   alpine run PROGRAM...    run one program inside
+#   alpine status            what is going on
+#   alpine start | stop      "startup" does this
+#   alpine install [FILE]    put it there. Downloads it if FILE isn't given
+#   alpine remove            DELETES it with all that was installed in it. /root stays
+. /lib/alpine/core.sh
+data=/data
+root=$data/alpine
+group=/sys/fs/cgroup/alpine	# with a group "main" in it for what we start
+state=/tmp/alpine
+
+say() { echo "$*"; echo "alpine: $*" >/dev/kmsg; }
+die() { say "$*"; exit 1; }
+running() { [ "$(cat $state 2>/dev/null)" = running ]; }
+writable() { grep -q " $data ext4 rw" /proc/mounts; }
+uptime_is() { cut -d. -f1 /proc/uptime; }
+
+# One at a time. What is started from here must not keep the lock: see "9>&-" below. First close
+# what the caller had open, as "storage" does.
+lock() {
+	exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>$state.lock
+	n=0
+	until flock -n 9; do [ $n -lt 6 ] || return; sleep 0.5; n=$((n + 1)); done
+}
+
+# In the group first, so nothing that runs inside escapes the limits or "stop"
+enter() {
+	echo 0 >$group/main/cgroup.procs || return 126	# 0 is whoever writes, also a subshell, unlike $$
+	exec env -i TERM="${TERM:-linux}" HOME=/root USER=root LOGNAME=root SHELL=/bin/sh \
+		PATH=/run/phone/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin chroot $root "$@"
+}
+
+make_group() {
+	[ -e /sys/fs/cgroup/cgroup.procs ] || mount -t cgroup2 cgroup2 /sys/fs/cgroup || return
+	mkdir -p $group || return
+	for what in cpu io memory pids; do
+		echo +$what >/sys/fs/cgroup/cgroup.subtree_control && echo +$what >$group/cgroup.subtree_control ||
+			say "no control over $what"
+	done
+	mkdir -p $group/main
+	# A program that takes everything must not take the shell over USB with it
+	memory_limit "$(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' /proc/meminfo)" >$group/memory.max
+	echo 8192 >$group/pids.max
+}
+
+mount_all() {
+	mount -t proc proc $root/proc &&
+		mount -t sysfs sysfs $root/sys &&
+		mount --bind $group $root/sys/fs/cgroup &&
+		mount --bind /dev $root/dev &&
+		mount --bind /dev/pts $root/dev/pts &&
+		mkdir -p /dev/shm && mount -t tmpfs -o mode=1777,nosuid,nodev shm $root/dev/shm &&
+		mount -t tmpfs -o mode=1777,nosuid,nodev tmp $root/tmp &&
+		mount -t tmpfs -o mode=755,nosuid,nodev run $root/run &&
+		mount --bind $data/home $root/root || return
+	# The name servers of Wi-Fi, from where "wifi" writes them
+	[ -e /etc/resolv.conf ] || : >/etc/resolv.conf
+	if [ -L $root/etc/resolv.conf ]; then
+		say "Alpine's /etc/resolv.conf is a link, so names won't be found there"
+	else
+		: >>$root/etc/resolv.conf && mount --bind /etc/resolv.conf $root/etc/resolv.conf || return
+	fi
+	mkdir -p $root/run/lock $root/run/phone/bin &&
+		cp /lib/alpine/phone $root/run/phone/bin/phone && chmod 755 $root/run/phone/bin/phone || return
+	for name in halt poweroff reboot screen sensors sound startup storage suspend torch wifi; do
+		ln -s phone $root/run/phone/bin/$name
+	done
+}
+
+unmount_all() {
+	for try in 1 2 3; do
+		mounts_below $root </proc/mounts | while IFS= read -r name; do umount "$(printf %b "$name")" 2>/dev/null; done
+		[ -n "$(mounts_below $root </proc/mounts)" ] || return 0
+		sleep 0.2
+	done
+	# Busy, or it doesn't answer. Take it out of sight, and let the kernel finish when it can.
+	mounts_below $root </proc/mounts | while IFS= read -r name; do umount -l "$(printf %b "$name")"; done
+}
+
+start() {
+	running && return
+	writable || { echo "not started: there is no storage"; return 1; }
+	[ -e $root ] || { echo "not installed"; return 1; }
+	make_group || { echo "not started: this kernel has no control groups"; return 1; }
+	unmount_all
+	if ! mount_all; then
+		unmount_all
+		echo "damaged: could not prepare its folders"
+		return 1
+	fi
+	# 9>&-: see lock()
+	if ! (enter /bin/busybox timeout -k 1 10 /bin/sh -c 'exit 0') 9>&- 2>/dev/null; then
+		stop_all
+		echo "damaged: its shell doesn't start"
+		return 1
+	fi
+	[ ! -x $root/etc/maphone/start ] ||
+		(enter setsid /etc/maphone/start) </dev/null >$root/run/phone/start.log 2>&1 9>&- &
+	echo running
+}
+
+processes() { find $group -name cgroup.procs -exec cat {} + 2>/dev/null; }
+busy() { grep -q "populated 1" $group/cgroup.events 2>/dev/null; }
+
+# Asks everything inside to end, and kills what is left after 5 seconds. Not longer: when the
+# phone is too hot, the kernel gives all of us 10 seconds to switch off.
+stop_all() {
+	end=$(($(uptime_is) + 5))
+	if [ -x $root/etc/maphone/stop ] && running; then
+		(enter /etc/maphone/stop) </dev/null >>$root/run/phone/start.log 2>&1 9>&- &
+		while kill -0 $! 2>/dev/null && [ "$(uptime_is)" -lt $((end - 2)) ]; do sleep 0.1; done
+	fi
+	kill -TERM $(processes) 2>/dev/null
+	# A shell that somebody types in ignores that, but not that its terminal is gone
+	for pid in $(processes); do
+		[ "$(sed 's/.*) //' /proc/$pid/stat 2>/dev/null | cut -d' ' -f5)" = 0 ] || kill -HUP $pid 2>/dev/null
+	done
+	while busy && [ "$(uptime_is)" -lt $end ]; do sleep 0.1; done
+	if busy; then
+		say "killed what didn't end: $(for pid in $(processes); do cat /proc/$pid/comm; done 2>/dev/null | sort | uniq -c | tr -s ' \n' ' ')"
+		echo 1 >$group/cgroup.kill
+		for try in 1 2 3 4 5; do busy || break; sleep 0.1; done
+	fi
+	unmount_all
+	[ ! -e $group ] || find $group -depth -type d -exec rmdir {} \; 2>/dev/null
+}
+
+stop() {
+	trap '' HUP TERM	# the shell that called us may be inside
+	cd /
+	[ -d $group ] || [ -n "$(mounts_below $root </proc/mounts)" ] || return 0
+	stop_all
+	echo stopped >$state
+	say stopped
+}
+
+install() {
+	writable || die "there is no storage to put it on, see: storage"
+	[ ! -e $root ] || die "it is there already. To begin again: alpine remove"
+	. /lib/alpine/release
+	rm -rf $root.new $root.part
+	file=$1
+	if [ -z "$file" ]; then
+		file=$root.part
+		echo "downloading Alpine $version"
+		wget -q -O $file "$url" || { rm -f $file; die "could not download $url"; }
+	fi
+	[ "$(sha256sum <"$file" | cut -d' ' -f1)" = $sha256 ] ||
+		{ rm -f $root.part; die "that is not Alpine $version as it was checked, or it is damaged"; }
+	mkdir $root.new && tar -xzpf "$file" -C $root.new || { rm -rf $root.new $root.part; die "could not unpack it. Is the storage full?"; }
+	rm -f $root.part
+	mkdir -p $root.new/etc/maphone &&
+		cp /lib/alpine/start /lib/alpine/stop $root.new/etc/maphone/ && chmod 755 $root.new/etc/maphone/* &&
+		cp /lib/alpine/profile.sh $root.new/etc/profile.d/phone.sh &&
+		echo maphone >$root.new/etc/hostname && : >$root.new/etc/resolv.conf || die "could not finish it"
+	# Only a complete one gets the real name, also if the power goes now
+	sync
+	mv $root.new $root
+	sync
+	say "installed Alpine $version"
+}
+
+remove() {
+	running && die "it is in use. First: alpine stop"
+	# A forgotten mount would mean to delete what is behind it, such as the files in /root
+	[ -z "$(mounts_below $root </proc/mounts; mounts_below $root.new </proc/mounts)" ] || die "something is still mounted in $root"
+	writable || die "there is no storage"
+	[ ! -e $root ] || mv $root $root.new || die "could not remove it"
+	rm -rf $root.new $root.part
+	rm -f $state
+	say "removed"
+}
+
+case $1 in
+"") running || die "Alpine doesn't run: $(cat $state 2>/dev/null || echo "not started yet")"; enter /bin/sh -l ;;
+run) shift; running || die "Alpine doesn't run: $(cat $state 2>/dev/null || echo "not started yet")"; enter "$@" ;;
+status)
+	cat $state 2>/dev/null || echo "not started yet"
+	! running || {
+		echo "Alpine $(cat $root/etc/alpine-release), $(processes | wc -l) processes," \
+			"$(($(cat $group/memory.current) / 1048576)) MB of memory with its files in the cache"
+	}
+	;;
+start)
+	lock || die "busy: another alpine command is still running"
+	result=$(start); status=$?
+	[ -z "$result" ] || { echo "$result" >$state; say "$result"; }
+	exit $status
+	;;
+stop) lock; stop ;;	# also if something hangs: that is no reason to go on
+install) lock || die "busy: another alpine command is still running"; install "$2" ;;
+remove) lock || die "busy: another alpine command is still running"; remove ;;
+*) sed -n 's/^#   //p' "$0" >&2; exit 1 ;;
+esac

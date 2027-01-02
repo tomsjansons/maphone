@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs once when the phone has started Alpine, as root and in the background. It may go on for
+# ever. What it says is in /run/phone/start.log. This file is yours, the phone never changes it.
+#
+# As it is, it starts nothing. After "apk add openrc" it starts the services that you choose, with
+# "rc-update add NAME".
+[ -x /sbin/openrc ] || exit 0
+mkdir -p /run/openrc
+echo default >/run/openrc/softlevel
+exec /sbin/openrc --no-stop default

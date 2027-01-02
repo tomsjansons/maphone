@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Throw random input at the pure parts of our shell programs, in rootfs/lib/*/core.sh.
 
-Usage: scripts/fuzz_shell_cores.py [SEED]
+Usage: scripts/fuzz_shell_cores.py [SEED [PART...]]     such as "1 records mounts", else all of them
 
 Runs them in the same BusyBox as on the phone, in a container. Each answer is compared with what
 it must be, worked out here in another way. Takes about a minute. Needs docker or podman.
@@ -204,12 +204,124 @@ def fuzz_scans(rng, count):
     return count
 
 
+# --- startup
+STAGES = (b"none", b"start", b"storage", b"alpine", b"up", b"settled", b"reduced", b"clean")
+
+
+def last_model(record):
+    """The last whole line of each kind counts."""
+    lines = [line.replace(b"\0", b"") for line in record.split(b"\n")[:-1]]
+    known = [m for m in (re.fullmatch(rb"maphone (?:start ([0-9]) ([01])|(storage|alpine|up|settled|reduced|clean))", line)
+                         for line in lines) if m]
+    starts = [m for m in known if m[1]]
+    stage = (known[-1][3] or b"start") if known else b"none"
+    return b"%s %s %s" % (stage, *((starts[-1][1], starts[-1][2]) if starts else (b"0", b"0")))
+
+
+def decide_model(stage, crashes, unfinished, why):
+    """Answers (storage, alpine, crashes, unfinished), by the table in rootfs/lib/startup/README.md"""
+    crashed = why in (b"1", b"2")
+    if stage in (b"none", b"settled", b"reduced", b"clean") or stage == b"up" and not crashed:
+        return b"yes", b"yes", 0, 0
+    if stage == b"up":
+        return (b"no", b"no", 0, 0) if crashes >= 2 else (b"yes", b"yes", crashes + 1, 0)
+    if not crashed and not unfinished:
+        return b"yes", b"yes", 0, 1
+    return b"yes" if stage == b"alpine" else b"no", b"no", 0, 0
+
+
+def fuzz_records(rng, count):
+    def line():
+        text = b"maphone " + rng.choice((b"start %d %d" % (rng.randrange(11), rng.randrange(3)), *STAGES, b"", b"up ", b"start"))
+        if rng.random() < 0.3:  # damaged
+            at = rng.randrange(len(text))
+            text = text[:at] + bytes([rng.randrange(256)]) + text[at + rng.randrange(2):]
+        return text
+    records = [b"", b"maphone start 0 0\nmaphone storage\n", b"maphone start 2 1\nmaphone alpine\nmaphone up",
+               b"maphone alpine\nmaphone up\xa1\n",  # found by fuzzing
+               *(b"\n".join(line() for _ in range(rng.randrange(8))) + rng.choice((b"", b"\n", b"\n", junk(rng, 30)))
+                 for _ in range(count))]
+    # As files, since the real one is a file too, with bytes that a script can't contain
+    answers = run("startup", b"""while read -r size; do dd bs=1 count=$size of=/tmp/record 2>/dev/null; last_start </tmp/record; done""",
+                  b"".join(b"%d\n" % len(r) + r for r in records)).splitlines()
+    expect(len(answers) == len(records), "answers", len(answers), len(records))
+    for record, answer in zip(records, answers):
+        expect(answer == last_model(record), record, answer, last_model(record))
+    return len(records)
+
+
+def check_decisions(rng):
+    """Every possible case, and a few reasons that the bootloader never gives"""
+    cases = [(stage, crashes, unfinished, why) for stage in STAGES for crashes in range(10) for unfinished in (0, 1)
+             for why in (b"", b"1", b"2", b"3", b"20", b"12", b"21", b"ffffffff", junk(rng, 9))]
+    out = run("startup", b"""answer() { decide "$@"; echo "$storage $alpine $crashes $unfinished ${because:+said}"; }\n""" +
+              b"".join(b"answer " + quoted(s, b"%d" % c, b"%d" % u, w) + b"\n" for s, c, u, w in cases)).splitlines()
+    expect(len(out) == len(cases), "answers", len(out), len(cases))
+    for case, answer in zip(cases, out):
+        want = decide_model(*case)
+        expect(answer == b"%s %s %d %d %s" % (*want, b"said" if b"no" in want else b""), case, answer, want)
+    return len(cases)
+
+
+def check_histories():
+    """Whatever happens in a row of starts: never the same crash twice in a row, and never stuck."""
+    seen = set()
+
+    def follow(state, depth):
+        storage, alpine, crashes, unfinished = decide_model(*state)
+        if (state, depth) in seen or not depth:
+            return
+        seen.add((state, depth))
+        left_out = alpine == b"no"
+        for why in (b"1", b"2", b"0"):
+            reached = [b"start"] + [b"storage"] * (storage == b"yes") + ([b"reduced"] if left_out else [b"alpine", b"up", b"settled"])
+            for stage in reached + [b"clean"]:
+                following = decide_model(stage, crashes, unfinished, why)
+                if why != b"0" and stage in (b"storage", b"alpine"):
+                    expect(following[stage == b"alpine"] == b"no", "the same crash twice", state, stage, why)
+                if left_out and stage in (b"reduced", b"clean"):
+                    expect(following[:2] == (b"yes", b"yes"), "stuck", state, stage, why)
+                follow((stage, crashes, unfinished, why), depth - 1)
+
+    for stage in STAGES:
+        follow((stage, 0, 0, b"1"), 8)
+    return len(seen)
+
+
+# --- alpine
+def fuzz_mounts(rng, count):
+    folder = b"/data/alpine"
+    names = (folder, folder + b".new", folder + b"/proc", folder + b"/dev", folder + b"/dev/pts", b"/data", b"/", b"/root",
+             folder + b"/mnt/my\\040disk", b"/mnt" + folder, folder + b"x/proc", folder + b"/a\\134b")
+    tables = [[rng.choice(names) for _ in range(rng.randrange(12))] for _ in range(count)]
+    out = run("alpine", b"".join(b"mounts_below %s <<'X'\n" % folder +
+                                 b"".join(b"dev %s ext4 rw,noatime 0 0\n" % name for name in table) + b"X\necho =\n"
+                                 for table in tables)).split(b"=\n")
+    for table, answer in zip(tables, out):
+        want = [name for name in reversed(table) if name == folder or name.startswith(folder + b"/")]
+        expect(answer.split(b"\n")[:-1] == want, table, answer)
+    return count
+
+
+def fuzz_limits(rng, count):
+    sizes = [2060724, 262144, 262145, *(rng.randrange(1, 8 << 20) for _ in range(count))]
+    out = run("alpine", b"".join(b"memory_limit %d\n" % size for size in sizes)).split()
+    for size, answer in zip(sizes, out):
+        want = (size - 131072) * 1024 if size > 262144 else size * 512
+        expect(0 <= want - int(answer) < 4096 and int(answer) % 4096 == 0, size, answer, want)
+    return len(sizes)
+
+
 def main():
+    wanted = sys.argv[2:]
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else random.randrange(10**9)
     print(f"seed {seed}", flush=True)
     check_attempts()
+    print(f"startup: {check_decisions(random.Random(seed))} decisions, {check_histories()} histories")
     jobs = [("autosleep", fuzz_autosleep, 150_000)] * 4 + [("logins", fuzz_logins, 100_000)] * 2 + \
-           [("networks", fuzz_networks, 6_000)] * 2 + [("scans", fuzz_scans, 20_000), ("counts", fuzz_counts, 4_000)]
+           [("networks", fuzz_networks, 6_000)] * 2 + [("scans", fuzz_scans, 20_000), ("counts", fuzz_counts, 4_000)] + \
+           [("records", fuzz_records, 8_000)] * 2 + [("mounts", fuzz_mounts, 4_000), ("limits", fuzz_limits, 5_000)]
+    jobs = [job for job in jobs if not wanted or job[0] in wanted]
     done = {}
     with ThreadPoolExecutor(WORKERS) as pool:
         running = [(name, pool.submit(job, random.Random(f"{seed} {i}"), count)) for i, (name, job, count) in enumerate(jobs)]

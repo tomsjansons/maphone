@@ -1,0 +1,9 @@
+#!/bin/sh
+# In Alpine: runs a program of the phone's own system, which Alpine lives beside.
+#   phone PROGRAM...   any of them. "phone" alone is a shell there
+#   wifi, reboot, ...  the same for the most useful ones
+# It has to leave Alpine's group of processes: what it starts may outlive Alpine, and "reboot" ends that.
+name=${0##*/}
+if [ "$name" = phone ]; then name=${1:-sh}; [ $# = 0 ] || shift; fi
+echo 0 >/proc/1/root/sys/fs/cgroup/cgroup.procs
+exec chroot /proc/1/root /bin/sh -c 'export PATH=/bin ENV=/etc/profile; cd "$1" 2>/dev/null; shift; exec "$@"' sh "$PWD" "$name" "$@"

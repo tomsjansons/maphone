@@ -6,6 +6,8 @@ cd /root
 echo "maphone, Linux $(uname -r). 'reboot' restarts the phone."
 if grep -q ' /data ext4 rw' /proc/mounts; then
 	echo "Files in /root and /data stay. Everything else is in RAM."
+	[ "$(cat /tmp/alpine 2>/dev/null)" != running ] || echo "'alpine' goes into Alpine Linux."
 else
 	echo "Everything here is in RAM and gone after a restart. Run 'storage' to see why."
 fi
+! grep -q 'left out' /tmp/startup 2>/dev/null || cat /tmp/startup

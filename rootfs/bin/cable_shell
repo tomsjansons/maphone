@@ -1,0 +1,13 @@
+#!/bin/sh
+# What the login over the USB cable gets: a shell in Alpine, or ours if Alpine doesn't run or its
+# shell fails.
+n=0
+while [ ! -e /tmp/alpine ] && [ $n -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+if [ "$(cat /tmp/alpine 2>/dev/null)" = running ]; then
+	began=$(cut -d. -f1 /proc/uptime)
+	echo "Alpine Linux on maphone. \"phone\" opens a shell of the system below it."
+	alpine
+	[ $(($(cut -d. -f1 /proc/uptime) - began)) -lt 3 ] || exit 0
+	echo "Alpine's shell ended at once, so this is the one of the system below it."
+fi
+exec /bin/sh

@@ -1,0 +1,69 @@
+#!/bin/sh
+# Brings up what is on the flash: the storage, then Alpine. Leaves out what crashed the last start,
+# see lib/startup/README.md.
+#   startup           what this start left out, and why
+#   startup start     by /init
+#   startup stop      by init and "reboot": stop both
+. /lib/startup/core.sh
+state=/tmp/startup
+record=/dev/pmsg0	# survives a restart, but not the phone being off
+old=/sys/fs/pstore/pmsg-ramoops-0
+motor=/sys/class/leds/vibrator/brightness
+
+mark() { [ ! -c $record ] || echo "maphone $*" >$record; }
+say() { echo "$*" >$state; echo "startup: $*" >/dev/kmsg; }
+buzz() { [ ! -e $motor ] || for n in $(seq "$1"); do echo 1 >$motor; sleep 0.15; echo 0 >$motor; sleep 0.2; done; }
+
+start() {
+	echo "still starting" >$state
+	mkdir -p /sys/fs/pstore
+	mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+	why=$(sed -n 's/.*maphone\.reset=0*\([0-9a-f]*\).*/\1/p' /proc/cmdline)
+	last=$(last_start <$old 2>/dev/null)
+	decide ${last:-none 0 0} "$why"
+	echo "startup: the last start got to: ${last:-none 0 0}, reason of the restart: ${why:-unknown}" >/dev/kmsg
+	mark "start $crashes $unfinished"
+
+	buzz 1 &	# from here on the button counts. Before, the bootloader might want it
+	rm -f /tmp/skip
+	[ ! -x /bin/held ] || { held 114 3 && : >/tmp/skip; } & button=$!
+
+	if [ $storage = yes ]; then
+		mark storage
+		storage start
+	else
+		echo "not started, $because. To use it again: startup start" >/tmp/storage
+	fi
+	wait $button
+	if [ -e /tmp/skip ] && [ $alpine = yes ]; then
+		alpine=no because="Volume Down was held"
+	fi
+	if [ $alpine = yes ]; then
+		mark alpine
+		# What it starts may crash the phone a moment later
+		! alpine start || sleep 20
+		mark up
+		say "everything was started"
+		sleep 300
+		mark settled
+	else
+		mark reduced
+		[ $storage = yes ] && what="Alpine was" || what="storage and Alpine were"
+		say "$what left out: $because. The next start is normal again. To start it now: startup start"
+		[ -e /tmp/alpine ] || echo "not started: $because" >/tmp/alpine
+		buzz 3
+	fi
+}
+
+case $1 in
+"") cat $state 2>/dev/null || echo "not done yet" ;;
+start)
+	if [ ! -e $state ]; then start; else storage start; alpine start; fi
+	;;
+stop)
+	storage stop	# and Alpine, which lives on it
+	mark clean
+	;;
+clean) mark clean ;;	# this restart is meant
+*) sed -n 's/^#   //p' "$0" >&2; exit 1 ;;
+esac

@@ -85,6 +85,7 @@ restore() {
 }
 
 stop() {
+	[ ! -d /sys/fs/cgroup/alpine ] || alpine stop 9>&-
 	mounted || lock
 	locked	# if not, go on: whatever hangs is no reason to leave /data as it is
 	mounted || return 0

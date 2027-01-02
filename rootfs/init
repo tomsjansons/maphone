@@ -24,6 +24,7 @@ mkdir -p /dev/pts
 mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /tmp
 hostname maphone
+ip link set lo up 2>/dev/null
 log "started"
 buzz
 
@@ -41,6 +42,10 @@ fi
 ip rule add pref 10 table local 2>/dev/null &&
 	ip rule add pref 5 iif wlan0 to 10.213.77.0/30 type blackhole &&
 	ip rule del pref 0
+
+# Only root may give a program a world of its own (namespaces), until something without root needs
+# to: that way into the kernel had many holes. To allow it, write a number like 1000.
+[ ! -e /proc/sys/user/max_user_namespaces ] || echo 0 >/proc/sys/user/max_user_namespaces
 
 # USB serial, set up the way MediaTek's factory mode does it (meta_init.rc).
 usb=/sys/class/android_usb/android0
@@ -96,13 +101,12 @@ elif mount -t configfs configfs /sys/kernel/config 2>/dev/null; then
 	fi
 	mdev -s  # the serial port exists only now
 	if [ -e /sys/class/net/usb0 ]; then
-		ip link set lo up
 		ip addr add 10.213.77.1/30 dev usb0
 		ip link set usb0 up
 		# Gives the laptop its address, see /etc/udhcpd.conf
 		[ -x /bin/udhcpd ] && echo "::respawn:/bin/udhcpd -f /etc/udhcpd.conf" >>/etc/inittab
 		# A root shell without password, only for the laptop at the end of this cable
-		[ -x /bin/usb_login ] && echo "::respawn:/bin/env ENV=/etc/profile /bin/usb_login usb0 10.213.77.1 23 10.213.77.2 telnetd -w 86400 -l /bin/sh" >>/etc/inittab
+		[ -x /bin/usb_login ] && echo "::respawn:/bin/env ENV=/etc/profile /bin/usb_login usb0 10.213.77.1 23 10.213.77.2 telnetd -w 86400 -l /bin/cable_shell" >>/etc/inittab
 		log "network on, 10.213.77.1"
 	fi
 
@@ -118,6 +122,7 @@ elif mount -t configfs configfs /sys/kernel/config 2>/dev/null; then
 				echo >&3
 				sleep 5
 			done
+			startup clean	# so that the next start doesn't take it for a crash
 			log "nobody created /tmp/keep, letting the watchdog restart the phone"
 		} &
 	fi
@@ -125,10 +130,10 @@ else
 	log "no USB gadget support"
 fi
 
-# Our files on the flash, in the background: whatever happens there, the shell comes up.
-# It is also stopped when someone tells init to restart, without going through /bin/reboot.
-echo "::shutdown:/bin/storage stop" >>/etc/inittab
-storage start &
+# Our files on the flash and Alpine, in the background: whatever happens there, the shell comes up.
+# They are also stopped when someone tells init to restart, without going through /bin/reboot.
+echo "::shutdown:/bin/startup stop" >>/etc/inittab
+startup start </dev/null >/dev/null 2>&1 &
 
 # The drawing program, unless this is a test build.
 if [ -x /bin/tap ] && [ -e /dev/fb0 ] && ! grep -qw maphone.test /proc/cmdline; then

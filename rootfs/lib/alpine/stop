@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs before the phone stops Alpine. All of it has 5 seconds, then what is left is killed.
+[ -e /run/openrc/softlevel ] || exit 0
+exec /sbin/openrc shutdown
