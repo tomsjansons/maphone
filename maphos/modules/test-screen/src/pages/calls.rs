@@ -12,11 +12,9 @@ const KEYS: [&str; 4] = ["123", "456", "789", "*0#"];
 
 pub fn going_on(shown: &Snapshot, keys: bool) -> Element<Action> {
     let names = names::unique(shown.calls.iter().map(|call| names::of_who(&call.who)));
-    let mut calls: Vec<(&ShownCall, String)> = shown.calls.iter().zip(names).collect();
-    // What needs an answer comes first. The others keep their order.
-    calls.sort_by_key(|(call, _)| call.state != ShownState::RingingHere);
     let mut parts: Vec<Element<Action>> = Vec::new();
-    for (call, name) in &calls {
+    // In the phone's order, so that a new call comes below, and nothing moves under a finger that is about to tap.
+    for (call, name) in shown.calls.iter().zip(&names) {
         parts.push(one(shown, call, name, keys).key(format!("{}", call.id)));
         if keys && can::tone(call) {
             parts.push(tones(call).key("tones"));
@@ -45,6 +43,9 @@ pub fn unread_words(unread: u32) -> String {
 }
 
 /// Who it is, how far it is, and what can be done.
+///
+/// When a call above ends, this one moves up, and its buttons may come to lie where others just were. So in each state what
+/// ends a call is in the left half, and its other buttons are in the right one. Then a tap that comes too late never does the opposite.
 fn one(shown: &Snapshot, call: &ShownCall, name: &str, keys: bool) -> Element<Action> {
     let alone = shown.calls.len() == 1;
     let mut parts = Vec::from([heading(name).shorten(2)]);
@@ -79,13 +80,14 @@ fn one(shown: &Snapshot, call: &ShownCall, name: &str, keys: bool) -> Element<Ac
         act(word, several, ask, true).fill(Tone::Danger)
     };
     let end = || hang_up("Hang up", several(|state| state != ShownState::RingingHere));
+    let half = || spacer().width(Size::Fill(1));
     let buttons = match call.state {
         ShownState::RingingHere => {
             let (several, can) = (several(rings), can::answer(shown, call));
             let answer = act("Answer", several, Ask::Answer { call: id }, can);
             Vec::from([hang_up("Refuse", several), answer.fill(Tone::Accept)])
         }
-        ShownState::Starting | ShownState::RingingThere => Vec::from([end()]),
+        ShownState::Starting | ShownState::RingingThere => Vec::from([end(), half()]),
         ShownState::Active { .. } => {
             let hold = act(
                 "Hold",
@@ -93,19 +95,21 @@ fn one(shown: &Snapshot, call: &ShownCall, name: &str, keys: bool) -> Element<Ac
                 Ask::Hold { call: id },
                 can::hold(shown, call),
             );
-            let word = if keys { "Hide keys" } else { "Keys" };
-            let keys = button(word, Action::Keys(!keys)).width(Size::Fill(1));
-            parts.push(row(Vec::from([hold, keys])).gap(12));
-            Vec::from([end()])
+            Vec::from([end(), hold])
         }
         ShownState::OnHold { .. } => {
             let several = several(|state| matches!(state, ShownState::OnHold { .. }));
             let can = can::resume(shown, call);
             let resume = act("Resume", several, Ask::Resume { call: id }, can);
-            Vec::from([resume, end()])
+            Vec::from([end(), resume])
         }
     };
     parts.push(row(buttons).gap(12));
+    if can::tone(call) {
+        let word = if keys { "Hide keys" } else { "Keys" };
+        let keys = button(word, Action::Keys(!keys)).width(Size::Fill(1));
+        parts.push(row(Vec::from([half(), keys])).gap(12));
+    }
     column(parts)
         .gap(8)
         .padding(12, 16)

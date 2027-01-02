@@ -121,11 +121,12 @@ impl<A> Frame<A> {
             (area.x, bottom),
             (right, bottom),
         ];
+        let there = self.within(area, view);
         let read = points
             .into_iter()
-            .filter(|(x, y)| !self.hidden(item, *x, *y, view));
+            .filter(|(x, y)| !self.hidden(item, *x, *y, view, &there));
         read.map(|(x, y)| {
-            let behind = self.behind(index, x, y, view);
+            let behind = self.behind(index, x, y, view, &there);
             contrast(draw::blend(behind, color), behind)
         })
         .min()

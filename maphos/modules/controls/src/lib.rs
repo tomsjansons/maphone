@@ -76,6 +76,10 @@ impl App for Controls {
     type Action = Action;
     type Protocol = WorldProtocol;
 
+    fn is_connected(&self) -> bool {
+        self.shown.is_some()
+    }
+
     fn view(&self) -> Element<Action> {
         page::view(self)
     }
@@ -103,6 +107,10 @@ impl App for Controls {
                 }
                 Err(why) => self.notice = Some(format!("That didn't work: {why}")),
             },
+            Event::Unanswered { .. } => {
+                self.set_by = None;
+                self.notice = Some("That didn't work: the world gave no answer".into());
+            }
             Event::Did(action) => return self.did(action),
         }
         Vec::new()

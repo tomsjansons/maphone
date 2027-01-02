@@ -92,6 +92,10 @@ impl App for TestScreen {
         power != Some(Power::Off)
     }
 
+    fn is_connected(&self) -> bool {
+        self.shown.is_some()
+    }
+
     fn view(&self) -> Element<Action> {
         pages::view(self)
     }
@@ -124,6 +128,13 @@ impl App for TestScreen {
                 self.answered(&request, answer);
                 Vec::new()
             }
+            Event::Unanswered { request } => {
+                self.no_longer(&request);
+                if self.is_on() {
+                    self.notice = Some(words::unanswered(&request));
+                }
+                Vec::new()
+            }
             Event::Did(action) => self.did(action),
         }
     }
@@ -149,10 +160,15 @@ impl TestScreen {
         Vec::from([ask])
     }
 
-    fn answered(&mut self, ask: &Ask, answer: Result<(), Refused>) {
+    /// It isn't waited for any more, so it can be asked again.
+    fn no_longer(&mut self, ask: &Ask) {
         if let Some(place) = self.waiting.iter().position(|waiting| waiting == ask) {
             self.waiting.remove(place);
         }
+    }
+
+    fn answered(&mut self, ask: &Ask, answer: Result<(), Refused>) {
+        self.no_longer(ask);
         let on = self.is_on();
         match (answer, &mut self.page, ask) {
             (Ok(()), Page::Dialer { .. }, Ask::Dial { .. }) => self.page = Page::Home,

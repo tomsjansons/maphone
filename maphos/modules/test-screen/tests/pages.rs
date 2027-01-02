@@ -6,8 +6,8 @@ use device_api::*;
 use phone_api::*;
 use scenario::{Act, Command};
 use screen_program::{App, Event};
-use sim_api::{ScreenCommand, ScreenDone};
-use ui::{Role, Screen, Theme};
+use sim_api::{ScreenCommand, ScreenDone, ScreenProblem, Target};
+use ui::{Input, Role, Screen, Theme};
 
 const MUM_CALL: CallId = CallId(1);
 
@@ -177,6 +177,72 @@ fn a_second_call_waits() {
         call(4, "Mum", MUM, ShownState::RingingHere),
     ]));
     assert!(!test.enabled("Answer") && test.enabled("Refuse") && test.enabled("Hang up"));
+}
+
+/// Each button that can be seen with its place.
+fn buttons(test: &Test) -> Vec<(String, sim_api::Rect)> {
+    let tree = test.0.frame().tree(false);
+    let nodes = tree.nodes().into_iter().map(|(_, node)| node);
+    let buttons = nodes.filter(|node| node.role == Role::Button);
+    buttons
+        .map(|node| (node.label.clone(), node.rect))
+        .collect()
+}
+
+const STATES: [ShownState; 5] = [
+    ShownState::Starting,
+    ShownState::RingingThere,
+    ShownState::RingingHere,
+    ShownState::Active { seconds: 75 },
+    ShownState::OnHold { seconds: 75 },
+];
+
+#[test]
+fn a_new_call_moves_no_button() {
+    for state in STATES {
+        let anna = call(1, "Anna", ANNA, state);
+        let mut test = Test::new(calling([anna.clone()]));
+        if matches!(state, ShownState::Active { .. }) {
+            test.tap("Keys");
+        }
+        let before = buttons(&test);
+        test.show(calling([
+            anna,
+            call(2, "Mum", MUM, ShownState::RingingHere),
+        ]));
+        let after = buttons(&test);
+        // Their labels may have a name now.
+        for ((label, place), (now, same)) in before.iter().zip(&after) {
+            assert!(now.starts_with(label), "{label} became {now}");
+            assert_eq!(place, same, "{label}");
+        }
+        let bottom = |rect: &sim_api::Rect| rect.y + rect.height as i32;
+        let lowest = before.iter().map(|(_, rect)| bottom(rect)).max().unwrap();
+        for (label, rect) in &after[before.len()..] {
+            assert!(rect.y >= lowest, "{label}");
+        }
+    }
+}
+
+/// When the call above ends, the one below moves up. Wherever it comes to lie, nothing that ends a call may be where something
+/// else was, and the other way round.
+#[test]
+fn a_call_that_moves_up_never_turns_a_tap_into_the_opposite() {
+    for screen in [Screen::A30, Screen::MODERN] {
+        let middle = screen.width as i32 / 2;
+        for state in STATES {
+            let test = Test::on(screen, calling([call(1, "Anna", ANNA, state)]));
+            let buttons = buttons(&test);
+            assert!(!buttons.is_empty());
+            for (label, rect) in buttons {
+                if ["Hang up", "Refuse"].contains(&label.as_str()) {
+                    assert!(rect.x + rect.width as i32 <= middle, "{label} {state:?}");
+                } else {
+                    assert!(rect.x >= middle, "{label} {state:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -362,6 +428,35 @@ fn problems_are_shown_one_by_one() {
     assert_eq!(test.tap("Dismiss"), [dismiss(1)]);
 }
 
+fn tap_at(x: i32, y: i32) -> ScreenCommand {
+    ScreenCommand::Tap(Target::At { x, y })
+}
+
+fn tap_on(label: &str) -> ScreenCommand {
+    ScreenCommand::Tap(Target::Label(label.into()))
+}
+
+fn type_it() -> ScreenCommand {
+    let text = "x".into();
+    ScreenCommand::Type { text }
+}
+
+/// The phone is another version, for example. Then the same can be asked again, and isn't taken for a double tap.
+#[test]
+fn what_the_phone_cannot_read_is_said_and_can_be_asked_again() {
+    let mut test = Test::new(quiet());
+    let dial = Ask::Dial {
+        number: number(MUM),
+    };
+    let calling = "Calling didn't work: the phone and the screen don't understand each other";
+    for _ in 0..2 {
+        assert_eq!(test.tap("Call Mum"), [dial.clone()]);
+        let request = dial.clone();
+        assert_eq!(test.0.step(Event::Unanswered { request }), []);
+        test.sees(&[calling]);
+    }
+}
+
 #[test]
 fn off_is_black_and_only_the_power_button_helps() {
     let mut test = Test::new(quiet());
@@ -380,6 +475,13 @@ fn off_is_black_and_only_the_power_button_helps() {
         let asked = test.press(key);
         assert_eq!(asked.is_empty(), key != sim_api::Key::Power);
     }
+    for command in [tap_at(270, 600), tap_on("Answer"), type_it()] {
+        assert_eq!(test.command(command), Err(ScreenProblem::Off));
+    }
+    // By hand neither, and who watches isn't told of something that can't be done again.
+    test.0.input(Input::Down { x: 270, y: 600 });
+    let up = test.0.input(Input::Up { x: 270, y: 600 });
+    assert_eq!((up.report, up.requests), (None, vec![]));
     // The battery may be empty. Nobody sees why, and nobody is told when it is on again.
     test.answer(Ask::TurnOn, Err(Refused::Off));
     assert_eq!(test.press(sim_api::Key::Power), [Ask::TurnOn]);
@@ -397,7 +499,10 @@ fn without_a_connection() {
     test.tap("Send");
     assert_eq!(test.0.step(Event::Lost), []);
     test.sees(&["No connection"]);
-    assert_eq!(test.press(sim_api::Key::Power), []);
+    let power = ScreenCommand::Press(sim_api::Key::Power);
+    for command in [tap_at(270, 600), tap_on("Dismiss"), type_it(), power] {
+        assert_eq!(test.command(command), Err(ScreenProblem::NoConnection));
+    }
     test.show(some_texts());
     // It may have been sent or not. The phone knows, and the user can look.
     test.sees(&["The phone went away. Look whether your text was sent"]);
@@ -436,4 +541,35 @@ fn the_app_starts_without_anything() {
     assert!(app.is_on());
     assert_eq!(app.power(), Some(vec![]));
     assert_eq!(app.step(Event::Connected), []);
+}
+
+/// 500 contacts are nothing special, and everybody waits while the rules are checked. Once it took 20 seconds. Far more than it
+/// should take is allowed, as other tests run at the same time.
+#[test]
+fn rules_of_a_long_list_are_checked_quickly() {
+    let contacts = (0..500).map(|n| Contact {
+        name: format!("Somebody {n}"),
+        number: number(&format!("+999{n:08}")),
+    });
+    let mut test = Test::new(Snapshot {
+        contacts: contacts.collect(),
+        ..quiet()
+    });
+    let start = std::time::Instant::now();
+    assert_eq!(test.0.frame().violations(), []);
+    let took = start.elapsed();
+    println!("rules: {took:?}");
+    assert!(took.as_secs() < 2, "{took:?}");
+
+    // With its style it doesn't fit into a line. Then it says so, and what to ask for.
+    let why = test.command(ScreenCommand::Tree { style: true });
+    let style = true;
+    assert_eq!(why, Err(ScreenProblem::TreeTooLong { style }));
+    let why = why.unwrap_err().to_string();
+    assert!(
+        why.contains("1 MiB") && why.contains("without style"),
+        "{why}"
+    );
+    let (done, _) = test.command(ScreenCommand::Tree { style: false }).unwrap();
+    assert!(wire::encode(&done).is_ok());
 }

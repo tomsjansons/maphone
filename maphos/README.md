@@ -32,8 +32,9 @@ handle and who does.
 | `fuzz` | | Runs the fuzz target of every core |
 | `container-test` | | None. Tests that the container keeps its promises, such as Landlock |
 
-`phone`, `test-screen` and `ui` never depend on `world` or `sim-api`, with two exceptions: `ui` describes a screen in the
-types of `sim-api`, and `screen-program` around `test-screen` answers its screen commands. What needs `phone` and `world` together is in
+`phone`, `test-screen` and `ui` never depend on `world` or `sim-api`, with three exceptions: `ui` describes a screen in the
+types of `sim-api`, `screen-program` around `test-screen` answers its screen commands, and the fuzz target and the tests of
+`test-screen` give it such commands. What needs `phone` and `world` together is in
 `phone-world`, and with the screen in `screen-world`. Nothing above the device layer may know that it is a simulator.
 
 ### Shape of a module
@@ -64,7 +65,8 @@ One instance is one folder. Two instances share nothing.
 `world`, `phone`, `test-screen` and `controls` are processes of their own, each given the folder with `--instance`.
 Any of them can be killed and started again. Who connects tries again until it works, every 20 ms.
 
-One line of JSON is one message, at most 1 MiB. A line that can't be read is logged and answered with
+One line of JSON is one message, at most 1 MiB. A tree with style can be longer, see
+[screen-program](modules/screen-program/README.md#good-to-know). A line that can't be read is logged and answered with
 an error. It never ends the program.
 
 ### The device layer

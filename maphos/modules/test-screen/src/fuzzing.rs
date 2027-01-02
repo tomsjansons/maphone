@@ -12,7 +12,7 @@ use phone_api::{
     Presence, Problem, ProblemId, Refused, ShownCall, ShownState, Snapshot, Thread, Who, Why,
 };
 use screen_program::{Event, Program, Reply};
-use sim_api::{ScreenCommand, Target};
+use sim_api::{ScreenCommand, ScreenProblem, Target};
 use ui::{Input, Key, Role, Screen, Theme, Ui};
 use wire::chance::Bytes;
 
@@ -20,6 +20,7 @@ use wire::chance::Bytes;
 /// - no rule for every screen is broken
 /// - a screen that is off is black, and is off only when the phone is
 /// - what is asked of the phone is possible with the snapshot on the screen
+/// - what ends a call is in the left half, and what answers, holds or resumes one in the right
 /// - every call can be ended with one tap, whatever else is going on
 pub fn fuzz(data: &[u8]) {
     fuzz_with(Ui::new(), data);
@@ -59,6 +60,11 @@ pub fn fuzz_with(ui: Ui, data: &[u8]) -> Ui {
             3 | 4 if !asked.is_empty() => {
                 let place = usize::from(bytes.byte()) % asked.len();
                 let request = asked.remove(place);
+                if bytes.below(8) == 0 {
+                    let asked = program.step(Event::Unanswered { request });
+                    assert_eq!(asked, [], "it isn't tried again by itself");
+                    continue;
+                }
                 let answer = match bytes.below(4) {
                     0 => Err(choose_refused(bytes)),
                     _ => Ok(()),
@@ -72,8 +78,15 @@ pub fn fuzz_with(ui: Ui, data: &[u8]) -> Ui {
                 program.input(Input::Key(key)).requests
             }
             7 if bytes.below(4) == 0 => {
-                let power = command(&mut program, ScreenCommand::Press(sim_api::Key::Power));
+                let press = ScreenCommand::Press(sim_api::Key::Power);
                 let possible = shown(&program).map(|shown| shown.power);
+                if possible.is_none() {
+                    let (reply, outcome) = program.command(press);
+                    assert_eq!(reply, Reply::Say(Err(ScreenProblem::NoConnection)));
+                    assert!(outcome.requests.is_empty() && outcome.report.is_none());
+                    continue;
+                }
+                let power = command(&mut program, press);
                 match (possible, &power[..]) {
                     (_, []) | (Some(Power::On), [Ask::TurnOff]) => {}
                     (Some(Power::Off), [Ask::TurnOn]) => {}
@@ -117,6 +130,18 @@ fn check(program: &Program<TestScreen>) {
     let off = shown(program).is_some_and(|shown| shown.power == Power::Off);
     assert_eq!(tree.on, !off);
     assert!(tree.on || tree.root.children.is_empty());
+    let middle = tree.width / 2;
+    for (_, node) in tree.nodes() {
+        let (left, right) = (node.rect.x, node.rect.x + node.rect.width.cast_signed());
+        if [Role::Button, Role::TextField].contains(&node.role) {
+            let starts = |words: &[&str]| words.iter().any(|word| node.label.starts_with(word));
+            if starts(&["Hang up", "Refuse"]) {
+                assert!(right <= middle.cast_signed(), "{node:?}");
+            } else if starts(&["Answer", "Hold", "Resume"]) {
+                assert!(left >= middle.cast_signed(), "{node:?}");
+            }
+        }
+    }
 }
 
 /// The labels of everything that can be tapped. A tap by label fails if two are the same.

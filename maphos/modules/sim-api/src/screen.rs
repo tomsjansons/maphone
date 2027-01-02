@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenCommand {
-    /// What is on it? Answered with [`ScreenDone::Tree`].
+    /// What is on it? Answered with [`ScreenDone::Tree`], or with [`ScreenProblem::TreeTooLong`] if that doesn't fit into a
+    /// line of 1 MiB. With the style that is so from about 2800 elements on, and without it from about 8000.
     Tree {
         /// Whether to fill in [`Node::style`].
         style: bool,
@@ -242,6 +243,16 @@ pub enum ScreenProblem {
     NoField,
     /// There is no power button here.
     NoPowerButton,
+    /// The screen isn't lit, so there is nothing to tap or to type into.
+    Off,
+    /// The screen shows only that it has no connection to the other program. So there is nothing to tap, to type into or to
+    /// turn off.
+    NoConnection,
+    /// The tree doesn't fit into a line of 1 MiB.
+    TreeTooLong {
+        /// Whether it was asked for with the style. Without it is far shorter.
+        style: bool,
+    },
     /// The picture could not be written.
     Write {
         /// The file.
@@ -613,6 +624,15 @@ impl fmt::Display for ScreenProblem {
             }
             Self::NoField => f.write_str("no field is ready to be typed into"),
             Self::NoPowerButton => f.write_str("there is no power button here"),
+            Self::Off => f.write_str("the screen is off"),
+            Self::NoConnection => f.write_str("the screen has no connection"),
+            Self::TreeTooLong { style: true } => f.write_str(
+                "there is too much on the screen: the tree with style is longer than 1 MiB. Ask for the tree without style, \
+                 the rules or a screenshot",
+            ),
+            Self::TreeTooLong { style: false } => f.write_str(
+                "there is too much on the screen: the tree is longer than 1 MiB. Ask for the rules or a screenshot",
+            ),
             Self::Write { file, why } => write!(f, "can't write {file}: {why}"),
         }
     }

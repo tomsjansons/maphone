@@ -6,6 +6,7 @@ use sim_api::{
     Role, ScreenCommand, ScreenDone, ScreenProblem, ScreenReport, Screenshot, Target, Tree,
 };
 use ui::{Frame, Input, Key, Picture, Screen, Ui};
+use wire::{Line, encode};
 
 /// What comes of something that was done to the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +111,8 @@ impl<A: App> Program<A> {
             input => input,
         };
         let report = match &input {
+            // It does nothing, and as a command it would be an error.
+            Input::Up { .. } | Input::Text(_) if self.nothing_to_tap().is_some() => None,
             Input::Up { x, y } => {
                 let tap = self.ui.would_tap(&self.frame, *x, *y);
                 tap.map(|on| {
@@ -145,6 +148,15 @@ impl<A: App> Program<A> {
         Outcome { requests, report }
     }
 
+    /// Why nothing on this screen can be tapped, if the reason isn't what it shows.
+    fn nothing_to_tap(&self) -> Option<ScreenProblem> {
+        if !self.screen.on {
+            return Some(ScreenProblem::Off);
+        }
+        let lost = !self.app.is_connected() && !self.frame.can_be_tapped();
+        lost.then_some(ScreenProblem::NoConnection)
+    }
+
     fn has(&self, x: i32, y: i32) -> bool {
         let inside = |at: i32, size: u32| u32::try_from(at).is_ok_and(|at| at < size);
         inside(x, self.screen.width) && inside(y, self.screen.height)
@@ -158,7 +170,14 @@ impl<A: App> Program<A> {
             report: None,
         };
         let done = match command {
-            ScreenCommand::Tree { style } => Ok(ScreenDone::Tree(self.frame.tree(style))),
+            ScreenCommand::Tree { style } => {
+                let done = Ok(ScreenDone::Tree(self.frame.tree(style)));
+                if fits(&done) {
+                    done
+                } else {
+                    Err(ScreenProblem::TreeTooLong { style })
+                }
+            }
             ScreenCommand::Rules => {
                 let broken = self.frame.violations();
                 Ok(ScreenDone::Rules(
@@ -188,6 +207,9 @@ impl<A: App> Program<A> {
         target: Target,
         outcome: &mut Outcome<RequestOf<A>>,
     ) -> Result<ScreenDone, ScreenProblem> {
+        if let Some(why) = self.nothing_to_tap() {
+            return Err(why);
+        }
         let tapped = self.ui.tap(&mut self.frame, &target)?;
         let (x, y) = (tapped.x, tapped.y);
         let target = match target {
@@ -205,6 +227,9 @@ impl<A: App> Program<A> {
         text: String,
         outcome: &mut Outcome<RequestOf<A>>,
     ) -> Result<ScreenDone, ScreenProblem> {
+        if let Some(why) = self.nothing_to_tap() {
+            return Err(why);
+        }
         let typed = self.ui.type_text(&self.frame, &text)?;
         outcome.report = Some(ScreenReport::Typed { text });
         outcome.requests = self.did(Some(typed.action));
@@ -225,7 +250,11 @@ impl<A: App> Program<A> {
         outcome: &mut Outcome<RequestOf<A>>,
     ) -> Result<ScreenDone, ScreenProblem> {
         let Some(input) = key_of(key) else {
-            outcome.requests = self.app.power().ok_or(ScreenProblem::NoPowerButton)?;
+            let requests = self.app.power().ok_or(ScreenProblem::NoPowerButton)?;
+            if !self.app.is_connected() {
+                return Err(ScreenProblem::NoConnection);
+            }
+            outcome.requests = requests;
             outcome.report = Some(ScreenReport::Pressed(key));
             self.show();
             return Ok(ScreenDone::Pressed { key, on: None });
@@ -272,6 +301,15 @@ impl<A: App> Program<A> {
         self.frame = self.ui.show(&self.screen, self.app.view());
         self.revision += 1;
     }
+}
+
+/// Whether this answer can be sent in one line.
+fn fits(answer: &Result<ScreenDone, ScreenProblem>) -> bool {
+    let line = Line::<(), _, ()>::Answer {
+        id: u64::MAX,
+        body: answer,
+    };
+    encode(&line).is_ok()
 }
 
 /// `None` for the power button, which isn't for what is on the screen.

@@ -242,8 +242,8 @@ fn mum_dad_and_the_battery() {
     assert!(!all.tree().on);
     all.battery(5);
     let tap = Target::At { x: 270, y: 600 };
-    let tapped = all.do_it(ScreenCommand::Tap(tap));
-    assert!(matches!(tapped, ScreenDone::Tapped { label: None, .. }));
+    let tapped = all.try_screen(ScreenCommand::Tap(tap));
+    assert_eq!(tapped, Err(ScreenProblem::Off));
     assert!(!all.tree().on);
     all.power();
     all.sees(&["5 %", "Texts with Dad", "Kad būsi mājās?"]);

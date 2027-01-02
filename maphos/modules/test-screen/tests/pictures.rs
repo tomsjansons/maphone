@@ -90,6 +90,9 @@ fn all_pages() -> Vec<(&'static str, Snapshot, Vec<&'static str>)> {
         call(1, "Anna", ANNA, ShownState::OnHold { seconds: 75 }),
         call(2, "Mum", MUM, ShownState::Active { seconds: 10 }),
     ]);
+    let mut three = held.clone();
+    let dad = call(3, "Dad", DAD, ShownState::RingingHere);
+    three.calls.push(dad);
     let off = Snapshot {
         power: Power::Off,
         ..quiet()
@@ -119,6 +122,7 @@ fn all_pages() -> Vec<(&'static str, Snapshot, Vec<&'static str>)> {
         ),
         ("call-waiting", two_calls(), vec![]),
         ("call-two", held, vec![]),
+        ("call-three-keys", three, vec!["Keys"]),
         (
             "call-ended",
             ended(Some(EndReason::HungUpThere), Some(10)),

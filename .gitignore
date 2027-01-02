@@ -6,6 +6,8 @@
 # Build products and third-party checkouts
 /build/
 /out/
+# rust-analyzer makes it. maphos/check builds in /build/maphos/
+/maphos/target/
 /tools/
 .venv/
 __pycache__/

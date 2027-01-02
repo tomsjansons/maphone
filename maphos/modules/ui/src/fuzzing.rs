@@ -2,6 +2,7 @@
 use crate::area::Area;
 use crate::draw::{blend, faded};
 use crate::layout::{Item, Reacts};
+use crate::reach::View;
 use crate::rules::contrast;
 use crate::*;
 use alloc::string::String;
@@ -67,6 +68,7 @@ pub fn fuzz_with(ui: &mut Ui, data: &[u8]) {
             }
         }
         check(&frame);
+        search(&frame, bytes);
     }
     let again = ui.show(
         &screen,
@@ -78,7 +80,8 @@ pub fn fuzz_with(ui: &mut Ui, data: &[u8]) {
     }
     let picture = ui.draw(&frame);
     assert!(picture == ui.draw(&again), "the same pixels again");
-    agree(&frame.tree(true), &picture, data);
+    let bars = frame.items.iter().filter_map(|list| frame.bar_area(list));
+    agree(&frame.tree(true), &bars.collect::<Vec<_>>(), &picture, data);
 }
 
 /// What is shown: a tree, and maybe something on top that comes and goes while the rest stays the same.
@@ -509,6 +512,19 @@ fn nowhere(ui: &mut Ui, frame: &mut Frame<Action>, index: usize, bytes: &mut Byt
     }
 }
 
+/// The quick search finds the same as looking at each element, at any place and however the lists are scrolled.
+fn search(frame: &Frame<Action>, bytes: &mut Bytes<'_>) {
+    let (wide, high) = (frame.screen.wide(), frame.screen.high());
+    let mut part = |of: i32| of * i32::from(bytes.byte()) / 250;
+    let place = Area::new(part(wide), part(high), part(wide).max(1), part(high).max(1));
+    let index = frame.items.len() * usize::from(bytes.byte()) / 256;
+    for view in [View::default(), frame.look(index)] {
+        let all = 0..frame.items.len();
+        let each = all.filter_map(|index| Some((index, frame.seen(index, &view)?.meet(place)?)));
+        assert_eq!(frame.within(place, &view), each.collect::<Vec<_>>());
+    }
+}
+
 fn screen_area(frame: &Frame<Action>) -> Area {
     Area::new(0, 0, frame.screen.wide(), frame.screen.high())
 }
@@ -560,8 +576,9 @@ fn check(frame: &Frame<Action>) {
     }
 }
 
-/// Works out some pixels from nothing but the described tree, and looks for them in the picture.
-fn agree(tree: &Tree, picture: &Picture, data: &[u8]) {
+/// Works out some pixels from nothing but the described tree, and looks for them in the picture. But the bars of lists
+/// aren't described.
+fn agree(tree: &Tree, bars: &[Area], picture: &Picture, data: &[u8]) {
     let nodes: Vec<(&Node, &Style)> = tree
         .nodes()
         .into_iter()
@@ -571,7 +588,11 @@ fn agree(tree: &Tree, picture: &Picture, data: &[u8]) {
     for _ in 0..50 {
         let x = u32::try_from(places.number() % u64::from(tree.width)).unwrap_or(0);
         let y = u32::try_from(places.number() % u64::from(tree.height)).unwrap_or(0);
-        if let Some(expected) = expected(&nodes, x.cast_signed(), y.cast_signed()) {
+        let (left, down) = (x.cast_signed(), y.cast_signed());
+        if bars.iter().any(|bar| bar.has(left, down)) {
+            continue;
+        }
+        if let Some(expected) = expected(&nodes, left, down) {
             let got = picture.pixel(x, y).expect("it is in the picture");
             let near = |one: u8, other: u8| one.abs_diff(other) <= 4;
             assert!(
