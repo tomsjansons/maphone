@@ -1,6 +1,10 @@
 # 00: Development environment
 
-**State:** planned. **Needs:** nothing, only the laptop.
+**State:** done on 2027-01-02. **Needs:** nothing, only the laptop. How to use it: [docs/maphos.md](../docs/maphos.md).
+
+**Still open:**
+- No person has tried it with a real mouse and keyboard yet. Clicks were tested by command, and the windows only opened.
+- The device layer was checked only against the documentation of ModemManager and oFono, not with a modem.
 
 A phone in a window. It runs the real Alpine and our real programs, and only the devices are made
 up. The first device to work is the telephone: somebody who doesn't exist calls you.
@@ -216,6 +220,19 @@ Pictures in tests are drawn by the processor alone, as graphics chips differ in 
   call that can't be ended. The same input twice gives the same output. Whatever it finds becomes a normal test.
 - The tests need no window, use nothing but made-up time, and run at the same time without
   disturbing each other. All of them in under a minute. Long fuzzing is run apart from them.
+
+## What came out differently
+- **More modules.** What the phone shows a screen (`phone-api`) and the commands of the simulator (`sim-api`) are modules of their own, and so are
+  drawing (`ui`), windows (`window`) and what both screens share (`screen-program`). Some hold only tests. All of them:
+  [maphos/README.md](../maphos/README.md#modules).
+- **The container sees less:** only `maphos/` and `build/maphos/`, as `backup/` may hold dumps.
+- **Neither AccessKit's format nor kittest is used,** only AccessKit's roles. [Why](../maphos/modules/ui/README.md#why-not-accesskit-and-kittest-themselves).
+- **The device layer has more:** resuming a call, the whole state of each device, and telling the modem that a text is stored.
+- **A call can end for an unknown reason.** The world has only those above. But when it was away, the phone can't know which it was.
+- **Time passes in two ways.** `time +` stops at each thing that is due. The controls and `time skip` don't.
+- **`sim` knows more:** `wait`, `kill`, `restart`, `press`, `fault`, `other side`, `expect rules`, and a tap in the controls.
+- **A few tests use real time,** together about two seconds: those about the laptop's clock, and the one about a lost alarm, which the phone notices only
+  with a real clock.
 
 ## Not in this task
 Luau, apps, a real design, permissions, agents, voice, the sound of a call, sandboxing our own programs.

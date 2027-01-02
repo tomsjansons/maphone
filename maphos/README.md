@@ -2,6 +2,7 @@
 
 The phone system, and the made-up world it is developed in. What it is for and where it goes:
 [master plan](../roadmap/masterplan.md). This part: [task 00](../roadmap/00-dev-environment.md).
+**How to use it: [docs/maphos.md](../docs/maphos.md).** This page is about how it is built.
 
 Nothing here knows the kernel work in the rest of the repository, and nothing here touches a phone.
 
@@ -82,7 +83,7 @@ an error. It never ends the program.
 
 ### Made-up time
 The world owns it. With the clock `manual`, nothing moves until a command says so. With `real` the shell of
-`world` passes on the laptop's, in the zone that `maphos/sim` found there. Without a window `manual` is the default, with one `real`.
+`world` passes on the laptop's, in the zone that `maphos/sim` found there. Time that the laptop slept passes too, in one go as with `time skip`. Without a window `manual` is the default, with one `real`.
 
 "Time + 1 hour" must not jump over what happens in between. So the world goes to the next thing
 that is due and stops there, `sim` waits until all is quiet, and repeats that until the time is reached. The controls don't know when it is

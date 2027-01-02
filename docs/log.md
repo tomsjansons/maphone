@@ -893,3 +893,18 @@ With the user, on the images with suspend:
 - Four new scenarios: calls in both directions at the same moment, one of them lost by the modem, hold on a call you started, and why a call fails
   without a network.
 - Ten fixes and waits were taken out once each, and `maphos/sim` was put back to the old one. A test failed each time.
+
+### maphOS: findings of a review of the controls and windows, and how to use it all
+- **Nothing in the controls moves by itself any more.** A double click on "Anna calls" rang and hung up at once, as the call pushed its buttons under the mouse.
+  Calls, what went wrong and the faults have places that are always there, and the buttons of a call stay where they are.
+- **Skipped time** is recorded as `time skip 1m`, a new command. As `time +1m` a replay could end differently.
+- **The laptop's sleep** counts for the phone's clock. Rust's clock stands still then, so the world asks Linux for one that doesn't. The
+  controls hear of each new minute, also while the phone's screen is off.
+- **When the desktop ends**, everything ends, as if the phone's window was closed. Tried with Weston in a container, which was killed. On X11
+  the library ends the programs itself, so world, phone and container stay.
+- Two quick clicks on `Clock +1 hour` are two hours. `tap "calls"` no longer takes the modem away. `4G` and `call-start` are called that everywhere.
+- The fuzz target of the controls checks all rules, and that nothing moves, after each step. Before, one of its assertions couldn't fail.
+- Each fix was taken out again once, and a test failed each time. Fuzzed for 60 to 75 seconds each: `controls`, `world`, `scenario`. Nothing found.
+- New: [maphos.md](maphos.md), for people and agents. Each command in it was run, but for deleting the data folder by hand.
+- **Task 00 is done.** Warm, all tests take 20 seconds and the whole `maphos/check` 30, with the laptop's load at about 5 of 8 processors.
+- Not tried: a real mouse and keyboard, and a laptop that really sleeps.
