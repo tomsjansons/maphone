@@ -138,8 +138,9 @@ Steps that need hands on the phone. Nothing else waits for these.
   mtkclient and compare them with the backup. mtkclient only ends when somebody pulls the cable, see
   [backup.md](backup.md#ending-a-session). The kernel refuses every switch to those areas, so this
   is a second proof, not a worry.
-- **Power cut while writing:** only restarts by software and by the watchdog were tried. The battery
-  can't be taken out, so hold Power until the phone restarts while `cp` runs, and look at the files after.
+- **Power cut while writing:** only restarts by software and by the watchdog were tried. While `cp` runs,
+  hold Power until the phone restarts, and look at the files after. If the battery can be taken out, try
+  that too, without the cable.
 - **Torch:** open a shell on the phone as above and look at its back.
   - Run `torch 1`, then Ctrl+C; the same with 2 and 3. Each must be brighter than the one
     before, and steady.
