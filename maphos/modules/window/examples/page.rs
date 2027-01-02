@@ -79,6 +79,7 @@ impl Program for Page {
                     return Next::Close;
                 }
             }
+            Event::Power => return Next::Wait,
             Event::Close => return Next::Close,
         }
         self.lay_out();

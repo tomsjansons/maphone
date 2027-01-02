@@ -76,8 +76,9 @@ fn any_size(bytes: &mut Bytes) {
 
 /// What is painted at a place is what the pointer finds there.
 fn painted(view: &View, size: (u32, u32), window: (u32, u32), seed: u8) {
-    // No pixel has the colour of what is beside the picture, and no neighbour its own.
+    // No pixel has the colour of what is beside the picture, and none the same as the one to its left. Up to seven rows look alike.
     let pixel = |n: u32| {
+        let n = n % size.0 + n / size.0 / (1 + u32::from(seed) % 7) * size.0;
         let [.., r, g] = (n * 7 + u32::from(seed)).to_be_bytes();
         [r, g, 200, 255]
     };

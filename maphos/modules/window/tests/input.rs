@@ -1,6 +1,6 @@
 //! Mouse and keys become what `ui` takes.
 use ui::{Input, Key};
-use window::{Mouse, Pointer, Press, View, key};
+use window::{Mouse, Pointer, Press, View, is_power, key};
 
 /// What came out, one after the other.
 fn all(view: &View, mouse: &[Mouse]) -> Vec<Input> {
@@ -125,4 +125,28 @@ fn keys() {
     assert_eq!(key(tab), Some(Input::Key(Key::Tab)));
     let back = Press { shift: true, ..tab };
     assert_eq!(key(back), Some(Input::Key(Key::BackTab)));
+}
+
+#[test]
+fn the_power_button() {
+    let press = Press::default();
+    assert!(is_power(true, press) && !is_power(false, press));
+    for other in [
+        Press {
+            again: true,
+            ..press
+        },
+        Press {
+            command: true,
+            ..press
+        },
+        Press {
+            shift: true,
+            ..press
+        },
+    ] {
+        assert!(!is_power(true, other), "{other:?}");
+    }
+    // It gives no text and is no other key.
+    assert_eq!(key(press), None);
 }

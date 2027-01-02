@@ -1,5 +1,5 @@
 //! The window itself. Everything that could be decided is asked of the core.
-use crate::{Mouse, Pointer, Press, View, key};
+use crate::{Mouse, Pointer, Press, View, is_power, key};
 use std::{fmt, num::NonZeroU32, rc::Rc, string::String};
 use ui::{Input, Key, Picture};
 use winit::{
@@ -37,6 +37,8 @@ pub enum Event {
         /// How large the desktop shows things, in percent, as in [`ui::Screen::scale`].
         scale: u32,
     },
+    /// F12, the power button of a phone.
+    Power,
     /// Somebody called [`Waker::wake`].
     Woken,
     /// Somebody wants to close the window. It stays open until the answer is [`Next::Close`].
@@ -183,8 +185,14 @@ impl<P: Program> Shell<'_, P> {
             let size = monitor.size().to_logical::<u32>(monitor.scale_factor());
             (size.width > 0 && size.height > 0).then_some((size.width, size.height))
         });
-        let (width, height) = fits.fold((self.look.width, self.look.height), |size, most| {
-            (size.0.min(most.0 * 9 / 10), size.1.min(most.1 * 9 / 10))
+        let wanted = (self.look.width, self.look.height);
+        let (width, height) = fits.fold(wanted, |size, most| {
+            let most = (most.0 * 9 / 10, most.1 * 9 / 10);
+            if size.0 <= most.0 && size.1 <= most.1 {
+                return size;
+            }
+            // Smaller, but of the same shape.
+            View::new(size, most).size()
         });
         // The name is for rules of the desktop. On X11 it counts too.
         let attributes = Window::default_attributes()
@@ -359,7 +367,9 @@ impl<P: Program> ApplicationHandler for Shell<'_, P> {
                         || self.held.super_key(),
                     again: event.repeat,
                 };
-                if let Some(input) = key(press) {
+                if is_power(event.logical_key == WinitKey::Named(NamedKey::F12), press) {
+                    self.tell(desktop, Event::Power);
+                } else if let Some(input) = key(press) {
                     self.tell(desktop, Event::Input(input));
                 }
             }

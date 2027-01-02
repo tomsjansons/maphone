@@ -92,6 +92,11 @@ pub struct Press<'a> {
     pub again: bool,
 }
 
+/// Whether the key that stands for the power button of a phone was pressed: F12, alone. Held, it counts once.
+pub fn is_power(f12: bool, press: Press) -> bool {
+    f12 && !press.shift && !press.command && !press.again
+}
+
 /// What a key means. Nothing for those that `ui` has no use for.
 pub fn key(press: Press) -> Option<Input> {
     if press.command {

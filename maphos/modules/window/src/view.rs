@@ -59,6 +59,13 @@ impl View {
         is(x, 0) && is(y, 1)
     }
 
+    /// Width and height of the picture in the window.
+    #[cfg(feature = "std")]
+    pub(crate) fn size(&self) -> (u32, u32) {
+        let [width, height] = self.shown.map(|n| u32::try_from(n).unwrap_or(0));
+        (width, height)
+    }
+
     /// Height of the picture, and of what is shown of it.
     pub(crate) fn heights(&self) -> (i64, i64) {
         (self.picture[1], self.shown[1].max(1))
@@ -80,55 +87,61 @@ impl View {
             pixels.get(start..).unwrap_or(&[])
         };
         let lines = window.chunks_exact_mut(width).skip(top).take(high);
-        let lines = (0..).zip(lines.map(|line| line.iter_mut().skip(left).take(wide)));
+        let lines = lines.map(|line| line.get_mut(left..left + wide).unwrap_or_default());
+        let lines = (0..).zip(lines);
         // By both, as one pixel wide can't get narrower, but all the same too high.
         if (0..2).all(|i| self.shown[i] >= self.picture[i]) {
             let times = to_usize(self.shown[0] / self.picture[0]);
             for (y, line) in lines {
                 let row = row(to_usize(y) / times);
-                for (x, out) in line.enumerate() {
+                for (x, out) in line.iter_mut().enumerate() {
                     *out = color(row.get(x / times).copied().unwrap_or_default());
                 }
             }
             return;
         }
         // Smaller. Each pixel is shared out between what it lies under, which is one or two in each direction.
-        let columns: Vec<_> = (0..self.picture[0]).map(|x| self.share(x, 0)).collect();
+        let columns: Vec<_> = (0..self.picture[0]).map(|x| self.share(x)).collect();
         let all = u64::from(picture.width) * u64::from(picture.height);
-        let mut lines = lines.map(|(_, line)| line);
         // One more, which is where the last pixel would go on.
-        let mut across = vec![[0_u32; 3]; wide + 1];
-        let mut sums = vec![[all / 2; 3]; wide];
-        for y in 0..self.picture[1] {
-            across.fill([0; 3]);
-            for ([r, g, b, _], (to, here, next)) in row(to_usize(y)).iter().zip(&columns) {
-                let Some([one, other]) = across.get_mut(*to..to + 2) else {
-                    continue;
-                };
-                for (i, part) in [r, g, b].into_iter().enumerate() {
-                    // In all at most 255 times the width.
-                    one[i] += u32::from(*part) * here;
-                    other[i] += u32::from(*part) * next;
-                }
-            }
-            let (to, here, next) = self.share(y, 1);
-            add(&mut sums, &across, here);
-            if self.share(y + 1, 1).0 > to {
-                for (sum, out) in sums.iter().zip(lines.next().into_iter().flatten()) {
-                    let [r, g, b] = sum.map(|sum| u8::try_from(sum / all).unwrap_or(255));
-                    *out = color([r, g, b, 255]);
-                }
+        let mut across = vec![[0; 3]; wide + 1];
+        let mut sums = vec![[0; 3]; wide];
+        let mut shown = vec![BESIDE; wide];
+        // The row that `across` is made from, and whether `shown` comes from nothing else. Most rows of a screen look like the
+        // one above, so this saves about half of the time.
+        let (mut made, mut only) = (None, false);
+        for (y, line) in lines {
+            // In parts of which each row of the picture has `high`, and each line `tall`.
+            let (high, tall) = (self.shown[1], self.picture[1]);
+            let (from, to) = (y * tall, (y + 1) * tall);
+            let under = from / high..(to - 1) / high + 1;
+            let row = |n| row(to_usize(n)).get(..columns.len());
+            let same = under.clone().all(|n| row(n) == made);
+            if !(same && only) {
+                only = same;
                 sums.fill([all / 2; 3]);
-                add(&mut sums, &across, next);
+                for n in under {
+                    if row(n) != made {
+                        made = row(n);
+                        squeeze(made.unwrap_or_default(), &columns, &mut across);
+                    }
+                    let part = ((n + 1) * high).min(to) - (n * high).max(from);
+                    add(&mut sums, &across, part.unsigned_abs());
+                }
+                for (sum, shown) in sums.iter().zip(&mut shown) {
+                    let [r, g, b] = sum.map(|sum| u8::try_from(sum / all).unwrap_or(255));
+                    *shown = color([r, g, b, 255]);
+                }
             }
+            line.copy_from_slice(&shown);
         }
     }
 
-    /// Where a row or column of the picture goes when it is shrunk: the first place, how much of it goes there, and how much to the
-    /// next one. Each place gets as much in all as the picture has rows or columns.
-    fn share(&self, at: i64, i: usize) -> (usize, u32, u32) {
-        let (picture, shown) = (self.picture[i], self.shown[i]);
-        let from = at * shown;
+    /// Where a column of the picture goes when it is shrunk: the first place, how much of it goes there, and how much to the next
+    /// one. Each place gets as much in all as the picture has columns.
+    fn share(&self, x: i64) -> (usize, u32, u32) {
+        let (picture, shown) = (self.picture[0], self.shown[0]);
+        let from = x * shown;
         let to = from / picture;
         let here = ((to + 1) * picture - from).min(shown);
         let part = |n| u32::try_from(n).unwrap_or(0);
@@ -136,10 +149,25 @@ impl View {
     }
 }
 
-fn add(sums: &mut [[u64; 3]], row: &[[u32; 3]], times: u32) {
+/// Shares out one row of the picture.
+fn squeeze(row: &[[u8; 4]], columns: &[(usize, u32, u32)], across: &mut [[u32; 3]]) {
+    across.fill([0; 3]);
+    for ([r, g, b, _], (to, here, next)) in row.iter().zip(columns) {
+        let Some([one, other]) = across.get_mut(*to..to + 2) else {
+            continue;
+        };
+        for (i, part) in [r, g, b].into_iter().enumerate() {
+            // In all at most 255 times the width.
+            one[i] += u32::from(*part) * here;
+            other[i] += u32::from(*part) * next;
+        }
+    }
+}
+
+fn add(sums: &mut [[u64; 3]], row: &[[u32; 3]], times: u64) {
     for (sum, part) in sums.iter_mut().zip(row) {
         for i in 0..3 {
-            sum[i] += u64::from(part[i]) * u64::from(times);
+            sum[i] += u64::from(part[i]) * times;
         }
     }
 }

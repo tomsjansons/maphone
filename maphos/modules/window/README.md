@@ -15,6 +15,7 @@ impl Program for Phone {
             Event::Input(input) => { let action = self.ui.input(&mut self.frame, input); /* ... */ Next::Draw }
             Event::Woken => { while let Some(event) = self.hub.next(Some(Duration::ZERO)) { /* ... */ } Next::Draw }
             Event::Size { .. } => Next::Wait,  // the controls lay out for the new size, and answer Draw
+            Event::Power => { /* the power button */ Next::Draw }
             Event::Close => Next::Close,
         }
     }
@@ -36,6 +37,7 @@ impl Program for Phone {
 - **Wheel and touchpad.** A notch is 1/16 of the picture's height.
 - **Keys:** text in the laptop's layout, with AltGr and dead keys, and those in `ui::Key`. With Ctrl, Alt or the
   desktop's key held, nothing comes. A held Enter or Escape counts once.
+- **F12 is the power button** of the phone. It gives no text, sits in a corner like a real one, and desktops leave it alone.
 - **Wayland or X11**, by what is named: `WAYLAND_DISPLAY`, or else `DISPLAY`. If a Wayland is named but doesn't answer, X11 isn't tried.
 
 ## Does not handle
@@ -53,8 +55,8 @@ impl Program for Phone {
 - **Dead keys and Compose** come from a table that `LC_CTYPE` names. `maphos/sim` sets it, as the table for no language has no Latvian letters.
 - The size in `Look` is for 100 %. With 150 % the window is half as large again, but the phone stays at its own pixels with something free around it.
 - Desktops that leave title bars to programs, such as niri in its default and GNOME, get a plain one from winit, without words.
-- **Shrinking takes time:** on the laptop in a debug build, with other builds going on, 40 to 50 ms for a picture of 1080x2400 and 17 for one of 540x1132.
-  Without shrinking it is 4. That comes on top of what `ui` needs.
+- **Shrinking takes time:** on the laptop in a debug build about 25 ms for a picture of 1080x2400, and less without: 4. That comes on top of what
+  `ui` needs. It is this fast only because most rows of a screen look like the one above.
 - Rules of the desktop can find the windows by the name (app-id) `maphos`.
 
 ## Core and shell
