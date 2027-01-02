@@ -44,6 +44,13 @@ def phone(command, tries=3):
     sys.exit(f"the phone: {command}: {done.stdout}{done.stderr}")
 
 
+def check_battery(least):
+    """Hashing is work for all cores: with a nearly empty battery it drains faster than it charges."""
+    volts = int(phone("cat /sys/class/power_supply/battery/voltage_now")) / 1e6
+    if volts < least:
+        sys.exit(f"the battery is at {volts:.2f} V, charge it first")
+
+
 def sectors(first, count):
     """Read past the phone's memory, so that it is what the chip holds now."""
     text = phone(f"dd if={DISK} bs=512 skip={first} count={count} iflag=direct 2>/dev/null | base64")
@@ -90,6 +97,7 @@ def read_all():
           "wait; echo done) >/tmp/hashes 2>&1 &")
     while True:
         time.sleep(5)
+        check_battery(3.7)
         out = phone("cat /tmp/hashes")
         if out.rstrip().endswith("done"):
             break
@@ -112,6 +120,7 @@ def main():
     if target.exists():
         sys.exit(f"{target} is there already")
     started = time.monotonic()
+    check_battery(3.8)
     second = check_tables()
     (HASHES / f"{sys.argv[1]}-gpt_second.bin").write_bytes(second)
     print("both partition tables are intact and say the same")
@@ -124,8 +133,8 @@ def main():
     for name, digest in one.items():
         saved = BACKUP / f"{name}.bin"
         if saved.exists():
-            with saved.open("rb") as f:
-                same = hashlib.file_digest(f, "sha256").hexdigest() == digest
+            newer = BACKUP.parent / "2027-01-02" / saved.name  # five of them changed, see docs/backup.md
+            same = digest in [hashlib.sha256(f.read_bytes()).hexdigest() for f in (saved, newer) if f.exists()]
         else:
             print(f"     {name}: not in the backup")
             continue
@@ -140,8 +149,9 @@ def main():
         before = json.loads((HASHES / f"{sys.argv[2]}.json").read_text())
         for name in sorted(before.keys() | one.keys()):
             if before.get(name) != one.get(name):
-                print(f"{'FAIL' if name != 'expdb' else 'NOTE'} {name}: changed since {sys.argv[2]}")
-                if name != "expdb":
+                fine = name in ("expdb", "recovery")  # the bootloader's, and where our images go
+                print(f"{'NOTE' if fine else 'FAIL'} {name}: changed since {sys.argv[2]}")
+                if not fine:
                     bad.append(name)
         print(f"compared with {sys.argv[2]}")
     precious = [name for name in bad if name in PRECIOUS]
