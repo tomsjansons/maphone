@@ -55,7 +55,16 @@ bootloader start `recovery`. To get Android back, from fastboot:
 ## What the options for Alpine and maphOS cost
 All in `kernel/alpine.config`. Each group added by itself to the kernel from before, which was 2,558,952 bytes:
 
-@@COST@@
+| Group | Added to the image |
+|---|---|
+| Landlock | 17.7 KB |
+| seccomp with filters | 2.1 KB |
+| Control groups: processor, memory, processes, storage | 68.8 KB |
+| Namespaces, with System V IPC | 28.3 KB |
+| What ordinary programs expect, file rights, the record of the last start | 18.7 KB |
+| All together, measured in the finished kernel | 140.4 KB, now 2,699,352 bytes |
+
+Memory was only measured for all together, see below.
 
 - **The image:** 5.59 MB of the 16 MB in `recovery`, against 5.44 MB before.
 - **Memory on the phone:** the kernel keeps 2.1 MB more for itself (`MemTotal`). With Alpine running and nothing in it, 24.5 MB are in
