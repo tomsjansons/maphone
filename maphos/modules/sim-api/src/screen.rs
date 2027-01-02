@@ -156,13 +156,16 @@ pub enum ScreenProblem {
     },
 }
 
-/// What is on a screen.
+/// What is on a screen. Every position and length in it is in pixels of this screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tree {
     /// In pixels.
     pub width: u32,
     /// In pixels.
     pub height: u32,
+    /// How many pixels a length of 100 gets, so 150 on the A30. For tests that mean the same on every screen: they name
+    /// lengths for 100 %.
+    pub scale: u16,
     /// Whether it is lit. If not, it is black, and `root` has no children.
     pub on: bool,
     /// Everything. Not deeper than [`Tree::MAX_DEPTH`].
@@ -419,7 +422,7 @@ impl fmt::Display for ScreenDone {
 /// The meaning, one element in each line. The looks are only in the JSON.
 impl fmt::Display for Tree {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "screen {}x{}", self.width, self.height)?;
+        write!(f, "screen {}x{}, {} %", self.width, self.height, self.scale)?;
         if !self.on {
             return f.write_str(", off");
         }

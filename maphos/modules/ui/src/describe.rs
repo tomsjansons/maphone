@@ -35,6 +35,7 @@ impl<A> Frame<A> {
         Tree {
             width: self.screen.wide().unsigned_abs(),
             height: self.screen.high().unsigned_abs(),
+            scale: self.screen.percent(),
             on: self.screen.on,
             root,
         }

@@ -54,9 +54,14 @@ impl Screen {
         self.height.clamp(1, Self::LARGEST).cast_signed()
     }
 
+    /// The scale that counts.
+    pub(crate) fn percent(&self) -> u16 {
+        u16::try_from(self.scale).unwrap_or(1000).clamp(25, 1000)
+    }
+
     pub(crate) fn px(&self, length: u16) -> i32 {
         // At most 655 350.
-        ((u32::from(length) * self.scale.clamp(25, 1000) + 50) / 100).cast_signed()
+        ((u32::from(length) * u32::from(self.percent()) + 50) / 100).cast_signed()
     }
 }
 

@@ -100,10 +100,14 @@ fn a_tree_can_be_read_and_searched() {
     let tree = Tree {
         width: 540,
         height: 1132,
+        scale: 150,
         on: true,
         root,
     };
     let text = tree.to_string();
+    assert!(text.starts_with("screen 540x1132, 150 %\n"), "{text}");
+    let json = serde_json::to_string(&tree).unwrap();
+    assert!(json.contains(r#""scale":150"#), "{json}");
     assert!(
         text.contains("\n  Button \"Answer\" at 10,20 100x50\n"),
         "{text}"
@@ -123,6 +127,7 @@ fn the_deepest_tree_fits_through_the_wire() {
     let tree = Tree {
         width: 1,
         height: 1,
+        scale: 100,
         on: true,
         root,
     };

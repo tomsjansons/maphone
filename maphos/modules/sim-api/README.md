@@ -31,6 +31,8 @@ Messages that control the simulator. `sim` and the controls send the same ones, 
 - A command can come before the world has noticed a phone that connects. Wait for quiet after starting it.
 - A screen writes its picture into a file itself. In a line of JSON it could be longer than 1 MiB.
 - In a `Style`, `theme` is the name of a colour in the theme. Compare that in tests, not the colour.
+- **Lengths in a tree are pixels of that screen.** `scale` says how many of them a length of 100 gets. So a test can name lengths for
+  100 %, and means the same on every screen.
 - A tree can be 50 elements deep. Deeper JSON can't be read.
 
 It has no fuzz target, as there is nothing here that decides.
