@@ -1,0 +1,40 @@
+[package]
+name = "test-screen"
+description = "A plain screen for the phone service, until there is a real one"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["std"]
+# The program. Without it only the core is built
+std = ["screen-program/std"]
+# The fuzz target, `fuzz(data)`
+fuzz = ["device-api/fuzz", "dep:sim-api"]
+
+[[bin]]
+name = "test-screen"
+path = "src/main.rs"
+required-features = ["std"]
+
+[dependencies]
+device-api.workspace = true
+phone-api.workspace = true
+screen-program.workspace = true
+ui.workspace = true
+# Bytes to choices, for fuzzing. And `screen-program` needs it anyway
+wire.workspace = true
+# Only the fuzz target uses it here. The commands of `sim` are answered by `screen-program`
+sim-api = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Itself, so that its tests can run the fuzz target
+test-screen = { path = ".", features = ["fuzz"] }
+scenario.workspace = true
+sim-api.workspace = true
+png = "0.18"
+
+[lints]
+workspace = true

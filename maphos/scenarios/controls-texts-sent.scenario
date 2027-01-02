@@ -1,0 +1,11 @@
+# What the phone sends can be read in the controls, and whether it arrived.
+controls expect "No texts from the phone"
+tap "Text Mum"
+tap "Message"
+type "On my way"
+press enter
+controls expect "to Mum, on its way: On my way"
+time +2s
+controls expect "to Mum, delivered: On my way"
+expect "Delivered"
+controls expect rules

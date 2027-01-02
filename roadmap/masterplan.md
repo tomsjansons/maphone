@@ -3,7 +3,7 @@
 maphOS is a phone system you use and change by asking. Each task has a file of its own, listed
 under [Roadmap](#roadmap).
 
-Written on 2027-01-01 from a discussion between the user and Claude. **Nothing of it is built yet.** Words
+Written on 2027-01-01 from a discussion between the user and Claude. **Only task 00 is built.** Words
 used for how firm something is:
 
 - **Decided:** the user chose it or agreed to it.

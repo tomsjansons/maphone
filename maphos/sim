@@ -1,0 +1,186 @@
+#!/bin/sh
+# The phone that doesn't exist, in Alpine. See README.md.
+#
+# maphos/sim start [--headless] [--name NAME]   starts one, in two windows or without any
+# maphos/sim COMMAND... [--name NAME]           tells it something. `help` lists everything
+# maphos/sim stop [--name NAME]                 ends it. Its data stays
+# maphos/sim play FILE...                       plays scenarios, each on a new phone. Nothing has to be started
+# maphos/sim shell [--name NAME] [-c COMMAND]   a shell in it. Without a name: in an Alpine of its own
+#
+# The name is `phone` if not said. What follows `--` is passed on as it is.
+set -eu
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+# shellcheck source=scripts/on-laptop.sh
+. "$root/maphos/scripts/on-laptop.sh"
+
+# Takes --name out of the words, and leaves the others in their order.
+name='' headless='' plain='' left=$#
+while [ "$left" -gt 0 ]; do
+	word=$1
+	shift
+	left=$((left - 1))
+	if [ -z "$plain" ]; then
+		case $word in
+		--name)
+			[ "$left" -gt 0 ] || fail "--name needs a name after it"
+			name=$1
+			[ -n "$name" ] || fail "the name is empty"
+			shift
+			left=$((left - 1))
+			continue
+			;;
+		--headless) headless=1 ;;
+		--) plain=1 ;;
+		# The container knows the repository under another name.
+		"$root"/*) word=/maphone${word#"$root"} ;;
+		esac
+	fi
+	set -- "$@" "$word"
+done
+if [ $# = 0 ]; then
+	sed -n '4,10s/^# \{0,1\}//p' "$0" >&2
+	exit 2
+fi
+command=$1
+named=$name
+name=${name:-phone}
+case $name in
+-* | _* | *[!a-z0-9_-]*) fail "the name $name can't be used. Take small letters, digits, - and _." ;;
+esac
+# A socket's path has at most 107 letters.
+[ ${#name} -le 40 ] || fail "the name $name is longer than 40 letters"
+container=maphos-$name
+instance=/maphone/build/maphos/instances/$name
+program=/maphone/build/maphos/target/debug/sim
+
+# Builds our programs, which are all in one file. Quick if nothing has changed.
+build() {
+	prepare
+	fetch
+	box --network=none --workdir /maphone/maphos "$image" cargo build --quiet --locked --offline -p sim ||
+		fail "our programs could not be built, see above"
+}
+
+# Is it running? Fails if the name is taken by something that isn't ours to touch.
+running() {
+	state=$(podman container inspect --format '{{.State.Running}} {{index .Config.Labels "maphos.root"}}' \
+		"$container" 2>/dev/null) || return 1
+	[ "${state#* }" = "$root" ] ||
+		fail "$container belongs to another copy of the repository: ${state#* }. Take another --name."
+	[ "${state%% *}" = true ]
+}
+
+need_running() {
+	running || fail "$name isn't running. Start it with: maphos/sim start --headless --name $name"
+}
+
+# In place of this script, for when it doesn't run. Our program reads the words first, so wrong ones are named as such, with 2. Of the
+# others it says that nothing runs, but `reset` works all the same.
+not_running() {
+	build
+	if [ "$command" = reset ]; then
+		# Under the name of the phone, so that nobody can start it at the same time.
+		set -- --name "$container" --label "maphos.root=$root" --network=none "$image" \
+			"$program" --instance "$instance" "$@"
+	else
+		set -- --network=none "$image" "$program" --instance "$instance" "$@"
+	fi
+	last_box $terminal "$@"
+}
+
+# Podman wants to know whether there is a terminal.
+terminal=''
+if [ -t 0 ] && [ -t 1 ]; then terminal=--tty; fi
+
+# Sets $window to what the container needs to show windows here: one socket, and nothing else.
+find_window() {
+	# Dead keys and Compose come from a table that this names. Without it, it is one without ā or ļ.
+	locale=--env=LC_CTYPE=C.UTF-8
+	run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+	wayland=${WAYLAND_DISPLAY:-}
+	# Programs without a desktop around them, such as coding agents, aren't told its name.
+	if [ -z "$wayland" ] && [ -z "${DISPLAY:-}" ]; then
+		for socket in "$run"/wayland-*; do
+			if [ -S "$socket" ]; then wayland=$socket; fi
+		done
+	fi
+	case $wayland in '' | /*) ;; *) wayland=$run/$wayland ;; esac
+	if [ -S "$wayland" ]; then
+		# A folder that belongs to our user, as programs keep files of their own in there.
+		window="$locale --mount=type=tmpfs,destination=/run/window,tmpfs-mode=0700,chown=true
+			--volume=$wayland:/run/window/wayland-0
+			--env=XDG_RUNTIME_DIR=/run/window --env=WAYLAND_DISPLAY=wayland-0"
+		return
+	fi
+	number=${DISPLAY:-}
+	number=${number#*:}
+	socket=/tmp/.X11-unix/X${number%%.*}
+	[ -n "$number" ] && [ -S "$socket" ] ||
+		fail "no Wayland or X11 found, so no window can be shown. Use: maphos/sim start --headless"
+	# The key to X11 is kept under the name of the laptop, so the container must have the same.
+	window="$locale --volume=$socket:$socket --env=DISPLAY=:${number%%.*} --hostname=$(uname -n)"
+	key=${XAUTHORITY:-$HOME/.Xauthority}
+	if [ -f "$key" ]; then
+		window="$window --volume=$key:/run/window/key:ro --env=XAUTHORITY=/run/window/key"
+	fi
+}
+
+case $command in
+shell)
+	shift
+	if [ -n "$named" ]; then
+		need_running
+		exec podman exec --interactive $terminal --workdir "$(inside)" "$container" sh "$@"
+	fi
+	prepare
+	last_box --interactive $terminal --network=none "$image" sh "$@"
+	;;
+start)
+	if running; then fail "$name is running already. End it with: maphos/sim stop --name $name"; fi
+	window=''
+	[ -n "$headless" ] || find_window
+	build
+	mkdir -p "$root/build/maphos/instances/$name"
+	# The world can't know the time zone of the laptop.
+	zone=$(date +%z)
+	sign=${zone%????} hours=${zone#?} minutes=${zone#???}
+	hours=${hours%??}
+	shift
+	set -- start --utc-offset "$sign$((${hours#0} * 60 + ${minutes#0}))" "$@"
+	# The container does nothing but wait for a line. `sim start` starts the programs in it, and they stay. When the phone's window is
+	# closed, the line comes.
+	# shellcheck disable=SC2086 # $window holds several words
+	box --detach --name "$container" --label "maphos.root=$root" --network=none $window "$image" \
+		sh -c 'mkfifo /tmp/end && read -r line </tmp/end' >/dev/null || fail "the container could not be started, see above"
+	podman exec $terminal --workdir "$(inside)" "$container" "$program" --instance "$instance" "$@" || {
+		status=$?
+		podman stop --time 2 "$container" >/dev/null
+		echo "sim: $name did not start, and its container is gone. Its logs: build/maphos/instances/$name/log/" >&2
+		exit $status
+	}
+	;;
+play | help)
+	[ -z "$named" ] || fail "$command needs no name. Each scenario gets a phone of its own"
+	build
+	last_box $terminal --network=none "$image" "$program" --instance /maphone/build/maphos/play "$@"
+	;;
+restart)
+	# The place to try a change: the program that is started again is the new one.
+	running || not_running "$@"
+	build
+	exec podman exec $terminal --workdir "$(inside)" "$container" "$program" --instance "$instance" "$@"
+	;;
+stop)
+	running || not_running "$@"
+	# Ask it first, so that it can end in order. Then the container goes, unless the words were wrong.
+	status=0
+	podman exec "$container" "$program" --instance "$instance" "$@" || status=$?
+	[ "$status" != 2 ] || exit 2
+	podman stop --time 2 "$container" >/dev/null || fail "$container could not be stopped, see above"
+	exit $status
+	;;
+*)
+	running || not_running "$@"
+	exec podman exec $terminal --workdir "$(inside)" "$container" "$program" --instance "$instance" "$@"
+	;;
+esac

@@ -1,0 +1,23 @@
+# Mum calls at the very moment you call Anna. Both are there, and nothing gets mixed up.
+# The phone has asked for its call, but doesn't know yet whether that worked when mum's call comes in.
+fault call-start answer-lost
+tap "Call Anna"
+call from mum
+expect "Calling"
+expect "Waiting"
+expect "Hang up"
+expect "Refuse"
+# First one's own call has to come about or end.
+expect "Answer" disabled
+expect rules
+time +5s
+expect "Active"
+expect "Answer" enabled
+tap "Answer"
+expect "On hold"
+expect "Hang up Anna"
+tap "Hang up Mum"
+expect "Last call, Mum: Hung up here"
+tap "Resume"
+tap "Hang up"
+expect "Call ended"

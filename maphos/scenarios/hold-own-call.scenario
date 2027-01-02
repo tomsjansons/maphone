@@ -1,0 +1,19 @@
+# A call that you started is put on hold and resumed, and its seconds go on.
+tap "Call Anna"
+expect "Calling"
+expect not "Hold"
+time +3s
+expect "Active"
+time +5s
+tap "Hold"
+expect "On hold"
+expect not "Active"
+expect not "Hold"
+expect rules
+time +5s
+tap "Resume"
+expect "Active"
+expect not "On hold"
+expect "00:10"
+other side hangs up
+expect "Hung up there"

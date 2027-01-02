@@ -1,0 +1,85 @@
+# Every folder in modules/ is a crate of its own, see README.md.
+[workspace]
+resolver = "3"
+members = ["modules/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.91"
+license = "GPL-3.0-only"
+publish = false
+
+# Versions are named once, here. Modules write `name.workspace = true`.
+[workspace.dependencies]
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+libfuzzer-sys = "0.4"
+landlock = "0.4"
+# For a clock that goes on while the laptop sleeps, which std doesn't have. winit brings it along anyway
+rustix = { version = "1", default-features = false, features = ["time"] }
+
+# Drawing and text, for `ui`. All without std. Licences: modules/ui/README.md
+tiny-skia = { version = "0.12", default-features = false, features = ["no-std-float", "simd"] }
+cosmic-text = { version = "0.19", default-features = false, features = ["no_std", "swash"] }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+libm = "0.2"
+
+# A window on the laptop, for `window`. Without winit's nicer title bar, which needs more crates, and without drawing on a
+# bare console.
+# Licences: modules/window/README.md
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+
+# Our own modules. Whoever needs a shell turns on `std`.
+controls = { path = "modules/controls", default-features = false }
+device-api = { path = "modules/device-api" }
+phone = { path = "modules/phone", default-features = false }
+phone-api = { path = "modules/phone-api" }
+scenario = { path = "modules/scenario" }
+sim-api = { path = "modules/sim-api" }
+screen-program = { path = "modules/screen-program", default-features = false }
+test-screen = { path = "modules/test-screen", default-features = false }
+ui = { path = "modules/ui" }
+window = { path = "modules/window" }
+wire = { path = "modules/wire" }
+world = { path = "modules/world", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# For modules/fuzz: fast, but with the checks for overflow and the like that a release leaves out.
+[profile.fuzz]
+inherits = "release"
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true
+
+# What turns text and shapes into pixels is ten times slower without this.
+[profile.dev.package.ui]
+opt-level = 2
+[profile.dev.package.window]
+opt-level = 2
+[profile.dev.package.tiny-skia]
+opt-level = 2
+[profile.dev.package.cosmic-text]
+opt-level = 2
+[profile.dev.package.harfrust]
+opt-level = 2
+[profile.dev.package.skrifa]
+opt-level = 2
+[profile.dev.package.read-fonts]
+opt-level = 2
+[profile.dev.package.swash]
+opt-level = 2
+[profile.dev.package.zeno]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2

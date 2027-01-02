@@ -1,0 +1,25 @@
+[package]
+name = "wire"
+description = "Messages to lines of JSON and back, and when all is quiet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The Unix socket shell, `wire::shell`
+std = ["serde/std", "serde_json/std"]
+# The fuzz target, `fuzz(data)`
+fuzz = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Itself, so that its tests have everything turned on
+wire = { path = ".", features = ["std", "fuzz"] }
+
+[lints]
+workspace = true

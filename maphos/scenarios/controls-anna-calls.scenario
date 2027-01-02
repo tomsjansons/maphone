@@ -1,0 +1,16 @@
+# A tap in the controls makes the phone ring. Somebody answers, sees the seconds count, and hangs up. All of it through both screens.
+controls tap "Anna calls"
+controls expect "call 1 with Anna: ringing here"
+controls expect rules
+expect "Ringing here"
+tap "Answer"
+controls expect "call 1 with Anna: active"
+controls tap "+10 s"
+expect "00:10"
+controls tap "+1 s"
+expect "00:11"
+tap "Hang up"
+expect "Call ended"
+expect "Hung up here"
+controls expect not "Anna hangs up"
+controls expect not "Calls"

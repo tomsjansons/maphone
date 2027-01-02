@@ -1,0 +1,41 @@
+[package]
+name = "fuzz"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libfuzzer-sys.workspace = true
+# The cores, each with its feature `fuzz`. They are in the feature `cores` too:
+controls = { path = "../controls", default-features = false, features = ["fuzz"], optional = true }
+device-api = { path = "../device-api", features = ["fuzz"], optional = true }
+phone = { path = "../phone", default-features = false, features = ["fuzz"], optional = true }
+phone-world = { path = "../phone-world", features = ["fuzz"], optional = true }
+scenario = { path = "../scenario", features = ["fuzz"], optional = true }
+screen-program = { path = "../screen-program", default-features = false, features = ["fuzz"], optional = true }
+sim = { path = "../sim", default-features = false, features = ["fuzz"], optional = true }
+test-screen = { path = "../test-screen", default-features = false, features = ["fuzz"], optional = true }
+ui = { path = "../ui", features = ["fuzz"], optional = true }
+window = { path = "../window", features = ["fuzz"], optional = true }
+wire = { path = "../wire", features = ["fuzz"], optional = true }
+world = { path = "../world", default-features = false, features = ["fuzz"], optional = true }
+
+[features]
+default = ["cores"]
+# Without it only the examples are in the engine. libFuzzer looks at all code of the program after each
+# input, so their tests would get slower with each core.
+cores = ["dep:controls", "dep:device-api", "dep:phone", "dep:phone-world", "dep:scenario", "dep:screen-program", "dep:sim", "dep:test-screen", "dep:ui", "dep:window", "dep:wire", "dep:world"]
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "fuzz-engine"
+path = "src/bin/engine.rs"
+# It has no main of Rust's, so the test harness can't be put into it.
+test = false

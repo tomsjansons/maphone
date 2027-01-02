@@ -1,0 +1,43 @@
+[package]
+name = "sim"
+description = "The command sim: starts the phone that doesn't exist, and tells it what to do"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["std"]
+# The program. Without it only the core is built
+std = ["dep:controls", "controls/std", "dep:phone", "dep:test-screen", "phone/std", "screen-program/std", "test-screen/std", "wire/std", "world/std"]
+# The fuzz target, `fuzz(data)`
+fuzz = []
+
+[[bin]]
+name = "sim"
+path = "src/main.rs"
+required-features = ["std"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+device-api.workspace = true
+scenario.workspace = true
+# The sizes of a screen, and the program behind it
+screen-program.workspace = true
+sim-api.workspace = true
+wire.workspace = true
+# Its people are the contacts of the phone
+world.workspace = true
+# The other programs. They are in this one, see README.md
+controls = { workspace = true, optional = true }
+phone = { workspace = true, optional = true }
+test-screen = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Itself, so that its tests can run the fuzz target
+sim = { path = ".", features = ["fuzz"] }
+
+[lints]
+workspace = true
