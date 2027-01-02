@@ -59,6 +59,12 @@ On top of those in `CLAUDE.md`:
 - Keep serial numbers, IMEIs and MAC addresses out of the repository, logs and reports.
 - Vendor firmware is not ours to publish. Extract it with a script into `build/`.
 - Say what was measured and what is a guess. "It compiles" is not "it works".
+- **What the user wants is decided above, in maphOS, not here** (the user, 2027-01-02). Drivers and our small
+  system do what they are told, protect the hardware, and refuse settings that are wrong or don't fit
+  together. They have safe defaults for when nobody above says anything. Two cases so far:
+  - Power: maphOS picks a prepared level. Only the last protection of the battery stays here.
+  - Wi-Fi: maphOS remembers networks, passwords and the settings of each. Here we only scan, connect
+    and report. The command `wifi` keeps a login in memory only, and stays that way.
 
 ## Set up a fresh checkout
 A new worktree has no `build/`, `backup/` or `tools/venv`. The user's main checkout has

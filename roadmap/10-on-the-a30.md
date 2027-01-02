@@ -10,6 +10,9 @@ restart.
 ## Parts
 - **The device layer for the A30:** screen, touch, buttons, sound, battery, sensors, Wi-Fi, sleep. No calls: nobody
   has started on the modem.
+- **Wi-Fi networks:** a service of maphOS that remembers networks, their passwords and the settings of each, and
+  picks one. The layer below only scans, connects and reports, and forgets everything at a restart.
+- **Power levels:** maphOS chooses among prepared ones. The layer below only protects the hardware.
 - **Kernel options:** Landlock, seccomp, control groups, and what Alpine needs.
 - **The system on `userdata`.** This is item 22 of the driver queue.
 - **Speed and memory:** how smooth is the interface, how long does speech take, how much is left of 2 GB.
