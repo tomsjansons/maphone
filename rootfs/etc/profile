@@ -1,4 +1,5 @@
 export PATH=/bin HOME=/root PS1='maphone:\w# '
+unset ENV	# once is enough, not again in shells started from this one
 # /root changes when the storage is ready. Wait for that, but not for ever.
 waited=0
 while [ ! -e /tmp/storage ] && [ $waited -lt 20 ]; do sleep 0.5; waited=$((waited + 1)); done
@@ -10,4 +11,4 @@ if grep -q ' /data ext4 rw' /proc/mounts; then
 else
 	echo "Everything here is in RAM and gone after a restart. Run 'storage' to see why."
 fi
-! grep -q 'left out' /tmp/startup 2>/dev/null || cat /tmp/startup
+! grep -qE 'left out|be noticed' /tmp/startup 2>/dev/null || cat /tmp/startup

@@ -9,20 +9,30 @@ state=/tmp/startup
 record=/dev/pmsg0	# survives a restart, but not the phone being off
 old=/sys/fs/pstore/pmsg-ramoops-0
 motor=/sys/class/leds/vibrator/brightness
+through=/tmp/startup.through	# there once nothing here can hang any more
+over=/tmp/startup.over	# what the record gets at the end, once that has begun
+lost=	# why crashes go unnoticed, if they do
 
-mark() { [ ! -c $record ] || echo "maphone $*" >$record; }
-say() { echo "$*" >$state; echo "startup: $*" >/dev/kmsg; }
+write() { [ ! -c $record ] || echo "maphone $*" >$record; }
+mark() { [ -e $over ] || write "$*"; }	# nothing after the end, or that would look like a crash
+say() { echo "$*" >$state; echo "startup: $*" >/dev/kmsg; [ -z "$lost" ] || echo "$lost" >>$state; }
+# Somebody restarts the phone. If the start wasn't through by then, it may be because it hung.
+end() { [ -e $over ] || if [ -e $through ]; then echo clean >$over; else echo asked >$over; fi; }
 buzz() { [ ! -e $motor ] || for n in $(seq "$1"); do echo 1 >$motor; sleep 0.15; echo 0 >$motor; sleep 0.2; done; }
 
 start() {
 	echo "still starting" >$state
 	mkdir -p /sys/fs/pstore
 	mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+	if [ ! -c $record ] || ! grep -q ' /sys/fs/pstore pstore ' /proc/mounts; then
+		lost="A crash won't be noticed at the next start: this kernel has no $record or no pstore."
+		echo "startup: $lost" >/dev/kmsg
+	fi
 	why=$(sed -n 's/.*maphone\.reset=0*\([0-9a-f]*\).*/\1/p' /proc/cmdline)
 	last=$(last_start <$old 2>/dev/null)
-	decide ${last:-none 0 0} "$why"
-	echo "startup: the last start got to: ${last:-none 0 0}, reason of the restart: ${why:-unknown}" >/dev/kmsg
-	mark "start $crashes $unfinished"
+	decide ${last:-none 0 0 0 0} "$why"
+	echo "startup: the last start got to: ${last:-none}, reason of the restart: ${why:-unknown}" >/dev/kmsg
+	mark "start $crashes $unfinished $early"
 
 	buzz 1 &	# from here on the button counts. Before, the bootloader might want it
 	rm -f /tmp/skip
@@ -40,11 +50,18 @@ start() {
 	fi
 	if [ $alpine = yes ]; then
 		mark alpine
-		# What it starts may crash the phone a moment later
-		if alpine start; then sleep 20; what="everything was started"; else what="the storage: $(cat /tmp/storage). Alpine: $(cat /tmp/alpine)"; fi
+		if alpine start; then
+			: >$through
+			sleep 20	# what it starts may crash the phone a moment later
+			what="everything was started"
+		else
+			: >$through
+			what="the storage: $(cat /tmp/storage). Alpine: $(cat /tmp/alpine)"
+		fi
 		mark up
 		say "$what"
 	else
+		: >$through
 		if [ $storage = yes ]; then mark reduced; what="Alpine was"; else mark bare; what="storage and Alpine were"; fi
 		say "$what left out: $because. The next start is normal again. To start it now: startup start"
 		[ -e /tmp/alpine ] || echo "not started: $because" >/tmp/alpine
@@ -61,9 +78,10 @@ start)
 	if [ ! -e $state ]; then start; else storage start; alpine start; fi
 	;;
 stop)
+	end
 	storage stop	# and Alpine, which lives on it
-	mark clean
+	write "$(cat $over)"
 	;;
-clean) mark clean ;;	# this restart is meant
+clean) end; write "$(cat $over)" ;;	# this restart is meant
 *) sed -n 's/^#   //p' "$0" >&2; exit 1 ;;
 esac

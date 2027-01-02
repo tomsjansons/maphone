@@ -211,35 +211,44 @@ STAGES = (b"none", b"start", b"storage", b"alpine", b"up", b"settled", b"reduced
 def last_model(record):
     """The last whole line of each kind counts."""
     lines = [line.replace(b"\0", b"") for line in record.split(b"\n")[:-1]]
-    known = [m for m in (re.fullmatch(rb"maphone (?:start ([0-9]) ([01])|(storage|alpine|up|settled|reduced|bare|clean))", line)
-                         for line in lines) if m]
-    starts = [m for m in known if m[1]]
-    stage = (known[-1][3] or b"start") if known else b"none"
-    return b"%s %s %s" % (stage, *((starts[-1][1], starts[-1][2]) if starts else (b"0", b"0")))
+    known = [m for m in (re.fullmatch(rb"maphone (?:start ([0-9]) ([01]) ([0-9])|(storage|alpine|up|settled|reduced|bare|clean)|asked)",
+                                      line) for line in lines) if m]
+    starts = [at for at, m in enumerate(known) if m[1]]
+    stage = next((m[4] or b"start" for m in reversed(known) if m[1] or m[4]), b"none")
+    asked = any(m[0] == b"maphone asked" for m in known[starts[-1] if starts else 0:])
+    return b"%s %s %s %s %d" % (stage, *(known[starts[-1]].groups()[:3] if starts else (b"0", b"0", b"0")), asked)
 
 
-def decide_model(stage, crashes, unfinished, why):
-    """Answers (storage, alpine, crashes, unfinished), by the table in rootfs/lib/startup/README.md"""
-    crashed = why in (b"1", b"2")
-    if stage in (b"none", b"settled", b"bare", b"clean") or stage in (b"up", b"reduced") and not crashed:
-        return b"yes", b"yes", 0, 0
+def decide_model(stage, crashes, unfinished, early, asked, why):
+    """Answers (storage, alpine, crashes, unfinished, early), by the table in rootfs/lib/startup/README.md"""
+    if stage in (b"none", b"settled", b"bare", b"clean"):
+        return b"yes", b"yes", 0, 0, 0
+    if early >= 4:
+        return b"no", b"no", 0, 0, 0
+    early += 1
+    # Watchdog, software, watchdog interrupt, power controller, debug. Not heat, 8 and 20
+    crashed = not asked and re.fullmatch(rb"[0-9a-f]{1,8}", why) and any(int(why, 16) & bit for bit in (1, 2, 4, 0x10, 0x40))
+    if stage in (b"up", b"reduced") and not crashed:
+        return b"yes", b"yes", 0, 0, early
     if stage == b"reduced":
-        return b"no", b"no", 0, 0
+        return b"no", b"no", 0, 0, early
     if stage == b"up":
-        return (b"no", b"no", 0, 0) if crashes >= 2 else (b"yes", b"yes", crashes + 1, 0)
+        return (b"no", b"no", 0, 0, early) if crashes >= 2 else (b"yes", b"yes", crashes + 1, 0, early)
     if not crashed and not unfinished:
-        return b"yes", b"yes", 0, 1
-    return b"yes" if stage == b"alpine" else b"no", b"no", 0, 0
+        return b"yes", b"yes", 0, 1, early
+    return b"yes" if stage == b"alpine" else b"no", b"no", 0, 0, early
 
 
 def fuzz_records(rng, count):
     def line():
-        text = b"maphone " + rng.choice((b"start %d %d" % (rng.randrange(11), rng.randrange(3)), *STAGES, b"", b"up ", b"start"))
+        text = b"maphone " + rng.choice((b"start %d %d %d" % (rng.randrange(11), rng.randrange(3), rng.randrange(11)),
+                                         *STAGES, b"asked", b"", b"up ", b"start", b"start 0 0"))
         if rng.random() < 0.3:  # damaged
             at = rng.randrange(len(text))
             text = text[:at] + bytes([rng.randrange(256)]) + text[at + rng.randrange(2):]
         return text
-    records = [b"", b"maphone start 0 0\nmaphone storage\n", b"maphone start 2 1\nmaphone alpine\nmaphone up",
+    records = [b"", b"maphone start 0 0 0\nmaphone storage\n", b"maphone start 2 1 3\nmaphone alpine\nmaphone up",
+               b"maphone start 1 0 2\nmaphone alpine\nmaphone asked\n", b"maphone asked\nmaphone start 1 0 2\n",
                b"maphone alpine\nmaphone up\xa1\n",  # found by fuzzing
                *(b"\n".join(line() for _ in range(rng.randrange(8))) + rng.choice((b"", b"\n", b"\n", junk(rng, 30)))
                  for _ in range(count))]
@@ -253,15 +262,17 @@ def fuzz_records(rng, count):
 
 
 def check_decisions(rng):
-    """Every possible case, and a few reasons that the bootloader never gives"""
-    cases = [(stage, crashes, unfinished, why) for stage in STAGES for crashes in range(10) for unfinished in (0, 1)
-             for why in (b"", b"1", b"2", b"3", b"20", b"12", b"21", b"ffffffff", b"1\xd4\x05e", junk(rng, 9))]  # one found by fuzzing
-    out = run("startup", b"""answer() { decide "$@"; echo "$storage $alpine $crashes $unfinished ${because:+said}"; }\n""" +
-              b"".join(b"answer " + quoted(s, b"%d" % c, b"%d" % u, w) + b"\n" for s, c, u, w in cases)).splitlines()
+    """Every possible case, and reasons that the preloader never gives"""
+    reasons = (b"", *(b"%x" % (1 << bit) for bit in range(8)), b"3", b"5", b"21", b"28", b"ff", b"ffffffff", b"100000001", b"8 1", b"1g",
+               b"1\xd4\x05e", junk(rng, 9))  # the one before the last was found by fuzzing
+    cases = [(stage, crashes, unfinished, early, asked, why) for stage in STAGES for crashes in (0, 1, 2, 9) for unfinished in (0, 1)
+             for early in (0, 1, 3, 4, 9) for asked in (0, 1) for why in reasons]
+    out = run("startup", b"""answer() { decide "$@"; echo "$storage $alpine $crashes $unfinished $early ${because:+said}"; }\n""" +
+              b"".join(b"answer " + quoted(s, b"%d" % c, b"%d" % u, b"%d" % e, b"%d" % a, w) + b"\n" for s, c, u, e, a, w in cases)).splitlines()
     expect(len(out) == len(cases), "answers", len(out), len(cases))
     for case, answer in zip(cases, out):
         want = decide_model(*case)
-        expect(answer == b"%s %s %d %d %s" % (*want, b"said" if b"no" in want else b""), case, answer, want)
+        expect(answer == b"%s %s %d %d %d %s" % (*want, b"said" if b"no" in want else b""), case, answer, want)
     return len(cases)
 
 
@@ -273,37 +284,44 @@ def stages(storage, alpine):
 
 
 def check_histories():
-    """Whatever happens in a row of starts: never the same crash twice in a row, and never stuck."""
-    seen = set()
+    """Every order in which starts can end. Never the same crash twice in a row, and never stuck."""
+    normal = (b"yes", b"yes", 0, 0, 0)
+    ends = [(asked, why) for asked in (0, 1) for why in (b"", b"1", b"2", b"8", b"20", b"21")]
+    seen, todo = set(), [normal]
+    while todo:
+        storage, alpine, crashes, unfinished, early = start = todo.pop()
+        if start in seen:
+            continue
+        seen.add(start)
+        for stage in stages(storage, alpine) + [b"clean"]:
+            for asked, why in ends:
+                following = decide_model(stage, crashes, unfinished, early, asked, why)
+                todo.append(following)
+                if not asked and why in (b"1", b"2", b"21") and stage in (b"storage", b"alpine"):
+                    expect(following[stage == b"alpine"] == b"no", "the same crash twice", start, stage, why)
+                if asked and unfinished and stage in (b"storage", b"alpine"):
+                    expect(following[stage == b"alpine"] == b"no", "the same hang three times", start, stage)
+                if stage in (b"bare", b"settled", b"clean"):
+                    expect(following == normal, "stuck", start, stage, why)
+                if start == normal and (asked or why in (b"", b"8", b"20")):
+                    expect(following[:2] == normal[:2], "left out for nothing", stage, asked, why)
 
-    def follow(state, depth):
-        storage, alpine, crashes, unfinished = decide_model(*state)
-        if (state, depth) in seen or not depth:
-            return
-        seen.add((state, depth))
-        left_out = alpine == b"no"
-        for why in (b"1", b"2", b"0"):
-            reached = stages(storage, alpine)
-            for stage in reached + [b"clean"]:
-                following = decide_model(stage, crashes, unfinished, why)
-                if why != b"0" and stage in (b"storage", b"alpine"):
-                    expect(following[stage == b"alpine"] == b"no", "the same crash twice", state, stage, why)
-                if left_out and (stage in (b"bare", b"settled", b"clean") or stage == b"reduced" and why == b"0"):
-                    expect(following[:2] == (b"yes", b"yes"), "stuck", state, stage, why)
-                follow((stage, crashes, unfinished, why), depth - 1)
-
-    def crashes_in_a_row(storage, alpine, crashes, unfinished):
-        """The most, until a start without both. It may crash anywhere, each time elsewhere."""
-        if storage == b"no":
+    def most(start, ends, known):
+        """Of starts in a row that end early, each time anywhere, until one without both."""
+        if start[0] == b"no":
             return 0
-        return 1 + max(crashes_in_a_row(*decide_model(stage, crashes, unfinished, b"1"))
-                       for stage in stages(storage, alpine) if stage != b"settled")
+        if start not in known:
+            known[start] = None  # until it is known
+            known[start] = 1 + max(most(decide_model(stage, *start[2:], *end), ends, known)
+                                   for stage in stages(*start[:2]) if stage != b"settled" for end in ends)
+        expect(known[start], "for ever", start)
+        return known[start]
 
-    for stage in STAGES:
-        follow((stage, 0, 0, b"1"), 8)
-    for unfinished in (0, 1):
-        most = crashes_in_a_row(b"yes", b"yes", 0, unfinished)
-        expect(most == 4, "crashes in a row", most)
+    crashes, all_ends = {}, {}
+    for start in seen:
+        expect(most(start, [(0, b"1")], crashes) <= 4, "crashes in a row", start)
+        expect(most(start, ends, all_ends) <= 5, "early ends in a row", start)
+    expect(most(normal, [(0, b"8")], {}) == 5, "a reason that says nothing")
     return len(seen)
 
 
@@ -336,7 +354,7 @@ def main():
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else random.randrange(10**9)
     print(f"seed {seed}", flush=True)
     check_attempts()
-    print(f"startup: {check_decisions(random.Random(seed))} decisions, {check_histories()} histories")
+    print(f"startup: {check_decisions(random.Random(seed))} decisions, {check_histories()} kinds of start in every order")
     jobs = [("autosleep", fuzz_autosleep, 150_000)] * 4 + [("logins", fuzz_logins, 100_000)] * 2 + \
            [("networks", fuzz_networks, 6_000)] * 2 + [("scans", fuzz_scans, 20_000), ("counts", fuzz_counts, 4_000)] + \
            [("records", fuzz_records, 8_000)] * 2 + [("mounts", fuzz_mounts, 4_000), ("limits", fuzz_limits, 5_000)]

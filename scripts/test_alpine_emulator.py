@@ -43,6 +43,11 @@ head -c 30000000 /dev/zero | tail -c 30000000 >/dev/null
 # Takes the place of "storage", and crashes once userdata is mounted
 CRASHING_STORAGE = (b"#!/bin/sh\n[ \"$1\" != start ] || { until grep -q ' /data ext4' /proc/mounts; do :; done; sh /crash; } &\n"
                     b"exec /bin/storage.real \"$@\"\n")
+# Takes the place of "alpine", and hangs at each start as long as there is a file /root/hang
+HANGING_ALPINE = b"""#!/bin/sh
+[ "$1" != start ] || while [ -e /root/hang ]; do sleep 0.2; done
+exec /bin/alpine.real "$@"
+"""
 
 
 def download():
@@ -74,6 +79,8 @@ def add_tools():
              ("crash", plain, (0, 0), CRASH), ("sandbox_test", program, (0, 0), (ROOT / "build/sandbox_test").read_bytes())]
     extra += [(f"repo/armv7/{p.name}", plain, (0, 0), p.read_bytes()) for p in sorted(PACKAGES.iterdir())]
     (DIR / "alpine.gz").write_bytes(image + gzip.compress(build_image.cpio(extra), 1, mtime=0))
+    hanging = [("bin/alpine.real", program, (0, 0), (ROOT / "rootfs/bin/alpine").read_bytes()), ("bin/alpine", program, (0, 0), HANGING_ALPINE)]
+    (DIR / "alpine-hang.gz").write_bytes(image + gzip.compress(build_image.cpio(extra + hanging), 1, mtime=0))
     extra += [("bin/storage.real", program, (0, 0), (ROOT / "rootfs/bin/storage").read_bytes()),
               ("bin/storage", program, (0, 0), CRASHING_STORAGE)]
     (DIR / "alpine-crash.gz").write_bytes(image + gzip.compress(build_image.cpio(extra), 1, mtime=0))
@@ -99,10 +106,10 @@ def state(phone, want, seconds=60):
     return said
 
 
-def installed(name):
+def installed(name, ramdisk="alpine.gz"):
     """A phone with Alpine on it, and running."""
     format_card(DIR / f"{name}.card")
-    phone = start(name)
+    phone = start(name, ramdisk)
     state(phone, "not installed")
     phone.ok("alpine install /alpine.tar.gz", 120)
     phone.ok("alpine start; alpine status")
@@ -215,6 +222,9 @@ def test_damage():
             ("rm $A/bin/busybox", "damaged", "cp /tmp/busybox $A/bin/"),
             ("mv $A/lib $A/lib2", "damaged", "mv $A/lib2 $A/lib"),
             ("echo x >$A/bin/busybox", "damaged", "cp /tmp/busybox $A/bin/"),
+            # A shell that never ends, in an Alpine whose own "timeout" is no help either
+            ("rm $A/bin/sh; printf '#!/bin/busybox yes\\n' >$A/bin/sh; chmod 755 $A/bin/sh; rm $A/usr/bin/timeout", "damaged",
+             "rm $A/bin/sh; ln -s /bin/busybox $A/bin/sh"),
             ("rmdir $A/proc; echo x >$A/proc", "damaged", "rm $A/proc; mkdir $A/proc"),
             ("printf '#!/bin/sh\\nexit 1\\n' >$A/etc/maphone/start", "running", "true"),
             ("printf '#!/bin/sh\\ntrap \"\" TERM\\nsleep 9999\\n' >$A/etc/maphone/stop", "running", "rm $A/etc/maphone/stop"),
@@ -241,6 +251,66 @@ def test_damage():
     return finish(phone)
 
 
+def test_forgotten():
+    """Somebody renames Alpine while it runs. Nothing may delete /root through what is mounted in there."""
+    phone = installed("forgotten")
+    phone.ok("echo precious >/root/file; mv /data/alpine /data/alpine.new")
+    for command in ("alpine install /alpine.tar.gz", "alpine stop; alpine install /alpine.tar.gz", "alpine remove"):
+        assert "still mounted" in phone.fails(command), command
+        phone.ok("[ $(cat /root/file) = precious ] && [ $(cat /data/home/file) = precious ]")
+    phone.restart("reboot")
+    state(phone, "not installed")
+    phone.ok("alpine install /alpine.tar.gz && alpine start && [ $(cat /root/file) = precious ]", 120)
+    return finish(phone)
+
+
+def test_hang():
+    """Alpine hangs the start each time, and somebody restarts the phone each time. Forgiven once."""
+    phone = installed("hang", "alpine-hang.gz")
+    # Restarting soon after a good start is nothing special, however often
+    for n in range(3):
+        phone.restart("reboot")
+        state(phone, "running")
+    phone.ok("touch /root/hang")
+    for n in range(2):
+        phone.restart("reboot")
+        phone.ok("sleep 3; [ ! -e /tmp/alpine ]; grep -q 'still starting' /tmp/startup")
+    phone.restart("reboot")
+    assert "ended while Alpine was starting" in phone.ok("sleep 6; startup")
+    assert phone.ok("storage").startswith("ready")
+    phone.ok("rm /root/hang")
+    phone.restart("reboot")
+    state(phone, "running")
+    return finish(phone)
+
+
+def test_shells():
+    """A bad /root/.profile must not take the shell on the serial port away."""
+    phone = installed("shells")
+    phone.ok("echo 'echo LOCKED; while :; do sleep 1; done' >/root/.profile")
+    phone.restart("reboot")
+    state(phone, "running")
+    phone.send("sleep 99")
+    time.sleep(2)
+    phone.qemu.stdin.write(b"\x03")  # Ctrl+C has to reach it
+    assert "LOCKED" not in phone.ok("echo $PS1; [ $PWD = /root ]", 20)
+    phone.ok("echo exit >/root/.profile; sync")
+    # Alpine's shell ends at once, and ours comes instead
+    assert "42" in phone.ok("(sleep 4; echo 'echo $((6*7))') | timeout 20 cable_shell 2>&1")
+    phone.ok("rm /root/.profile")
+    return finish(phone)
+
+
+def test_no_record():
+    """Without the memory for it, a start says that crashes go unnoticed."""
+    format_card(DIR / "no_record.card")
+    phone = Phone("no_record", "on", ramdisk="alpine.gz", append="maphone.reset=2")
+    state(phone, "not installed")
+    assert "be noticed" in phone.ok("sleep 1; startup") and "be noticed" in phone.ok("dmesg | grep startup:")
+    assert "be noticed" in phone.ok(". /etc/profile")
+    return finish(phone)
+
+
 def test_crash_storage():
     """Crashes soon after userdata is mounted. Soon a start must follow that leaves it out and has a shell."""
     format_card(DIR / "crash_storage.card")
@@ -259,6 +329,31 @@ def test_crash_storage():
     phone.kill()
     check_card(phone.card)
     return f"{counts} crashes before it was left out"
+
+
+def test_crash_unknown():
+    """The same, with a reason for the restart that says nothing about a crash."""
+    format_card(DIR / "crash_unknown.card")
+    phone = Phone("crash_unknown", "on", ramdisk="alpine-crash.gz", append=RECORD.replace("reset=2", "reset=8") + " loglevel=6")
+    count = phone.read(rb"startup: storage and Alpine were left out: ", 400).count(b"Kernel panic - not syncing")
+    assert 1 <= count <= 5, count
+    phone.ok("startup; dmesg -n 1")
+    phone.kill()
+    return f"{count} crashes before it was left out"
+
+
+def test_early():
+    """Five starts in a row that end soon, and the reason doesn't say why. Alpine isn't to blame, nor is anything."""
+    format_card(DIR / "early.card")
+    phone = Phone("early", "on", ramdisk="alpine.gz", append=RECORD.replace("reset=2", "reset=8"))
+    for n in range(5):
+        state(phone, "not installed")
+        phone.ok("sleep 1; startup | grep -q 'the storage: ready'")
+        phone.reset()
+    assert "last five starts" in phone.ok("sleep 6; startup") and "not started" in phone.ok("storage")
+    phone.restart("reboot")
+    state(phone, "not installed")
+    return finish(phone)
 
 
 def test_crash_alpine():

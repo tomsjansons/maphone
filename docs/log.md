@@ -973,3 +973,18 @@ Items 22 and 26. Alpine 3.25.1 in a folder on `userdata`, beside our system in R
   when repeated without that.
 - **Not tried:** the button that leaves out Alpine, a real power cut, and what a long press on Power gives as the restart's reason.
   They need hands, see [drivers.md](drivers.md#waiting-for-the-user).
+
+### Alpine and crashes: after the review, on the laptop only
+The phone hasn't seen these changes yet.
+
+- **The restart's reason is a set of flags.** Read from the preloader's code, table in [device.md](device.md#restart-by-hardware). We only knew 1 and 2
+  as crashes; any other value would have made the phone restart for ever. Now each flag that means a crash counts, and after
+  five starts in a row that end early for any reason, storage and Alpine are left out.
+- **A start that hangs** was never learned from: restarting the phone marked it as fine. Now it is tried once more, then left out.
+- **The test of Alpine's shell** relied on Alpine's own `timeout`. Our side counts the 10 seconds now.
+- **`alpine install` could have deleted `/root`**, if somebody had renamed Alpine while it ran. It refuses now, as `alpine remove` did.
+- **The serial shell read `/root/.profile`**, so a bad file there could lock it up. Found while checking the review. It doesn't any more.
+- **A missing record is told**, and nothing is written into it after a restart has begun.
+- **`share_internet.py`** let the phone reach the laptop's own services and network. Now only ports 80 and 443 on the public internet,
+  and it connects to the very address that it checked.
+- The check of the rules walks every order in which starts can end, as the reviewer's model did, and agrees with that.

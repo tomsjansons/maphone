@@ -1,34 +1,51 @@
 # What to leave out of this start, decided from what it is given and nothing else. See README.md.
 
-# last_start: reads the record of the start before this one, and says "STAGE CRASHES UNFINISHED".
-# STAGE is how far it got, or "none" if the record says nothing. Damaged lines are ignored.
+# last_start: reads the record of the start before this one, and says "STAGE CRASHES UNFINISHED EARLY ASKED",
+# for decide. STAGE is how far it got, or "none" if the record says nothing. Damaged lines are ignored.
 last_start() {
 	LC_ALL=C	# or the shell takes a damaged letter for the end of the line
-	stage=none crashes=0 unfinished=0
+	stage=none crashes=0 unfinished=0 early=0 asked=0
 	# A last line without its end was cut off, and "read" fails for it
 	while IFS= read -r line; do
 		case $line in
-		"maphone start "[0-9]" "[01])
-			stage=start unfinished=${line##* }
-			crashes=${line% *} crashes=${crashes##* }
+		"maphone start "[0-9]" "[01]" "[0-9])
+			stage=start asked=0 early=${line##* } line=${line% *}
+			unfinished=${line##* } line=${line% *}
+			crashes=${line##* }
 			;;
+		"maphone asked") asked=1 ;;
 		"maphone storage" | "maphone alpine" | "maphone up" | "maphone settled" | "maphone reduced" | "maphone bare" | "maphone clean")
 			stage=${line#* } ;;
 		esac
 	done
-	echo "$stage $crashes $unfinished"
+	echo "$stage $crashes $unfinished $early $asked"
 }
 
-# decide STAGE CRASHES UNFINISHED WHY
-# WHY is the bootloader's reason for the restart: 1 the watchdog, 2 our own software, a panic too.
-# Anything else, such as a long press on Power, is not a crash.
-# Answers in $storage and $alpine, "yes" or "no", and in $because. And for the next record in
-# $crashes, how many there were in a row soon after a start, and in $unfinished: 1 if the last
-# start ended early without a crash, which is forgiven once.
+# was_crash WHY: whether the preloader's reason for the restart means one. It is a set of flags in hex,
+# see docs/device.md: the watchdog in its different ways, or our own software, as after a panic.
+# Not heat, and not a long press on Power.
+was_crash() {
+	case $1 in "" | *[!0-9a-f]* | ?????????*) return 1 ;; esac
+	[ $((0x$1 & 0x57)) != 0 ]
+}
+
+# decide STAGE CRASHES UNFINISHED EARLY ASKED WHY
+# ASKED is 1 if somebody restarted the phone before that start was through, maybe as it hung.
+# Answers in $storage and $alpine, "yes" or "no", and in $because. And for the next record:
+#   $crashes      how many there were in a row soon after a start
+#   $unfinished   1 if the last start ended early without a crash, which is forgiven once
+#   $early        how many starts in a row ended before they had settled, for whatever reason
 decide() {
 	LC_ALL=C
-	storage=yes alpine=yes crashes=0 unfinished=0 because=
-	case $4 in 1 | 2) ended=crashed ;; *) ended=ended ;; esac
+	storage=yes alpine=yes crashes=0 unfinished=0 early=0 because=
+	case $1 in start | storage | alpine | up | reduced) ;; *) return 0 ;; esac
+	early=$(($4 + 1))
+	if [ $early -ge 5 ]; then
+		# In case the reason doesn't say that they were crashes
+		storage=no alpine=no early=0 because="the last five starts all ended within minutes"
+		return 0
+	fi
+	if [ "$5" = 0 ] && was_crash "$6"; then ended=crashed; else ended=ended; fi
 	case $1 in
 	start | storage | alpine)
 		if [ $ended != crashed ] && [ "$3" = 0 ]; then unfinished=1; return 0; fi

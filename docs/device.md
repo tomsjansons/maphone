@@ -113,7 +113,8 @@ there, and on the phone
 export http_proxy=http://10.213.77.2:3128 https_proxy=http://10.213.77.2:3128
 ```
 
-It is a small web proxy that serves only the phone. For everything else, the real thing. Tried on 2027-01-01: ping, names, and 10 MB in 1.5 seconds. BusyBox's
+It is a small web proxy that serves only the phone. It goes to ports 80 and 443 on the public internet, not to the
+laptop itself or its network. For everything else, the real thing. Tried on 2027-01-01: ping, names, and 10 MB in 1.5 seconds. BusyBox's
 `wget` doesn't check certificates. On the laptop, until it restarts:
 
 ```sh
@@ -334,8 +335,21 @@ circuit for a restart. No processor core is needed for that.
   phone. Not tried.
 - Under load on the processor the first sensor is the hottest, by 4 to 5 °C.
 - **Why the phone restarted:** the preloader clears the watchdog's own status, but leaves a
-  note in RAM at `0x83f00040`. Seen: `0x1` watchdog ran out, `0x2` restart by software (also
-  after a panic), `0x20` too hot. Linux reuses that memory, so `kernel/launcher.S` reads it at the very
+  note in RAM at `0x83f00040`. It is a set of flags, put together from the status register. Seen: `0x1`, `0x2` and `0x20`.
+  The others are read from the preloader's code (at `0x1342e` in `preloader_a`), and the names are those of `mt6580/mt_wdt.h` in the stock kernel's sources.
+
+  | Flag | Bit of the status | Means |
+  |---|---|---|
+  | `0x1` | 31 | The watchdog ran out |
+  | `0x2` | 30 | Restart by software, also after a panic |
+  | `0x4` | 29 | The watchdog ran out, in the mode with an interrupt first |
+  | `0x8` | 0 | Too hot, noticed by the power controller |
+  | `0x10` | 1 | The power controller's own watchdog |
+  | `0x20` | 18 | Too hot, straight from the thermal controller |
+  | `0x40` | 19 | The debug system |
+  | `0x80` | 28 | Security |
+
+  Linux reuses that memory, so `kernel/launcher.S` reads it at the very
   start and puts it on the kernel's command line, as `maphone.reset=`.
 
 ## Processor speed and idle
@@ -898,7 +912,8 @@ It was the newest stable one, and its branch gets fixes until 2028-11-01.
 - **Nothing starts in it by itself.** `/etc/maphone/start` inside runs once at each start, and is yours to change. As it is, it starts
   OpenRC's services if `openrc` is installed: `apk add openrc`, then `rc-update add NAME`. A service of maphOS can take
   its place.
-- **The serial shell is always our own system's**, so there is one that needs nothing from the flash.
+- **The serial shell is always our own system's**, and it doesn't read `/root/.profile`, so nothing in a file can take it away. If the
+  login over the cable hangs, because of a bad `/root/.profile` or whatever else in Alpine, try Ctrl+C, and else use the serial shell.
 - **Leave it out without a laptop:** the phone buzzes shortly about 2 seconds after our system starts. Hold Volume Down **after** that, for a second. Not earlier:
   the preloader has a mode of its own for pressed keys (its text says "download keys are pressed"). Three
   short buzzes confirm it.
@@ -920,14 +935,16 @@ It was the newest stable one, and its branch gets fixes until 2028-11-01.
 - **Installing packages:** `apk` can leave a package half there. `apk fix` repairs it.
 
 ### After a crash
-The phone restarts by itself, and looks how far the last start had got. What crashed it isn't tried twice in a row, so
-it never restarts for ever. The rules are in [startup's README](../rootfs/lib/startup/README.md).
+The phone restarts by itself, and looks how far the last start had got. What crashed it isn't tried twice in a row. So
+if the storage or Alpine is the cause, it doesn't restart for ever. The rules are in [startup's README](../rootfs/lib/startup/README.md).
 
 - Left out is what was just starting. If it crashes again without Alpine, the storage is left out too. A crash later costs
   nothing, unless it happens three times in a row within 5 minutes of a start. So: four crashes in a row at most, then a shell.
+- The same if a start hangs and you restart the phone: it is tried once more, and then left out. And after five starts in a row that
+  ended within 5 minutes for any reason, both are left out once.
 - It says so at login, in `startup`, `storage` and `dmesg`, and with three short buzzes.
 - The next start is normal again. `startup start` brings everything back at once.
-- This can't help if the kernel crashes before `/init` runs.
+- This can't help if something else is the cause, or if the kernel crashes before `/init` runs. Then it does restart for ever.
 
 ## Download modes
 Two programs on the phone can talk to mtkclient over USB before Android starts.

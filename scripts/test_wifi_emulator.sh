@@ -256,7 +256,8 @@ END
 # On its own, as Linux remembers an access point's name for half a minute
 cat >$work/root/test/hiding <<'END'
 access_point WPA-PSK 0 1; sleep 2
-check "scan shows a hidden network" sh -c 'wifi scan | grep -q "(hidden)"'
+# Three tries: on a busy laptop the access point takes longer than that to begin
+check "scan shows a hidden network" sh -c 'for try in 1 2 3; do wifi scan | grep -q "(hidden)" && exit; done; exit 1'
 refuse "a hidden one is not called by name unasked" join "$name" "$password"
 wifi off
 check "join hidden" sh -c 'printf "%s\n%s\n" "$0" "$1" | wifi join hidden' "$name" "$password"

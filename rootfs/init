@@ -154,6 +154,6 @@ tty=ttyGS0
 for arg in $(cat /proc/cmdline); do
 	case $arg in maphone.tty=*) tty=${arg#maphone.tty=} ;; esac
 done
-echo "$tty::respawn:-/bin/sh" >>/etc/inittab
+echo "$tty::respawn:-/bin/serial_shell" >>/etc/inittab
 log "shell on $tty"
 exec /bin/init

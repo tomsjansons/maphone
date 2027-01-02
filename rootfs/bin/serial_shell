@@ -1,0 +1,4 @@
+#!/bin/sh
+# The shell on the serial port. No login shell, as that one would read /root/.profile: whatever is in
+# there, on the flash, must not lock us out.
+ENV=/etc/profile exec /bin/sh
