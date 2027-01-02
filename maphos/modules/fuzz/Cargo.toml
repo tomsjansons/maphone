@@ -12,6 +12,7 @@ libfuzzer-sys.workspace = true
 device-api = { path = "../device-api", features = ["fuzz"], optional = true }
 scenario = { path = "../scenario", features = ["fuzz"], optional = true }
 ui = { path = "../ui", features = ["fuzz"], optional = true }
+window = { path = "../window", features = ["fuzz"], optional = true }
 wire = { path = "../wire", features = ["fuzz"], optional = true }
 world = { path = "../world", default-features = false, features = ["fuzz"], optional = true }
 
@@ -19,7 +20,7 @@ world = { path = "../world", default-features = false, features = ["fuzz"], opti
 default = ["cores"]
 # Without it only the examples are in the engine. libFuzzer looks at all code of the program after each
 # input, so their tests would get slower with each core.
-cores = ["dep:device-api", "dep:scenario", "dep:ui", "dep:wire", "dep:world"]
+cores = ["dep:device-api", "dep:scenario", "dep:ui", "dep:window", "dep:wire", "dep:world"]
 
 [dev-dependencies]
 serde_json.workspace = true

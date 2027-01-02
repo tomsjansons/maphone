@@ -21,7 +21,7 @@ handle and who does.
 | `world` | People, battery, network, time | Socket, real clock |
 | `phone` | Calls, texts, devices | Sockets, data folder |
 | `ui` | Tree, layout, themes, finding, list of things to draw, drawing into pixels | None |
-| `window` | | winit and softbuffer: a picture out, mouse and keys in |
+| `window` | Where the picture lies in the window, and the mouse as a finger | winit and softbuffer: a picture out, mouse and keys in |
 | `test-screen` | Phone state to a tree, taps to requests | Socket, window |
 | `controls` | The same for the controls | Socket, window |
 | `scenario` | Commands as text and back, the next step, comparing, recording | None |
