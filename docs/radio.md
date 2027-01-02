@@ -1,16 +1,16 @@
 # The radio block: Wi-Fi, Bluetooth, GPS, FM
 
 `CONSYS_6580` is a part of the main chip with a processor of its own. All four radios
-share it. Wi-Fi has a driver now, which was **never tried on the phone**. The other three have none.
+share it. **Wi-Fi works.** The other three have no driver yet.
 
 | Step | State |
 |---|---|
 | Switch the block on, read its ID | Works: `0x6580` |
 | Talk to its processor, load both patches, restart it | Works: every answer is byte for byte what the stock driver expects |
 | Read from its fuses which voltage the transmitter needs | Works: 3.5 V |
-| Set 3.5 V, calibrate the radio | Written, not tried |
-| Load the Wi-Fi firmware, scan, connect, send and receive | Written, not tried |
-| The command `wifi`: scan, join with WPA2 or WPA3, reconnect, address and names | Works in the emulator, with Linux's simulated Wi-Fi cards |
+| Set 3.5 V, calibrate the radio | Works |
+| Load the Wi-Fi firmware, scan, connect, send and receive | Works, see [what was measured](#what-was-measured) |
+| The command `wifi`: scan, join with WPA2 or WPA3, reconnect, address and names | Works with WPA2. WPA3 only in the emulator so far, with Linux's simulated Wi-Fi cards |
 
 ## The voltage
 `VCN33` feeds the transmitters of Wi-Fi and Bluetooth, through the two switches
@@ -24,7 +24,14 @@ before it calibrates the radio. So Android never uses the radio at 3.6 V here.
 **Approved by the user on 2027-01-01:** 3.5 V on this supply, and no other value. Our regulator
 driver can't set another one. The radio driver reads the fuse, refuses any value but 2, sets the voltage, reads the
 register back and only then goes on. It is one field of one register, from 3 to 2, and 0.1 V **lower**. Nothing else
-hangs on `VCN33` in the stock device tree. Written, not tried on the phone yet.
+hangs on `VCN33` in the stock device tree. Measured: the register goes from `0x1c` to `0x18`, and nothing else in it
+changes.
+
+**The calibration after it:** the radio measures itself, command `01 14 01 00 01`. We expected the 6 bytes of the stock
+source. This phone sends 630: the same type, a length that is right, status 0, the expected 1, and then a block of
+results. Stock takes only the first 6 bytes, and `wmt_core_init_script` in the phone's `wmt_drv.ko` compares every
+answer except this kind: "do not care this EVT", says the source. Our driver takes all of it, checks type, length,
+status and the 1, and ignores the results. They belong to this phone, so they are nowhere in the repository or the log.
 
 Until then the supply is on at 3.6 V in its low power mode, for about 0.6 seconds. Stock
 does the same, from its start until the first time it reads the fuse.
@@ -110,7 +117,7 @@ For when the phone is in the laptop's Wi-Fi. Only the phone is asked, and no set
 # on the phone, over the cable
 wifi status                          # shows its address
 nc -lk -p 9999 -e /bin/true &        # shows that packets of the test arrive
-netstat -ltun                        # open: 10.213.77.1:23, and this 9999. Nothing else
+netstat -ltun                        # open: 10.213.77.1:23, this 9999, and UDP 67. Nothing else
 # on the laptop
 sudo python3 -I scripts/check_wifi_closed.py ADDRESS
 # on the phone
@@ -119,6 +126,8 @@ kill $!
 
 It should print eleven lines: ten with `ok`, then `OK: nothing but the test's own server can be reached`.
 
+- **UDP 67** hands out the laptop's address on the cable. It shows as `0.0.0.0`, but only listens on `usb0`: a packet to
+  it over Wi-Fi is refused (tried).
 - **First three lines:** the test's own server answers on the phone's Wi-Fi address, the login answers over the cable,
   and packets made by hand arrive. If one of these is `BAD`, the rest proves nothing. Many routers keep Wi-Fi devices apart.
 - **The fourth:** the same packet with the laptop's cable address as sender. The phone drops it, as that
@@ -130,30 +139,58 @@ It should print eleven lines: ten with `ok`, then `OK: nothing but the test's ow
 
 Tried between two pretend machines on the laptop, set up like the phone.
 
+## What was measured
+On 2027-01-02, on the phone, in a home network with WPA2 on channel 11, about -50 dBm. The cable was in.
+
+| | |
+|---|---|
+| Switching on, with calibration and firmware | 3.3 s |
+| `wifi join`, until there is an address | 5.4 s |
+| Connected again after off and on | 4.6 to 5.1 s, 50 of 50 |
+| Connected again after waking | 4.6 to 4.7 s, 5 of 5 |
+| Connected again after the firmware crashed | 7 s. After several crashes it waits longer each time: 1, 2, 4 s and so on, up to 4 minutes. 10 minutes without one end that |
+| Download of 10 MB | 31 to 39 Mbit/s. Three had the right checksum |
+| Ping to the router | 4.5 ms, none of 20 lost |
+| Packets sent while connected and idle | None in 40 s, so the phone can go to sleep |
+
+**Current**, compared with Wi-Fi off, measured as in [Power](device.md#power):
+
+| | |
+|---|---|
+| On, not connected | 1.1 ± 0.8 mA |
+| Connected and idle | 5.5 ± 0.3 mA |
+| The first 10 seconds after connecting | About 18 mA, until the firmware sleeps between beacons |
+| Downloading | About 90 mA |
+
+- **Crashes** were provoked with the stock kernel's own test command (`01 02 01 00 08`), in a test build only. Its two
+  others, `09` and `0a`, don't disturb Wi-Fi.
+- **Beacons** reach Linux for about 4 seconds after connecting, then the firmware keeps them. It is told the
+  rhythm and mode 2, "wakes up fast".
+- **No "disabling" lines** for `vcn18`, `vcn28` or `vcn33` after the start.
+- **Found on the phone:** mac80211 refuses a driver without `set_rts_threshold`, even if the firmware picks the
+  speeds, and cfg80211 refuses a list of combinations that allows one interface only. Binding the driver a second time
+  crashed the kernel, as cfg80211 writes into the table of speeds and ours was constant. All three are fixed.
+- The temperature stayed below 46 °C.
+
 ## What is left
-1. **Try it on the phone**, step by step: 3.5 V and calibration, firmware, scan, join, traffic.
-2. **Measure**: current with Wi-Fi off, idle and connected; speed; an hour of scans; 50 times off and on.
-3. Find out there, because the source doesn't say:
-   - Whether received frames come marked as encrypted, and whether beacons still arrive while connected.
+1. Find out, because the source doesn't say:
    - **Protected management frames, received.** Does the firmware decrypt them, and drop old ones sent again? Until that is
      known, the driver doesn't claim so, and Linux decrypts and checks them itself. If the firmware did it already, Linux
      drops them: then a goodbye from the access point goes unnoticed until its beacons stop.
    - **The same, sent.** The driver hands them over unencrypted but marked as protected. The vendor's source says that the
      hardware sees the mark and encrypts. If it doesn't, Linux has to (`IEEE80211_KEY_FLAG_SW_MGMT_TX`).
+   - To test both, and WPA3: an access point that requires protection, leave with `wifi off`, and let it send the phone away.
    - **Data frames sent again by an attacker.** Linux can't notice them, as the packet numbers are gone when a frame arrives.
      The driver says that the chip checks them, which is a guess. To test, a second Wi-Fi card has to record a frame and send it again.
-   - To test protected management frames: an access point that requires protection, leave with `wifi off`, and let it send the phone away.
-   - How long Wi-Fi takes to come back after a sleep, and that a download with the screen off and no cable isn't cut.
-   - How many packets the phone sends by itself while connected and idle. It must stay well below one per second, or it never sleeps.
-   - 30 seconds after the start, whether `dmesg` has "disabling" lines for `vcn18`, `vcn28` or `vcn33`.
-4. **Keep the login** over a restart, once the phone has storage that we may write.
-5. Bluetooth, GPS and FM.
+2. A download with the screen off and no cable: it must not be cut. Needs somebody to pull the cable.
+3. **Keep the login** over a restart. There is storage for it now, but whether it may be written there is for the user to decide.
+4. Bluetooth, GPS and FM.
 
 For transmitting: power only from this phone's calibration and the stock limits, channels 1 to 13,
 at most 20 dBm. The driver has both limits built in and doesn't start without calibration.
 
 ## The Wi-Fi interface
-**None of this has been tried.** Numbers are little endian.
+Numbers are little endian. Used on the phone: everything that scanning, joining with WPA2 and moving data needs.
 
 **Where it comes from:**
 - **Source:** the driver "gen2" in <https://github.com/docs007/MT6580-Kernel-3.18>, commit `ad5fad49665d` of
@@ -170,7 +207,8 @@ at most 20 dBm. The driver has both limits built in and doesn't start without ca
 | Access point's station, its priorities, keys, multicast, sleeping, aggregation window | Source. Only the sizes were compared with the module |
 | Header of received packets, events | Source only |
 | `reserved` bit that marks a login as not encrypted | Source, where stock uses it. Its meaning is a guess |
-| Received frames marked as encrypted mean "decrypted and checked" | Guess. Stock acts as if |
+| Received data comes marked as encrypted, and decrypted | Seen on the phone: Linux would drop it otherwise |
+| That mark also means "checked, and not an old one" | Guess. Stock acts as if |
 | The answer to a question after a key shows that the key is set | Guess, from commands being carried out in order |
 
 So everything that decides on transmit power or channels is proven from the module.

@@ -20,7 +20,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Battery measuring and charging | Works, about 470 mA, up to 4.20 V. Stops if the readings stand still |
 | Touch | Works: ten taps, ten circles, up to the left edge. Uses its interrupt, so nothing runs while nobody touches, and restarts the controller when it stops during a touch or crashes. Tried with one and two fingers: 60 reports a second while a finger rests, none afterwards. See [device.md](device.md#touch-controller) |
 | Volume and Power buttons | Work: 13 of 13 presses counted, codes 115, 114 and 116 |
-| Vibrator | Accepts commands. The supply now gets 3.0 V, as in Android, instead of 1.2. Not tried yet. See [device.md](device.md#vibrator) |
+| Vibrator | Works at 3.0 V, as in Android: the accelerometer notices it clearly. Nobody has felt it yet. See [device.md](device.md#vibrator) |
 | Memory | All of it: `free` shows 2016 MB, against 1969 under Android. Tested with eight patterns on four cores. One program can use about 1 GB. See [device.md](device.md#memory) |
 | Processor temperature | Works, calibrated: 37 °C idle, 50 °C after 90 seconds of full load. `/sys/class/thermal/thermal_zone0/temp`, in thousandths |
 | Accelerometer | Works: 10.0 m/s² at rest, notices the vibrator. Gravity points the right way for the one position tried |
@@ -38,7 +38,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Slowing down when hot | Works: processor and graphics chip get slower in steps from 62 °C |
 | Graphics chip | Works: `lima` with both pixel processors, 107 to 501 MHz by load, off while unused. A turning cube at 60 pictures a second. Programs need Mesa, which isn't in the image: see [gpu.md](gpu.md) to try it and [device.md](device.md#graphics-chip) |
 | Sound | Works: loudspeaker, earpiece and microphone, each checked by measuring tones. Headset: plug, microphone and button only tested with made-up signals. Volume can't go above Android's. 10 minutes under load without a gap. Run `sound`, see [sound.md](sound.md) and [device.md](device.md#sound) |
-| Wi-Fi | Written, **not tried on the phone**: 2.4 GHz with WPA2 and WPA3, by the command `wifi`. Off until used. Needs the firmware from the backup, see [radio.md](radio.md) |
+| Wi-Fi | Works: 2.4 GHz with WPA2, 31 to 39 Mbit/s, by the command `wifi`. WPA3 only tried in the emulator. Connects again by itself, also after sleep (5 s) and after a crash of its firmware (7 s). Connected and idle it takes 5.5 mA. Off until used. Needs the firmware from the backup, see [radio.md](radio.md) |
 | Bluetooth, GPS, FM | Not yet. They share Wi-Fi's radio block, which starts and takes its patches |
 | Modem, cameras | Not planned so far |
 

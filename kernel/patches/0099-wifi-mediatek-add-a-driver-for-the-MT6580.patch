@@ -20,9 +20,9 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  drivers/net/wireless/mediatek/mt6580/Kconfig  |    8 +
  drivers/net/wireless/mediatek/mt6580/Makefile |    3 +
  drivers/net/wireless/mediatek/mt6580/hif.c    |  839 +++++++++++
- drivers/net/wireless/mediatek/mt6580/mac.c    | 1264 +++++++++++++++++
- drivers/net/wireless/mediatek/mt6580/mt6580.h |  465 ++++++
- 7 files changed, 2581 insertions(+)
+ drivers/net/wireless/mediatek/mt6580/mac.c    | 1260 +++++++++++++++++
+ drivers/net/wireless/mediatek/mt6580/mt6580.h |  466 ++++++
+ 7 files changed, 2578 insertions(+)
  create mode 100644 drivers/net/wireless/mediatek/mt6580/Kconfig
  create mode 100644 drivers/net/wireless/mediatek/mt6580/Makefile
  create mode 100644 drivers/net/wireless/mediatek/mt6580/hif.c
@@ -920,10 +920,10 @@ index 0000000..356dfe3
 +}
 diff --git a/drivers/net/wireless/mediatek/mt6580/mac.c b/drivers/net/wireless/mediatek/mt6580/mac.c
 new file mode 100644
-index 0000000..de90dc7
+index 0000000..0242c9e
 --- /dev/null
 +++ b/drivers/net/wireless/mediatek/mt6580/mac.c
-@@ -0,0 +1,1264 @@
+@@ -0,0 +1,1260 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Wi-Fi of the MT6580: what mac80211 asks for, in the firmware's words.
@@ -985,19 +985,6 @@ index 0000000..de90dc7
 +	.alpha2 = "99",
 +	.reg_rules = {
 +		REG_RULE(2402, 2482, 20, 0, 20, 0),
-+	},
-+};
-+
-+static const struct ieee80211_iface_limit wifi_limits[] = {
-+	{ .max = 1, .types = BIT(NL80211_IFTYPE_STATION) },
-+};
-+
-+static const struct ieee80211_iface_combination wifi_combinations[] = {
-+	{
-+		.limits = wifi_limits,
-+		.n_limits = ARRAY_SIZE(wifi_limits),
-+		.max_interfaces = 1,
-+		.num_different_channels = 1,
 +	},
 +};
 +
@@ -1408,6 +1395,7 @@ index 0000000..de90dc7
 +{
 +	u8 body[4] = { NETWORK, w->vif->cfg.ps ? 2 : 0 };	/* 2: wakes up fast */
 +
++	dev_dbg(w->dev, "power saving %u\n", body[1]);
 +	wifi_command(w, CMD_POWER_SAVE, body, sizeof(body));
 +}
 +
@@ -1423,6 +1411,8 @@ index 0000000..de90dc7
 +
 +	if (!w->connected || w->told_dtim || !body.dtim_period)
 +		return;
++	dev_dbg(w->dev, "wakes for every beacon number %u, %u ms apart\n", body.dtim_period,
++		w->vif->bss_conf.beacon_int);
 +	w->told_dtim = !wifi_command(w, CMD_BSS_CONNECTED, &body, sizeof(body));
 +}
 +
@@ -1747,6 +1737,11 @@ index 0000000..de90dc7
 +	return -EOPNOTSUPP;	/* but with this here mac80211 doesn't do it either */
 +}
 +
++static int wifi_set_rts_threshold(struct ieee80211_hw *hw, int radio_idx, u32 value)
++{
++	return -EOPNOTSUPP;	/* mac80211 insists on this one, as the firmware picks the rates */
++}
++
 +static void wifi_op_flush(struct ieee80211_hw *hw, struct ieee80211_vif *vif, u32 queues,
 +			  bool drop)
 +{
@@ -2037,6 +2032,7 @@ index 0000000..de90dc7
 +	.mgd_complete_tx = wifi_mgd_complete_tx,
 +	.ampdu_action = wifi_ampdu_action,
 +	.set_frag_threshold = wifi_set_frag_threshold,
++	.set_rts_threshold = wifi_set_rts_threshold,
 +	.flush = wifi_op_flush,
 +};
 +
@@ -2078,7 +2074,9 @@ index 0000000..de90dc7
 +	w->band.band = NL80211_BAND_2GHZ;
 +	w->band.channels = w->channels;
 +	w->band.n_channels = ARRAY_SIZE(w->channels);
-+	w->band.bitrates = (struct ieee80211_rate *)wifi_rates;
++	BUILD_BUG_ON(sizeof(w->rates) != sizeof(wifi_rates));
++	memcpy(w->rates, wifi_rates, sizeof(w->rates));	/* cfg80211 writes to them */
++	w->band.bitrates = w->rates;
 +	w->band.n_bitrates = ARRAY_SIZE(wifi_rates);
 +	ht->ht_supported = true;
 +	ht->cap = IEEE80211_HT_CAP_SGI_20 | IEEE80211_HT_CAP_SM_PS;	/* one antenna: off */
@@ -2103,8 +2101,6 @@ index 0000000..de90dc7
 +	hw->max_rx_aggregation_subframes = RX_WINDOW;
 +
 +	wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION);
-+	wiphy->iface_combinations = wifi_combinations;
-+	wiphy->n_iface_combinations = ARRAY_SIZE(wifi_combinations);
 +	wiphy->max_scan_ssids = 4;
 +	wiphy->max_scan_ie_len = sizeof_field(struct cmd_scan, ies);
 +	wiphy->cipher_suites = wifi_ciphers;
@@ -2190,10 +2186,10 @@ index 0000000..de90dc7
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/net/wireless/mediatek/mt6580/mt6580.h b/drivers/net/wireless/mediatek/mt6580/mt6580.h
 new file mode 100644
-index 0000000..8aa1845
+index 0000000..dc8c1d4
 --- /dev/null
 +++ b/drivers/net/wireless/mediatek/mt6580/mt6580.h
-@@ -0,0 +1,465 @@
+@@ -0,0 +1,466 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Wi-Fi in the radio block of the MT6580.
@@ -2588,6 +2584,7 @@ index 0000000..8aa1845
 +	struct wifi_calibration *cal;
 +	struct ieee80211_supported_band band;
 +	struct ieee80211_channel channels[13];
++	struct ieee80211_rate rates[12];
 +
 +	/* hif.c. The bus lock is for the registers, and for what the chip knows of us. */
 +	void __iomem *base;

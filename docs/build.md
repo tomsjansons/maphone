@@ -78,6 +78,10 @@ phone's storage is read only. Leave out
 `FINAL=1` for a test build, which restarts by itself after a minute unless the laptop
 reaches it. The other settings are at the top of `scripts/build_kernel.sh`.
 
+`DEBUG=1` makes a kernel that complains about mistakes in drivers: `WARN_ON()` is silent in the normal one, locks taken
+in a dangerous order are found, and `/sys/kernel/debug` exists. It is larger and slower. Use it while writing a
+driver, and the normal one to measure current or speed.
+
 To try the kernel without the phone:
 
 ```sh

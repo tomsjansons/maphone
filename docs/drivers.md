@@ -25,13 +25,13 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 10 | Real screen driver: off, on, sleep | done |
 | 11 | Graphics chip (Mali-400, `lima`) | done |
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
-| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: Wi-Fi is written and waits for its turn on the phone. See [radio.md](radio.md) |
+| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: **Wi-Fi works**, the others not yet. See [radio.md](radio.md) |
 | 14 | USB host, for plugging in devices | hold: needs an adapter, a USB device and hands |
 | 15 | Suspend | done: suspend to idle, by itself after a minute with the screen off and no cable |
 | 16 | Cameras | |
 | 17 | Mobile modem | |
 | 18 | Writing to internal storage, `userdata` only | done. Files in `/root` stay |
-| 19 | Vibrator strength | written: 3.0 V, as in Android. To try on the phone |
+| 19 | Vibrator strength | done: 3.0 V, as in Android |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
 | 21 | A terminal and keyboard on the screen | hold: maphOS would replace it, see [its task 10](../roadmap/10-on-the-a30.md) |
 | 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | after 13 |
@@ -141,6 +141,11 @@ Steps that need hands on the phone. Nothing else waits for these.
 - **Power cut while writing:** only restarts by software and by the watchdog were tried. While `cp` runs,
   hold Power until the phone restarts, and look at the files after. If the battery can be taken out, try
   that too, without the cable.
+- **Vibrator:** hold the phone and run `echo 1 >/sys/class/leds/vibrator/brightness; sleep 1; echo 0 >/sys/class/leds/vibrator/brightness`.
+  It must feel like a normal phone's. The accelerometer already says that it runs.
+- **A download without the cable:** join with `wifi join`, start a long download in the background that writes to
+  `/tmp`, pull the cable and press Power so that the screen goes off. After 5 minutes plug it in again: the download must
+  have gone on, and `dmesg | grep "suspend entry"` must show no sleep before its end.
 - **Torch:** open a shell on the phone as above and look at its back.
   - Run `torch 1`, then Ctrl+C; the same with 2 and 3. Each must be brighter than the one
     before, and steady.

@@ -675,6 +675,9 @@ user on 2027-01-01. Found in the phone's own files, not measured:
 
 Our regulator driver can't set any other value on it.
 
+**Measured on 2027-01-02:** the kernel raises the supply from 1.2 to 3.0 V at the start and reads 3.0 V back. While the
+motor runs, the accelerometer's readings spread about seven times as wide as at rest (3.7 to 4.0 against 0.5).
+
 ## Torch
 The LED on the back, driven by an SGM3785
 ([data sheet](https://www.sg-micro.com/product/SGM3785)). Our driver is `sgm3785`.

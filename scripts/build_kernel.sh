@@ -7,6 +7,7 @@
 #
 # Environment: SMP=1 for all four cores, TOUCH=a or b for the panel kind,
 # FINAL=1 for an image that also runs without a laptop,
+# DEBUG=1 for a kernel that complains about mistakes in drivers, for tests only,
 # COLD_USB=1 to start with USB as if there was no cable, for a test,
 # NAME for the output (default: phone), SOURCE for the kernel tree (default:
 # build/linux, made by scripts/setup_kernel.sh).
@@ -15,7 +16,7 @@ set -eu
 cd "$(dirname "$0")/.."
 kind=$1; shift
 source=${SOURCE:-build/linux}
-out=out-$kind${SMP:+-smp}
+out=out-$kind${SMP:+-smp}${DEBUG:+-debug}
 log=build/k/$out.log
 needs="$source/Makefile"
 [ "$kind" != phone ] || needs="$needs build/maphone-ramdisk.cpio.gz build/stock/boot/dt.dtb
@@ -32,11 +33,11 @@ if [ "$source" = build/linux ]; then
 		echo "warning: $source differs from kernel/patches, see docs/build.md"
 fi
 docker run --rm -v "$PWD:/w" -w "/w/$source" -e KIND="$kind" -e OUT="/w/build/k/$out" \
-	-e PARTS="$*" -e SMP="${SMP:-}" -e TOUCH="${TOUCH:-a}" -e COLD_USB="${COLD_USB:+-DCOLD_USB}" -e FINAL="${FINAL:+loglevel=4}" -e SRC="/w/$source" maphone-kbuild sh -euc '
+	-e PARTS="$*" -e SMP="${SMP:-}" -e DEBUG="${DEBUG:-}" -e TOUCH="${TOUCH:-a}" -e COLD_USB="${COLD_USB:+-DCOLD_USB}" -e FINAL="${FINAL:+loglevel=4}" -e SRC="/w/$source" maphone-kbuild sh -euc '
 	mk() { make -s O=$OUT ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- "$@"; }
 	mkdir -p $OUT
 	first=; [ $KIND != emulator-wifi ] || first=/w/kernel/emulator.config
-	configs="/w/kernel/base.config $first /w/kernel/$KIND.config ${SMP:+/w/kernel/smp.config}"
+	configs="/w/kernel/base.config $first /w/kernel/$KIND.config ${SMP:+/w/kernel/smp.config} ${DEBUG:+/w/kernel/debug.config}"
 	mk tinyconfig
 	scripts/kconfig/merge_config.sh -m -O $OUT $OUT/.config $configs >$OUT/merge.log
 	mk olddefconfig

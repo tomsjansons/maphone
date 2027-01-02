@@ -19,7 +19,7 @@ umask 077
 
 say() { echo "$*" >&2; }
 fail() { say "$*"; exit 1; }
-cli() { wpa_cli -p $dir/control -i wlan0 "$@" 2>/dev/null; }
+cli() { wpa_cli -s $dir -p $dir/control -i wlan0 "$@" 2>/dev/null; }
 state() { cli status | sed -n 's/^wpa_state=//p'; }
 
 # Keeps everything running: the supplicant, and the radio after its firmware crashed.
@@ -29,7 +29,7 @@ keep_on() {
 		if [ ! -e $dir/paused ] && ! cli ping >/dev/null; then
 			[ ! -e $dir/event.pid ] || kill -9 "$(cat $dir/event.pid)" 2>/dev/null
 			wpa_supplicant -B -q -i wlan0 -D nl80211 -c $dir/config -P $dir/pid
-			wpa_cli -B -p $dir/control -i wlan0 -a /bin/wifi-event -P $dir/event.pid >/dev/null
+			wpa_cli -B -s $dir -p $dir/control -i wlan0 -a /bin/wifi-event -P $dir/event.pid >/dev/null
 		fi
 		sleep 60 &
 		echo $! >$dir/sleep.pid

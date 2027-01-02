@@ -894,3 +894,24 @@ Another look at the code before it runs for the first time. Nothing was tried on
 - Found by the emulator test: `wifi off` could leave an empty folder in `/tmp`, as it cleaned up before its programs had
   ended. The login was gone. It waits for them now.
 - Still a guess: that the chip refuses old data frames sent again. It is in the list for the phone.
+
+### Wi-Fi and the vibrator on the phone
+First time on the phone, in the user's network with the user's permission. The cable was in all the time.
+
+- **Vibrator:** at 3.0 V, read back, and the accelerometer notices it. Nobody has felt it yet.
+- **3.5 V for the transmitters:** the fuse says 3.5, one field of the register changed, read back right.
+- **Calibration:** the radio's answer was 630 bytes and not the 6 we expected, so the driver stopped as it should. The phone's own
+  stock driver ignores exactly this answer. Ours accepts it now if type, length and status are right.
+- **It works:** firmware, scan, joining on the first try, downloads with 31 to 39 Mbit/s. Table in
+  [radio.md](radio.md#what-was-measured).
+- **50 times off and on, 5 sleeps, 6 crashes of the firmware** during downloads: always connected again by itself. All of it on a
+  kernel that checks locks (`DEBUG=1`, new), without a warning.
+- **Fixed on the way:** two reasons why Linux refused the driver, and a crash of the kernel when the driver was bound a
+  second time. After that crash even `reboot -f` hung, as the crash held a lock. A full memory with
+  `panic_on_oom` restarted the phone, from the login over the cable.
+- **The login stays in memory:** name and password were searched for in all files of `/root`, `/data`, `/etc` and `/tmp`, in
+  the kernel's log and in the command lines of all programs. They are only in `/tmp/wifi/config`.
+- `wifi off` no longer leaves small files of `wpa_cli` in `/tmp`.
+- For these tests only: a switch to crash the firmware, one to stop charging, and a line for each beacon. None of it is in the finished image.
+- Seen, not from here: after waking, the eMMC's write guard refuses 12 commands and the kernel says "Enabling HPI failed"
+  and "Cache is supported, but failed to turn on". Files still work.

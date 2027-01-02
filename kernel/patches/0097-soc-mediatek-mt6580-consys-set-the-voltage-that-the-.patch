@@ -8,13 +8,16 @@ The transmitters need a voltage between 3.3 and 3.6 V, told by a fuse in the rad
 both VCN33 switches, read it back from the power chip and only go on to the calibration when
 fuse, register and wish agree.
 
+The radio's answer to the calibration is long: its results follow. The stock kernel ignores it. Check
+that it is complete and says it went well, and leave the results alone.
+
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- drivers/soc/mediatek/mt6580-consys.c | 63 +++++++++++++++++++++-------
- 1 file changed, 48 insertions(+), 15 deletions(-)
+ drivers/soc/mediatek/mt6580-consys.c | 100 +++++++++++++++++++++------
+ 1 file changed, 78 insertions(+), 22 deletions(-)
 
 diff --git a/drivers/soc/mediatek/mt6580-consys.c b/drivers/soc/mediatek/mt6580-consys.c
-index f857a28..ecdd72c 100644
+index f857a28..23d78aa 100644
 --- a/drivers/soc/mediatek/mt6580-consys.c
 +++ b/drivers/soc/mediatek/mt6580-consys.c
 @@ -68,6 +68,8 @@
@@ -26,7 +29,39 @@ index f857a28..ecdd72c 100644
  #define PMIC_VCN28_CON		0x41c
  #define   VCN28_ON_CTRL		BIT(14)
  #define PMIC_VCN33_CON		0x420
-@@ -436,6 +438,51 @@ static int consys_load_patch(struct consys *cs, const char *name, u8 number)
+@@ -154,8 +156,8 @@ struct consys {
+ 
+ 	/* WMT: the answer that is being waited for */
+ 	struct completion answered;
+-	u8 answer[32];
+-	unsigned int answer_len;
++	u8 answer[32];			/* only the start of a longer one */
++	unsigned int answer_len;	/* all of it */
+ };
+ 
+ /* BTIF */
+@@ -268,8 +270,8 @@ static void stp_received(struct consys *cs, u8 type, u8 *data, size_t len)
+ {
+ 	switch (type) {
+ 	case STP_TYPE_WMT:
+-		cs->answer_len = min(len, sizeof(cs->answer));
+-		memcpy(cs->answer, data, cs->answer_len);
++		cs->answer_len = len;
++		memcpy(cs->answer, data, min(len, sizeof(cs->answer)));
+ 		complete(&cs->answered);
+ 		break;
+ 	case STP_TYPE_CRASH:
+@@ -367,7 +369,8 @@ static int wmt(struct consys *cs, const char *what, const u8 *cmd, size_t len,
+ 		ret = -ETIMEDOUT;
+ 	if (!ret && expected &&
+ 	    (cs->answer_len != expected_len || memcmp(cs->answer, expected, expected_len))) {
+-		dev_err(cs->dev, "%s: answer %*ph\n", what, cs->answer_len, cs->answer);
++		dev_err(cs->dev, "%s: answer of %u bytes, %*ph\n", what, cs->answer_len,
++			min(cs->answer_len, 10), cs->answer);
+ 		return -EPROTO;
+ 	}
+ 	if (ret)
+@@ -436,6 +439,74 @@ static int consys_load_patch(struct consys *cs, const char *name, u8 number)
  	return ret;
  }
  
@@ -50,7 +85,8 @@ index f857a28..ecdd72c 100644
 +		return ret;
 +	if (cs->answer_len != 6 ||
 +	    memcmp(cs->answer, BYTES(0x02, 0x12, 0x02, 0x00, 0x04), 5)) {
-+		dev_err(cs->dev, "fuses: answer %*ph\n", cs->answer_len, cs->answer);
++		dev_err(cs->dev, "fuses: answer of %u bytes, %*ph\n", cs->answer_len,
++			min(cs->answer_len, 10), cs->answer);
 +		return -EPROTO;
 +	}
 +
@@ -75,10 +111,32 @@ index f857a28..ecdd72c 100644
 +	return 0;
 +}
 +
++/*
++ * The radio measures itself. Its results follow the answer, and the stock kernel ignores
++ * both: the radio keeps what it needs. Still check that it says it went well.
++ */
++static int consys_calibrate(struct consys *cs)
++{
++	int ret;
++
++	ret = wmt(cs, "calibration", BYTES(0x01, 0x14, 0x01, 0x00, 0x01), 5, NULL, 0);
++	if (ret)
++		return ret;
++	if (cs->answer_len < 6 || memcmp(cs->answer, BYTES(0x02, 0x14), 2) ||
++	    get_unaligned_le16(cs->answer + 2) != cs->answer_len - 4 ||
++	    memcmp(cs->answer + 4, BYTES(0x00, 0x01), 2)) {
++		dev_err(cs->dev, "calibration: answer of %u bytes, %*ph\n", cs->answer_len,
++			min(cs->answer_len, 6), cs->answer);
++		return -EPROTO;
++	}
++	dev_dbg(cs->dev, "calibrated, answer of %u bytes\n", cs->answer_len);
++	return 0;
++}
++
  /*
   * The order, and every value, is that of the stock kernel.
   */
-@@ -474,21 +521,7 @@ static int consys_setup(struct consys *cs)
+@@ -474,25 +545,10 @@ static int consys_setup(struct consys *cs)
  	ret = ret ?: wmt_write(cs, "clock 3", 0x8000010c, 0x00844d00, ~0);
  	ret = ret ?: wmt_write(cs, "clock 4", 0x80000334, 0, ~0);
  
@@ -100,4 +158,9 @@ index f857a28..ecdd72c 100644
 +	ret = ret ?: consys_set_voltage(cs);
  	if (!ret) {
  		regmap_clear_bits(cs->pmic, PMIC_VCN33_CON, VCN33_LOW_POWER);
- 		ret = WMT(cs, "calibration", BYTES(0x01, 0x14, 0x01, 0x00, 0x01),
+-		ret = WMT(cs, "calibration", BYTES(0x01, 0x14, 0x01, 0x00, 0x01),
+-			  0x02, 0x14, 0x02, 0x00, 0x00, 0x01);
++		ret = consys_calibrate(cs);
+ 		regmap_set_bits(cs->pmic, PMIC_VCN33_CON, VCN33_LOW_POWER);
+ 	}
+ 	regulator_disable(cs->vcn28);
