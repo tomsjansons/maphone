@@ -10,6 +10,7 @@ one does.
 - Watchers: after `watch`, a connection is told of every command that was carried out, whoever sent it, and of every change.
 - Both clocks: the time since the start, and the time of day.
 - `time_skip`: time passes at once, each thing in it at its own moment. Also with the laptop's clock, which then goes on from there.
+- A laptop that slept: with its clock, the time it slept passes the same way, within a second after it woke up.
 - **Program:** `device.sock` for the phone, `world.sock` for `sim` and the controls, the laptop's clock, `log/world.jsonl`.
 
 ## Does not handle
@@ -54,6 +55,9 @@ world --contacts        the people as JSON, to be put into the phone's data as i
 ```
 - `manual` is the default, and always begins on 4 January 2027 at 9:00 in Latvia, so pictures are the same every time.
 - `real` begins with the laptop's time. **It doesn't know the time zone**: without `--utc-offset` the clock shows UTC.
+- With `real`, a watcher is told of time alone only when a new minute begins.
+- The time since the start comes from Linux's `CLOCK_BOOTTIME`, as Rust's own clock stands still while the laptop sleeps. The crate `rustix` asks for
+  it, so no `unsafe` of ours. winit needs it too. MIT, or a choice with it.
 - The log holds every event and effect, so a run can be followed afterwards.
 
 ## Tests

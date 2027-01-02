@@ -1246,3 +1246,61 @@ fn skipped_time_with_both_clocks() {
         }
     }
 }
+
+/// The shell waits by a clock that stands still while the laptop sleeps. So it must never wait long, or the phone's clock would stay behind.
+#[test]
+fn after_the_laptop_slept_the_time_is_right_again_soon() {
+    let clock = WallTime::new(1_799_046_000_000, 120).unwrap();
+    let new = |mode| {
+        World::new(Start {
+            mode,
+            clock,
+            started: 1,
+        })
+    };
+    assert_eq!(new(ClockMode::Manual).next_tick(), None);
+
+    let mut world = new(ClockMode::Real);
+    let command = |command| Event::Command {
+        link: SIM,
+        id: 1,
+        command,
+    };
+    world.step(Event::PhoneCame { link: PHONE });
+    world.step(command(WorldCommand::Watch));
+    assert_eq!(world.next_tick(), Some(Millis::secs(1)), "nothing is due");
+    // Somebody in a hurry changes nothing about that.
+    let by = Millis::secs(600);
+    world.step(command(WorldCommand::TimeSkip { by }));
+    assert_eq!(world.next_tick(), Some(Millis::secs(1)));
+    let who = Who::from_word("mum");
+    world.step(command(WorldCommand::CallFrom { who }));
+    // Time alone isn't told each second, or the controls would be drawn for nothing.
+    let at = world.next_tick().unwrap();
+    assert_eq!(world.step(Event::Tick { at }), []);
+    assert_eq!(world.next_tick(), Some(Millis::secs(2)));
+
+    // The laptop sleeps for an hour. She has given up long ago, and everybody hears what time it is.
+    let at = Millis::secs(3601);
+    let effects = world.step(Event::Tick { at });
+    let [
+        Effect::Report { body: ended, .. },
+        Effect::Show {
+            body: WorldReport::Situation(now),
+            ..
+        },
+    ] = &effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(ended.at, Millis::secs(645));
+    assert_eq!(now.at, Millis::secs(4201));
+    assert_eq!(now.clock, clock.plus(Millis::secs(4201)));
+    assert_eq!(world.next_tick(), Some(Millis::secs(3602)));
+    // Another minute begins, and that is told.
+    let at = Millis::secs(3659);
+    assert!(matches!(world.step(Event::Tick { at })[..], []));
+    let at = Millis::secs(3660);
+    let effects = world.step(Event::Tick { at });
+    assert!(matches!(effects[..], [Effect::Show { .. }]), "{effects:?}");
+}

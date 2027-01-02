@@ -2336,6 +2336,7 @@ version = "0.0.0"
 dependencies = [
  "device-api",
  "phone-api",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
  "sim-api",

@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 default = ["std"]
 # The program. Without it only the core is built
-std = ["wire/std", "dep:serde_json"]
+std = ["wire/std", "dep:rustix", "dep:serde_json"]
 # The fuzz target, `fuzz(data)`
 fuzz = ["device-api/fuzz"]
 
@@ -20,6 +20,7 @@ path = "src/main.rs"
 required-features = ["std"]
 
 [dependencies]
+rustix = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 device-api.workspace = true

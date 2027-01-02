@@ -49,6 +49,11 @@ pub fn fuzz(data: &[u8]) {
             world.due(),
             world.at
         );
+        if let Some(tick) = world.next_tick() {
+            let laptop = world.at.since(world.skipped);
+            assert!(tick >= laptop && tick <= laptop.plus(LONGEST_WAIT));
+            assert!(world.next_due().is_none_or(|due| tick <= due));
+        }
         if let Event::Command { link, id, .. } = event {
             let replies = effects.iter().filter(
                 |e| matches!(e, Effect::Reply { link: l, id: i, .. } if (*l, *i) == (link, id)),
