@@ -32,7 +32,7 @@ fn main() -> ExitCode {
 - What is on the screen, and what it means: the app.
 - Layout, drawing, finding: [ui](../ui/README.md).
 - Showing pixels, and what mouse and keys of the desktop mean: [window](../window/README.md).
-- What a closed window means for the others. The program ends with 0, and `sim` decides.
+- What a closed window means for the others. The program ends with 0, and `sim` decides. A desktop that has ended has closed the window too.
 
 ## Good to know
 - **A picture is drawn only if `Program::revision` has grown**, so a window in which nothing happens costs nothing.

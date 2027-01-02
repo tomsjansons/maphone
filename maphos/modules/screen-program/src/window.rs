@@ -2,9 +2,23 @@
 use crate::shell::{Look, Running};
 use crate::{App, Program};
 use sim_api::{Key, ScreenCommand};
+use std::eprintln;
+use std::string::{String, ToString};
 use std::time::Duration;
 use ui::{Picture, Screen};
 use window::{Desktop, Error, Event, Next};
+
+/// What the program ends with when its window is gone. If the desktop has ended, it has closed the window, and whoever waits for that must
+/// do the same as if somebody had.
+pub fn ended(program: &str, window: Result<(), Error>) -> Result<(), String> {
+    match window {
+        Err(why @ Error::Gone) => {
+            eprintln!("{program}: {why}");
+            Ok(())
+        }
+        other => other.map_err(|why| why.to_string()),
+    }
+}
 
 /// Comes back when the window is closed.
 pub fn show<A: App>(mut running: Running<A>, screen: &Screen) -> Result<(), Error> {
@@ -68,5 +82,18 @@ impl<A: App> window::Program for Windowed<A> {
         let program: &mut Program<A> = self.running.program();
         self.drawn = Some(program.revision());
         program.picture()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_desktop_that_ends_has_closed_the_window() {
+        assert_eq!(ended("controls", Ok(())), Ok(()));
+        assert_eq!(ended("controls", Err(Error::Gone)), Ok(()));
+        let broken = ended("controls", Err(Error::Failed("no memory".into())));
+        assert_eq!(broken, Err("the window failed: no memory".into()));
     }
 }

@@ -49,7 +49,8 @@ pub enum Look {
     },
 }
 
-/// Reads the command line, and runs until it is killed. With a window, also until that is closed: then it is a success.
+/// Reads the command line, and runs until it is killed. With a window, also until that is closed or the desktop is gone: then it is a
+/// success.
 pub fn main<A: App>(names: Names, app: A) -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let options = match Options::read(&words) {
@@ -62,7 +63,7 @@ pub fn main<A: App>(names: Names, app: A) -> ExitCode {
     let result = Running::start(names, &options, app).map_err(|why| why.to_string());
     let result = result.and_then(|mut running| {
         if options.window {
-            return window::show(running, &options.screen).map_err(|why| why.to_string());
+            return window::ended(names.program, window::show(running, &options.screen));
         }
         while running.next(None) {}
         Ok(())
