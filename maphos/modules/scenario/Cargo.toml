@@ -1,0 +1,26 @@
+[package]
+name = "scenario"
+description = "Commands as text and back, the next step of a run, comparing, and recording"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The fuzz target, `fuzz(data)`
+fuzz = ["device-api/fuzz"]
+
+[dependencies]
+device-api.workspace = true
+sim-api.workspace = true
+wire.workspace = true
+
+[dev-dependencies]
+# Itself, so that its tests can run the fuzz target
+scenario = { path = ".", features = ["fuzz"] }
+# The real one, to play scenarios on
+world = { path = "../world", default-features = false }
+
+[lints]
+workspace = true

@@ -1,0 +1,133 @@
+# scenario
+
+The one language for the words after `sim` and the lines of a scenario file. Also how a scenario is played, judged and
+recorded. Only a core: it sends nothing and opens no file.
+
+## Handles
+- **Text to commands and back.** What was written and read again is the same. Errors name the line, what is wrong, and what is possible. A
+  file with several errors gives all of them at once.
+- **`expect`:** compares a screen with what it should be, and says what is there instead.
+- **`Run`:** is told what came of the last step, and says the next one. Lets time pass without jumping over anything.
+- **`Recorder`:** what the world and the screen report, as lines.
+
+## Does not handle
+- Files, sockets, the terminal, when it is quiet, showing JSON, keeping what is needed after a failure: `sim`.
+- `start`, `stop`, `record` and `shell`. Those are words of `sim` alone.
+- The rules for every screen. The screen answers `expect rules` itself, from `ui`.
+- What is possible in the world, such as whether somebody has this name: `world` says no, and the run ends with that.
+
+## The language
+One command is one line. A comment begins with `#` at the start of a line, or with `#` and a blank behind a command.
+Empty lines do nothing.
+
+| Command | Example | |
+|---|---|---|
+| `call from WHO` | `call from mum` | WHO is a name, a number or `hidden` |
+| `text from WHO TEXT` | `text from dad "Kad būsi mājās?"` | |
+| `other side [of WHO] answers`, `hangs up` or `loses line` | `other side of mum hangs up` | WHO is needed if there are several calls |
+| `battery 0..100` | `battery 3` | |
+| `charging on` or `off` | `charging on` | |
+| `network none`, `slow` or `good` | `network slow` | |
+| `network 2g 0..100`, or `3g`, `4g`, `5g` | `network 4g 15` | Strength in percent |
+| `time +LENGTH` | `time +1h30m` | Lets time pass. Units `d h m s ms` |
+| `time HOUR:MINUTE` | `time 14:30` | Sets the clock. No time passes |
+| `time DATE TIME [ZONE]` | `time 2027-01-04 09:00:00 +02:00` | The same. Seconds can be left out |
+| `device calls`, `texts`, `battery`, `network` or `time`, and `on` or `off` | `device calls off` | As if the phone had none |
+| `fault DEVICE_OR_REQUEST fails`, `ignored` or `answer-lost`, and perhaps `N times` | `fault call-start fails 2 times` | Requests are listed below |
+| `no faults` | `no faults` | |
+| `situation` | `situation` | How everything in the world is |
+| `tree [--json] [--style]` | `tree --style` | What is on the screen. With `--style` always JSON |
+| `screenshot FILE` | `screenshot now.png` | |
+| `tap [ROLE] LABEL` | `tap "Answer"` | The whole label. Fails if that is nothing to tap |
+| `tap X,Y` | `tap 270,900` | Pixels from the top left. Tapping nothing is fine |
+| `type TEXT` | `type "On my way"` | |
+| `expect WHAT` | `expect "Answer" height >= 48` | Fails if it isn't so now |
+| `wait WHAT [within LENGTH]` | `wait "Call ended" within 30s` | Lets time pass until it is so, for 1 minute at most if not said |
+| `log` | `log` | |
+| `controls ...` | `controls tap "Anna calls"` | `tree`, `screenshot`, `tap`, `type`, `expect`, `wait` in the window with the controls |
+
+Requests: `calls-state`, `call-start`, `call-answer`, `call-hang-up`, `call-hold`, `call-resume`, `call-tone`, `texts-state`, `text-send`,
+`text-taken`, `battery-state`, `network-state`, `time-state`, `wake-at`.
+
+**WHAT**, for `expect` and `wait`:
+
+| | It is so when |
+|---|---|
+| `"Mum"` | This is a whole label, or what a text field holds. Large and small letters matter |
+| `not "Mum"` | It isn't |
+| `button "Answer"`, `not button "Answer"` | The same, but it has to be a button. Possible wherever a label stands |
+| `on`, `off` | The screen is lit, or isn't |
+| `rules` | The screen breaks none of the rules for every screen |
+| `"Answer" enabled`, `disabled`, `focused` | |
+| `"Answer" color = theme.accept`, or `!=`, or `#1a7f37` | `color` is what one sees first: the fill, or the text if there is none |
+| `background`, `text_color`, `border_color` | The same for only one part |
+| `"Answer" height >= 48`, or `=`, `!=`, `<=`, `>`, `<` | In pixels at 100 %, so 48 means 72 pixels on the A30 and 144 on a large screen |
+| `width`, `x`, `y`, `font_size`, `font_weight`, `radius`, `border_width`, `opacity` | The same. `opacity` goes to 255 |
+| `"Message" value = "On my way"`, or `font`, or `!=` | |
+
+Roles: `window`, `group`, `label`, `heading`, `button`, `switch`, `slider`, `text_field`, `list`, `list_item`, `image`, `alert`.
+
+**If several elements have the label:**
+- One that nothing lies on, and that can be seen, comes before the others.
+- A text inside a button of the same name means the button.
+- If all that are left are so, it passes, and if none is, it fails. If they differ, it fails too, lists them, and asks for the role.
+- `tap "Answer"` leaves it to the screen, which takes the one that can be tapped. `tap button "Answer"` looks for it first. A position in
+  `tap X,Y` is in pixels of the screen, as in the tree.
+
+**Texts** are in `"`. Inside, `\"` is a quote, `\\` a backslash, and there are `\n`, `\r`, `\t` and `\u{1f600}`. A text of one word needs no quotes, if it
+can't be taken for something else: `expect off` is the screen, `expect "off"` a text.
+
+**In a shell** the quotes are gone before `sim` sees them. So:
+```sh
+sim text from dad "Kad būsi mājās?"           # as usual
+sim expect '"off"'                            # the text, not the screen
+sim 'expect "Answer" height >= 48'            # a whole line in one word. Without quotes, > would write into a file
+```
+
+An error looks like this:
+```
+line 3: bttery is no command. Did you mean battery?
+  possible: call, text, other, battery, ...
+line 7: expect "Answre" -> FAILED: expected "Answre", but nothing is called that. The closest: "Answer", "Hang up"
+```
+
+## Playing one
+`Run::step(event) -> Turn { told, next }`. Show `told`, do `next`, and hand in what came of it. A single command of `sim` is a run with one line.
+
+| `next` | What to do | The event |
+|---|---|---|
+| `Quiet` | Wait until all is quiet | `Quiet` |
+| `World(command)` | Send it to `world.sock` | `World(reply)` |
+| `Screen(window, command)` | Send it to `screen.sock` or `controls.sock` | `Screen(reply)` |
+| `Log` | Show the log | `Logged` |
+| `End(result)` | Stop. An error names the command and the reason | |
+
+If a step can't be done at all, the event is `Trouble(why)`, and the run ends with that. The first event is `Begin`.
+
+- **Quiet** comes before the first command, after each one, and after each stop of the time.
+- **Time** goes from one thing that is due to the next. After 100,000 of them within one command the run fails, so it always comes to
+  an end.
+- **`tap` with a role** asks for the tree first, as `sim-api` knows only labels and positions. If the label is there twice, it is tapped
+  by its position, so it can't be scrolled to then.
+- **The scale** of the screen isn't in `sim_api::Tree` yet, so everything counts as 100 %. When it is, `scale_of` in `src/expect.rs`
+  is the only place to change.
+- **`wait`** looks at the screen first, and then after each stop. It works only with the clock that is moved by hand.
+- **Nothing after a failure is done.** That is the moment to keep the log, the tree and a picture.
+
+## Recording one
+Send `watch` to the world and to the phone's screen. The answer of the world goes into `Recorder::new`, and each report into `world` or
+`screen`. All give lines to write, and `finish` the last ones.
+
+- **Not the controls:** what is clicked there comes from the world.
+- It begins with the battery, the network, the clock and what is missing or broken. Calls that were going on can't be
+  brought back. A comment says so.
+- **With the real clock** the time between two things becomes a line, such as `time +1s300ms`. A screen doesn't know the time of the world.
+  So ask the world for its `situation` at each report of the screen, and hand in its `at`. Otherwise a tap is as early as what
+  came before it.
+- Keys that come one after the other become one `type`. The time between them is lost.
+
+## Tests
+`cargo test -p scenario`. `tests/common` has the real `world` and a tiny phone, so scenarios are really played there,
+the one from the roadmap too. The fuzz target throws in texts, commands, screens, replies and reports. It asserts
+that print and read agree, that a run ends and does its commands in order, and that a recording lasts as long as what
+was recorded.

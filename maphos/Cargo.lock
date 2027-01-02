@@ -75,6 +75,7 @@ version = "0.0.0"
 dependencies = [
  "device-api",
  "libfuzzer-sys",
+ "scenario",
  "serde_json",
  "wire",
  "world",
@@ -173,6 +174,17 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "scenario"
+version = "0.0.0"
+dependencies = [
+ "device-api",
+ "scenario",
+ "sim-api",
+ "wire",
+ "world",
+]
 
 [[package]]
 name = "serde"
