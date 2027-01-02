@@ -751,8 +751,8 @@ With the user, on the images with suspend:
   [the master plan](../roadmap/masterplan.md#what-we-measured).
 - Licence changed by the user's decision: GPL-3.0-only for our own code. `kernel/` stays GPL-2.0-only.
 
-### Writing to `userdata` on Linux 7.4, laptop only so far
-**Nothing of this has run on the phone yet.** No partition was read or written there.
+### Writing to `userdata` on Linux 7.4, on the laptop
+**Nothing of this part ran on the phone.** What came after is in the next section.
 
 - New: four patches (0091 to 0094), `kernel/parts/userdata.dtsi` and two test variants of it,
   `storage` and a `reboot` that stops it first, and ext4 in the kernel. What is refused and why is in
@@ -797,4 +797,27 @@ With the user, on the images with suspend:
   believed there was none, and then wouldn't flush it. Every longer write now tells the chip its length
   first. When writes are only logged, a refused one isn't tried again. `storage` commands wait for each
   other, and `reboot` also writes out an SD card.
-- Not tried: the real chip, speed, wear and everything else on the phone.
+
+### Writing to `userdata`, on the phone
+2027-01-02. The user approved wiping `userdata`; nothing else on the chip was written but `recovery`, by fastboot.
+
+- **Nothing outside `userdata` changed.** All other partitions, the first 34 and the last 1024 sectors were read
+  twice before the first write and twice after the last test. Only `recovery` differs, where our images go. Not even
+  `expdb` changed. The preloaders can't be read through our kernel: they were as in the backup before the
+  first write, and **still have to be read again with mtkclient**, with the user there.
+- **First only logged:** the image with `userdata-log` showed the writes it would let through and sent none.
+- **Refused, as intended:** eight raw writes to `cache`, `expdb`, the sectors right before and after `userdata`,
+  across both of its edges, and one without its length. Tried on the logging image and on the one that writes.
+- **First writes:** one sector each in the middle, at the start and at the end. Only that sector changed.
+- **The whole partition** written with a pattern and read back: no error and no wrong byte. 6.6 MB/s to write, 11.9 MB/s to
+  read, each with the time for making or checking the pattern. The processor stayed near 40 °C.
+- **Restarts while four programs wrote:** 20 clean ones and 10 by the watchdog, then 4 and 3 more after 15 seconds of
+  sleep in mid-write. What was synced was there every time. After each watchdog restart the journal
+  was recovered by itself.
+- **Everything at once:** four busy cores, six files of 150 MB and 156 MB over USB in 4 minutes, all correct. 57 °C at most.
+- The wear values were the same after writing everything once.
+- The phone now runs the finished image, with `userdata` formatted and empty. Formatting took 23 seconds
+  and is needed only once.
+- Mistake: a hash run was started at 3.72 V, and the battery fell to 3.68 V, below our limit of 3.7 V. `hash_storage.py`
+  now looks at the battery first.
+- Not tried: sleep by itself without a cable, `poweroff`, a real power cut, and `reboot` with an SD card in.

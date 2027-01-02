@@ -785,11 +785,12 @@ partitions comes first, at sector 30534656, and its header is in the very last s
 they are next to each other. Both copies were intact and said the same on 2027-01-02.
 
 The chip is a Samsung `R821MB`, eMMC 5.0. On that day it reported the lowest level of wear (`life_time`
-0x01 twice, `pre_eol_info` 0x01) and no write protection in its CSD.
+0x01 twice, `pre_eol_info` 0x01), no write protection in its CSD or EXT_CSD, the write cache off and reliable
+writes available. After writing all of `userdata` once, the wear values were the same.
 
 ## Files that stay
-**Not tried on the phone yet**, only in an emulator with a made-up storage chip. An image needs
-`userdata` in its list of parts ([build.md](build.md#4-the-kernel)).
+Works on the phone since 2027-01-02. An image needs `userdata` in its list of parts
+([build.md](build.md#4-the-kernel)).
 
 `userdata` holds an ext4 file system at `/data`. `/root`, where the shell starts, is
 `/data/home`. The system itself still runs from RAM, and nothing else there stays.
@@ -809,7 +810,8 @@ The chip is a Samsung `R821MB`, eMMC 5.0. On that day it reported the lowest lev
   program wrote in the last seconds is lost, unless it called `sync`.
 - ext4 notices damage to its own lists, but **not to the contents of files**. This flash has
   damaged data before ([below](#known-fault-damaged-data-on-flash)), so keep a second copy of
-  what matters.
+  what matters. A pattern over all of `userdata` came back without a wrong byte on 2027-01-02, so no bad
+  spot was found there.
 
 ### What keeps the rest of the chip safe
 The chip also holds data that can't be replaced. So our kernel has a list of what may be sent to
