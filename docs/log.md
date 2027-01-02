@@ -778,3 +778,14 @@ With the user, on the images with suspend:
   - `watch` tells of each command that was carried out, for `sim record`. For a screen there are only the messages so far.
   - Texts from one person keep their order.
   - Each fix was taken out again once, and a test failed each time.
+
+### maphOS: the phone service
+- New in `maphos/modules/`: `phone`, and `phone-world` with everything that needs the phone and the made-up world together. Calls, texts,
+  missing devices, faults, restarts, and turning off at 0 % work by command. No screen yet. Only on the laptop.
+- What the phone does when something fails is in [its README](../maphos/modules/phone/README.md#when-something-goes-wrong).
+- 17 tests start the real programs and take about a second together. They never sleep, and each has its own folder.
+- Fuzzed for a minute or less each: both cores together 63,000 runs, and the phone with a device layer that talks nonsense 135,000. Nothing
+  found in these. Before that, it found that `Order` of `device-api` didn't allow an alarm that was on its way while another one rang.
+- 25 faults put into `phone` on purpose. 23 were caught by the two together and one by the nonsense alone. The last, keeping a call that isn't in
+  the whole state any more, can't happen with this world, and has a test of its own. At first one more was missed, that the phone
+  tries only once to hang up: the fuzz target now checks that, and makes what the user wants next go wrong more often.
