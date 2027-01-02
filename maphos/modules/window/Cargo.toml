@@ -1,0 +1,34 @@
+[package]
+name = "window"
+description = "A picture out, mouse and keys in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The window itself, `window::Desktop`
+std = ["dep:winit", "dep:softbuffer"]
+# The fuzz target, `fuzz(data)`
+fuzz = ["dep:wire"]
+
+[dependencies]
+ui.workspace = true
+winit = { workspace = true, optional = true }
+softbuffer = { workspace = true, optional = true }
+# Bytes to choices, for fuzzing
+wire = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Itself, so that its tests have everything turned on
+window = { path = ".", features = ["std", "fuzz"] }
+wire.workspace = true
+
+[[test]]
+name = "no_display"
+# winit wants the main thread, which the test harness doesn't give.
+harness = false
+
+[lints]
+workspace = true

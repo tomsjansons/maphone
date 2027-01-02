@@ -23,6 +23,12 @@ cosmic-text = { version = "0.19", default-features = false, features = ["no_std"
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 libm = "0.2"
 
+# A window on the laptop, for `window`. Without winit's nicer title bar, which needs more crates, and without drawing on a
+# bare console.
+# Licences: modules/window/README.md
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+
 # Our own modules. Whoever needs a shell turns on `std`.
 device-api = { path = "modules/device-api" }
 phone = { path = "modules/phone", default-features = false }
@@ -32,6 +38,7 @@ sim-api = { path = "modules/sim-api" }
 screen-program = { path = "modules/screen-program", default-features = false }
 test-screen = { path = "modules/test-screen", default-features = false }
 ui = { path = "modules/ui" }
+window = { path = "modules/window" }
 wire = { path = "modules/wire" }
 world = { path = "modules/world", default-features = false }
 
@@ -54,6 +61,8 @@ overflow-checks = true
 
 # What turns text and shapes into pixels is ten times slower without this.
 [profile.dev.package.ui]
+opt-level = 2
+[profile.dev.package.window]
 opt-level = 2
 [profile.dev.package.tiny-skia]
 opt-level = 2

@@ -22,7 +22,7 @@ handle and who does.
 | `phone` | Calls, texts, devices | Sockets, data folder |
 | `phone-world` | `phone` against `world`, only for tests | None. Tests with both programs |
 | `ui` | Tree, layout, themes, finding, list of things to draw, drawing into pixels | None |
-| `window` | | winit and softbuffer: a picture out, mouse and keys in |
+| `window` | Where the picture lies in the window, and the mouse as a finger | winit and softbuffer: a picture out, mouse and keys in |
 | `screen-program` | What all programs with a screen share: an app, its screen, and the commands of `sim` for it | Sockets, pictures in files |
 | `test-screen` | Phone state to a tree, taps to requests | Only who it is. The rest is in `screen-program` |
 | `screen-world` | | None. Tests with the programs `world`, `phone` and `test-screen` |

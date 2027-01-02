@@ -71,6 +71,11 @@ pub const TARGETS: &[Target] = &[
         run: test_screen::fuzz,
         short_runs: 150,
     },
+    Target {
+        name: "window",
+        run: window::fuzz,
+        short_runs: 5_000,
+    },
 ];
 
 /// The engine for the examples has no cores in it.

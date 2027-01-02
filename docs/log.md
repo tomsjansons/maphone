@@ -854,3 +854,10 @@ With the user, on the images with suspend:
 - **Different from the design:** `sim record` counts for quiet, or a tap and a call could be written down in the wrong order.
 - The 11 tests with the real programs take 1 to 2 seconds together, all scenarios included. They ran 24 times with others going on, and never failed.
 - Tried from the laptop: two phones at once, mum calls, tree, tap, picture, and recording. A command takes about a quarter of a second.
+
+### maphOS: a window
+- New in `maphos/modules/`: `window`, a thin shell around winit and softbuffer for `test-screen` and `controls`. Only on the laptop.
+- Its example ran from inside the container on niri, with Wayland and through Xwayland: it opened, was woken by another thread once a
+  second, drew only then, and closed itself. A picture of the X11 window, with a 1080x2400 phone shrunk, looked right.
+- Not tried: a real mouse and keyboard, as that needs a person, and a display with more than 100 %.
+- niri saved no picture of the window when asked to, for an unknown reason. So the Wayland one wasn't looked at.
