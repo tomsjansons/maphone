@@ -1,19 +1,15 @@
-//! Writes down what is done in an instance.
+//! Writes down what is done in an instance. What is written when is decided by `scenario`.
 //!
 //! It is connected to the world and the screen like any other program, and counts. So each command of `sim` waits until it is
 //! written down, and two things never change their order.
 use super::live::{Live, RECORD};
 use super::{absolute, outside, process, unwritable};
 use device_api::Millis;
-use scenario::{Program, Recorder};
-use sim_api::{
-    ClockMode, ScreenCommand, ScreenDone, ScreenProtocol, Situation, WorldCommand, WorldDone,
-    WorldProtocol, WorldReport,
-};
+use scenario::{Heard, Program, Recording, ToDo};
+use sim_api::{ScreenCommand, ScreenProtocol, WorldCommand, WorldProtocol};
 use std::path::{Path, PathBuf};
 use std::string::{String, ToString};
 use std::time::{Duration, Instant};
-use std::vec::Vec;
 use std::{format, fs, io, println};
 use wire::shell::{Event, Hub, Instance, Port, What};
 use wire::{Message, MessageOf};
@@ -26,205 +22,163 @@ enum Any {
     Screen(MessageOf<ScreenProtocol>),
 }
 
-struct Recording {
-    path: PathBuf,
-    lines: Vec<String>,
-    /// There once the world has said how it is.
-    recorder: Option<Recorder>,
-    /// What the laptop's clock was when the world's was 0. Only if the one follows the other.
-    began: Option<Instant>,
-    screen: Connection,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Connection {
-    NotYet,
-    There,
-    Lost,
-}
-
-pub fn record(live: Live, file: &str) -> Result<(), String> {
+pub fn record(mut live: Live, file: &str) -> Result<(), String> {
     live.all_alive()?;
-    let instance = live.instance.clone();
-    if process::read_recorder(&instance)?.is_some() {
-        let stop = live.how("record --stop");
-        return Err(format!(
-            "somebody records here already. End that with {stop}"
-        ));
-    }
-    let path = absolute(file);
-    // An old one is never replaced: it may be a test that somebody wants to keep.
-    let made = fs::File::options().write(true).create_new(true).open(&path);
-    made.map_err(|why| match why.kind() {
-        io::ErrorKind::AlreadyExists => {
-            format!("{} is there already. Take another name", outside(&path))
+    for program in [Program::World, Program::Screen] {
+        if !live.runs(program) {
+            let word = program.word();
+            let again = live.how(&format!("restart {word}"));
+            return Err(format!(
+                "without the {word} nothing can be recorded. Start it again with {again}"
+            ));
         }
-        _ => unwritable(&path, &why.to_string()),
-    })?;
-    let result = go_on(&live, &instance, &path);
-    if result.is_err() {
-        let _ = process::write_recorder(&instance, None);
+    }
+    if process::read_recorder(&live.instance).is_some() {
+        return Err(already(&live));
+    }
+    let mut file = RecordingFile::new(absolute(file))?;
+    let result = go_on(&mut live, &mut file);
+    if result.is_err() && process::read_recorder(&live.instance) == process::me().ok() {
+        let _ = process::write_recorder(&live.instance, None);
     }
     result
 }
 
-fn go_on(live: &Live, instance: &Instance, path: &Path) -> Result<(), String> {
+fn already(live: &Live) -> String {
+    let stop = live.how("record --stop");
+    format!("somebody records here already. End that with {stop}")
+}
+
+fn go_on(live: &mut Live, file: &mut RecordingFile) -> Result<(), String> {
     let socket = |name: &str, why: io::Error| format!("{name}.sock: {why}");
+    let instance = live.instance.clone();
     let mut hub = Hub::new(RECORD);
     // Only for the question how far this is.
     hub.listen::<WorldProtocol>(&instance.socket(RECORD), Any::World)
-        .map_err(|why| socket(RECORD, why))?;
+        .map_err(|why| match why.kind() {
+            // Another one is just beginning. Nobody else listens there.
+            io::ErrorKind::AddrInUse => already(live),
+            _ => socket(RECORD, why),
+        })?;
     let world = hub
         .connect::<WorldProtocol>("world", &instance.socket("world"), Any::World)
         .map_err(|why| socket("world", why))?;
     let screen = hub
         .connect::<ScreenProtocol>("screen", &instance.socket("screen"), Any::Screen)
         .map_err(|why| socket("screen", why))?;
-    let mut recording = Recording {
-        path: path.into(),
-        lines: Vec::new(),
-        recorder: None,
-        began: None,
-        screen: Connection::NotYet,
-    };
     let me = process::me().map_err(|why| why.to_string())?;
-    let (start, mut ready) = (Instant::now(), false);
+    let start = Instant::now();
+    let now = || Millis(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
+    let mut recording = Recording::new();
+    let mut told = false;
     loop {
         if let Some(event) = hub.next(Some(LOOK)) {
-            recording.take(&mut hub, world, screen, event)?;
+            let (link, from_world) = (event.link, world.is(&event));
+            let todo = match heard(event, world, screen) {
+                Some(heard) => recording.step(now(), heard)?,
+                None => None,
+            };
+            match todo {
+                Some(ToDo::Watch) if from_world => hub
+                    .request(world, link, WorldCommand::Watch)
+                    .map(|_| ())
+                    .map_err(|why| format!("can't watch: {why:?}"))?,
+                Some(ToDo::Watch) => hub
+                    .request(screen, link, ScreenCommand::Watch)
+                    .map(|_| ())
+                    .map_err(|why| format!("can't watch: {why:?}"))?,
+                Some(ToDo::Write) if told => file.write(&recording.text(None))?,
+                Some(ToDo::Write) | None => {}
+            }
         }
-        if !ready && recording.recorder.is_some() && recording.screen == Connection::There {
-            ready = true;
-            process::write_recorder(instance, Some(&me))?;
+        if !told && recording.is_ready() {
+            told = true;
+            live.alone(|live| {
+                live.has_list()?;
+                process::write_recorder(&live.instance, Some(&me))
+            })?;
+            file.write(&recording.text(None))?;
             let stop = live.how("record --stop");
             println!(
                 "recording into {}. End it with Ctrl-C or {stop}",
-                outside(path)
+                outside(&file.path)
             );
-        } else if !ready && start.elapsed() > Duration::from_secs(5) {
+        } else if !told && start.elapsed() > Duration::from_secs(5) {
             return Err("the world or the screen doesn't answer. Both have to run".into());
         }
         // Whoever wants it to end takes the file away.
-        if ready && process::read_recorder(instance)? != Some(me) {
-            let at = recording.now();
-            recording.write(at)?;
-            println!("{} is finished", outside(path));
+        if told && process::read_recorder(&instance) != Some(me) {
+            file.write(&recording.text(Some(now())))?;
+            println!("{} is finished", outside(&file.path));
             return Ok(());
         }
     }
 }
 
-impl Recording {
-    fn take(
-        &mut self,
-        hub: &mut Hub<Any>,
-        world: Port<WorldProtocol>,
-        screen: Port<ScreenProtocol>,
-        event: Event<Any>,
-    ) -> Result<(), String> {
-        let from_world = world.is(&event);
-        // Somebody who only asks how far this is.
-        if !from_world && !screen.is(&event) {
-            return Ok(());
+/// `None` if it says nothing about what is done here, such as somebody who only asks how far this is.
+fn heard(
+    event: Event<Any>,
+    world: Port<WorldProtocol>,
+    screen: Port<ScreenProtocol>,
+) -> Option<Heard> {
+    let (from_world, from_screen) = (world.is(&event), screen.is(&event));
+    match event.what {
+        What::Opened { .. } if from_world => Some(Heard::WorldOpened),
+        What::Opened { .. } if from_screen => Some(Heard::ScreenOpened),
+        What::Closed if from_world => Some(Heard::WorldClosed),
+        What::Closed if from_screen => Some(Heard::ScreenClosed),
+        What::Message(Any::World(message)) if from_world => match message {
+            Message::Answer { body, .. } => Some(Heard::WorldAnswered(body)),
+            Message::Report { body } => Some(Heard::WorldReported(body)),
+            Message::Request { .. } => None,
+        },
+        What::Message(Any::Screen(message)) if from_screen => match message {
+            Message::Answer { body, .. } => Some(Heard::ScreenAnswered(body)),
+            Message::Report { body } => Some(Heard::ScreenReported(body)),
+            Message::Request { .. } => None,
+        },
+        _ => None,
+    }
+}
+
+/// Isn't there until there is something to write, and is whole at any moment from then on. So Ctrl-C does no harm, and a recording
+/// that can't start leaves nothing.
+struct RecordingFile {
+    path: PathBuf,
+    made: bool,
+}
+
+impl RecordingFile {
+    /// An old one is never replaced: it may be a test that somebody wants to keep.
+    fn new(path: PathBuf) -> Result<Self, String> {
+        if fs::symlink_metadata(&path).is_ok() {
+            return Err(there_already(&path));
         }
-        let at = self.now();
-        let lines = match (event.what, &mut self.recorder) {
-            (What::Opened { .. }, _) => {
-                let asked = if from_world {
-                    hub.request(world, event.link, WorldCommand::Watch)
-                } else {
-                    hub.request(screen, event.link, ScreenCommand::Watch)
-                };
-                asked.map_err(|why| format!("can't watch: {why:?}"))?;
-                return Ok(());
-            }
-            (What::Closed, Some(recorder)) if from_world => recorder.gone(Program::World),
-            (What::Closed, Some(recorder)) => {
-                self.screen = Connection::Lost;
-                recorder.gone(Program::Screen)
-            }
-            (What::Message(Any::World(Message::Answer { body, .. })), recorder) => {
-                let Ok(WorldDone::Situation(now)) = body else {
-                    return Err("the world doesn't let itself be watched".into());
-                };
-                let lines = match recorder {
-                    Some(recorder) => recorder.world_back(&now),
-                    None => {
-                        let (new, lines) = Recorder::new(&now);
-                        *recorder = Some(new);
-                        lines
-                    }
-                };
-                self.began = began(&now);
-                lines
-            }
-            (What::Message(Any::Screen(Message::Answer { body, .. })), recorder) => {
-                if body != Ok(ScreenDone::Watching) {
-                    return Err("the screen doesn't let itself be watched".into());
-                }
-                let before = core::mem::replace(&mut self.screen, Connection::There);
-                match recorder {
-                    Some(recorder) if before == Connection::Lost => recorder.screen_back(),
-                    _ => return Ok(()),
-                }
-            }
-            (What::Message(Any::World(Message::Report { body })), Some(recorder)) => {
-                // Somebody may have skipped time. And then whoever taps next must not be before that.
-                if at.is_some_and(|at| at < time_of(&body)) {
-                    self.began = before(time_of(&body));
-                }
-                recorder.world(&body)
-            }
-            (What::Message(Any::Screen(Message::Report { body })), Some(recorder)) => {
-                recorder.screen(&body, at)
-            }
-            _ => return Ok(()),
+        process::can_write(&path).map_err(|why| unwritable(&path, &why.to_string()))?;
+        Ok(Self { path, made: false })
+    }
+
+    fn write(&mut self, text: &str) -> Result<(), String> {
+        let written = if self.made {
+            process::replace(&self.path, text.as_bytes())
+        } else {
+            process::create(&self.path, text.as_bytes())
         };
-        self.lines.extend(lines);
-        self.write(None)
-    }
-
-    /// The time of the world, if it follows the laptop's clock.
-    fn now(&self) -> Option<Millis> {
-        let passed = self.began?.elapsed().as_millis();
-        Some(Millis(u64::try_from(passed).unwrap_or(u64::MAX)))
-    }
-
-    /// The whole file anew each time, with what is still open. So it is good at any moment, and Ctrl-C does no harm.
-    fn write(&self, at: Option<Millis>) -> Result<(), String> {
-        let open = self.recorder.clone().map(|recorder| recorder.finish(at));
-        let lines = self.lines.iter().cloned().chain(open.into_iter().flatten());
-        let text: String = lines.map(|line| line + "\n").collect();
-        fs::write(&self.path, text).map_err(|why| unwritable(&self.path, &why.to_string()))
+        written.map_err(|why| match why.kind() {
+            io::ErrorKind::AlreadyExists => there_already(&self.path),
+            _ => unwritable(&self.path, &why.to_string()),
+        })?;
+        self.made = true;
+        Ok(())
     }
 }
 
-fn began(now: &Situation) -> Option<Instant> {
-    match now.mode {
-        ClockMode::Real => before(now.at),
-        ClockMode::Manual => None,
-    }
-}
-
-/// So long ago.
-fn before(at: Millis) -> Option<Instant> {
-    Instant::now().checked_sub(Duration::from_millis(at.0))
-}
-
-/// What time it is in the world after this.
-fn time_of(report: &WorldReport) -> Millis {
-    match report {
-        WorldReport::Did {
-            done: WorldDone::Time { at, .. },
-            ..
-        }
-        | WorldReport::Did { at, .. } => *at,
-        WorldReport::Situation(now) => now.at,
-    }
+fn there_already(path: &Path) -> String {
+    format!("{} is there already. Take another name", outside(path))
 }
 
 pub fn stop(live: &mut Live) -> Result<(), String> {
-    if process::read_recorder(&live.instance)?.is_none() {
+    if process::read_recorder(&live.instance).is_none() {
         return Err("nobody records here".into());
     }
     end(&live.instance)?;
@@ -234,7 +188,7 @@ pub fn stop(live: &mut Live) -> Result<(), String> {
 
 /// Lets whoever records here finish, and waits for that.
 pub fn end(instance: &Instance) -> Result<(), String> {
-    let Some(recorder) = process::read_recorder(instance)? else {
+    let Some(recorder) = process::read_recorder(instance) else {
         return Ok(());
     };
     process::write_recorder(instance, None)?;

@@ -1,0 +1,14 @@
+# You call Anna, and at that moment mum's call comes in and the modem forgets yours. The phone says so, and mum can be answered.
+fault call-start ignored
+tap "Call Anna"
+call from mum
+expect "Ringing here"
+expect not "Anna"
+time +20s
+expect "Calling didn't work: the device didn't answer"
+expect rules
+tap "Answer"
+expect "Active"
+tap "Hang up"
+expect "Mum"
+expect "Hung up here"

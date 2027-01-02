@@ -1,7 +1,8 @@
 //! What can be told without starting anything.
 use scenario::{GUIDE, Program};
 use sim::{
-    List, Options, Process, Request, Stat, has_noticed, help, last_lines, log, read, unique_names,
+    List, Options, Process, Request, Stat, can_be_seen, has_noticed, help, last_lines, log, read,
+    unique_names,
 };
 use wire::{Counts, LinkCounts};
 
@@ -122,7 +123,7 @@ fn what_the_kernel_says_of_a_process() {
 
 #[test]
 fn who_has_noticed_that_a_program_is_gone() {
-    let counts = |program: &str, with: &[&str]| Counts {
+    let some = |program: &str, with: &[&str]| Counts {
         program: program.into(),
         links: with
             .iter()
@@ -135,6 +136,7 @@ fn who_has_noticed_that_a_program_is_gone() {
             .collect(),
         missing: vec![],
     };
+    let counts = |program: &str, with: &[&str]| Some(some(program, with));
     // The phone calls the world `device`, and the screen is called by its own name.
     let phone = || counts("phone", &["device", "test-screen"]);
     assert!(!has_noticed(Program::World, &[phone()]));
@@ -145,6 +147,8 @@ fn who_has_noticed_that_a_program_is_gone() {
         &[counts("phone", &["test-screen"])]
     ));
     assert!(has_noticed(Program::World, &[]));
+    // Who runs and doesn't say may still believe that it is there.
+    assert!(!has_noticed(Program::Phone, &[phone(), None]));
 }
 
 #[test]
@@ -179,6 +183,28 @@ fn logs_become_one() {
     assert_eq!(last_lines("a\nb\nc\n", 2), "\n  b\n  c");
     assert_eq!(last_lines("", 2), "");
     assert!(last_lines(&"x".repeat(500), 1).ends_with("x ..."));
+}
+
+#[test]
+fn what_can_be_seen_in_the_container() {
+    for path in [
+        "/maphone/maphos/scenarios/a.scenario",
+        "/maphone/build/maphos/a",
+        "/maphone/x/../maphos/./a",
+    ] {
+        assert!(can_be_seen(path), "{path}");
+    }
+    for path in [
+        "/maphone/a.scenario",
+        "/maphone/maphos/../a.scenario",
+        "/maphone/build/a",
+        "/maphone/maphosa/b",
+        "/tmp/maphone/maphos/a",
+        "/../a",
+        "",
+    ] {
+        assert!(!can_be_seen(path), "{path}");
+    }
 }
 
 #[test]

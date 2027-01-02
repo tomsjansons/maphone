@@ -6,7 +6,7 @@ mod play;
 mod process;
 mod record;
 
-use crate::{Request, help, read};
+use crate::{Request, can_be_seen, help, read};
 use live::Live;
 use scenario::{Line, Program};
 use std::path::{Path, PathBuf};
@@ -57,6 +57,10 @@ pub fn main() -> ExitCode {
             }
             Ok(())
         }),
+        Request::Stop if !folder.exists() => {
+            println!("nothing was running");
+            Ok(())
+        }
         Request::Stop => Live::open(folder).and_then(|mut live| live.stop()),
         Request::Reset => Live::open(folder).and_then(|mut live| live.reset()),
         Request::Record(file) => Live::started(folder).and_then(|live| record::record(live, &file)),
@@ -110,6 +114,17 @@ fn outside(path: &Path) -> String {
     }
     .display()
     .to_string()
+}
+
+/// What to say when a file can't be read. In the container most of them can't be seen, and "No such file" alone would be wrong.
+fn unreadable(path: &Path, why: &str) -> String {
+    let hint = match env::var("MAPHOS_ROOT") {
+        Ok(root) if !can_be_seen(&path.to_string_lossy()) => {
+            format!(". Only files in {root}/maphos/ and {root}/build/maphos/ can be seen from here")
+        }
+        _ => String::new(),
+    };
+    format!("can't read {}: {why}{hint}", outside(path))
 }
 
 /// What to say when a file can't be written. In the container most of them can't.

@@ -24,5 +24,5 @@ mod words;
 pub use fuzzing::fuzz;
 pub use log::{last_lines, log};
 pub use programs::{List, Process, Stat, has_noticed, name, running, sockets};
-pub use show::{json_or_text, unique_names};
+pub use show::{can_be_seen, json_or_text, unique_names};
 pub use words::{Options, Request, help, read};

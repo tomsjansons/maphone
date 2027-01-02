@@ -44,11 +44,16 @@ maphos/sim help                                  # everything that can be said
   shows both.
 - **Time:** without a window it moves only by command. `start --headless --clock real` follows the laptop.
 - **Every command** fails if it isn't quiet after 5 seconds, and `start` after 20.
-- **`reset`** deletes `data/` and nothing else. If the phone runs it is started again, and the world goes on.
+- **`reset`** deletes `data/` and nothing else. If the phone runs it is started again, and the world goes on. It works on a stopped one too.
+- **Two commands at once** are fine. Those that start or end programs wait for each other, for 20 seconds at most.
+- **A list that can't be read,** such as one from an older version, doesn't stop `start`. If programs still run, `start` and `stop` find them by
+  their command line. All other commands say that it is broken.
+- **If the disk is full** a program that was just started is ended again, as nobody may run who isn't on the list.
 - **Files:** a name alone is a file where you are. In the container only `build/maphos/` can be written. Both the names there and those of the
   laptop are understood, and the answer has that of the laptop.
 
 ## Playing
+- Only files in `maphos/` and `build/maphos/` can be played, as the container sees no others. The error says so.
 - Each file gets a new phone in `/tmp`, without a window, the size of the A30.
 - **What fails leaves a folder**, `build/maphos/play/<name of the file>/`, with `log.txt`, `tree.txt`, `tree.json` (with the looks) and
   `screen.png`, all from that moment. It is deleted when the same scenario is played again. A program that is gone can't give its part.
@@ -58,7 +63,8 @@ maphos/sim help                                  # everything that can be said
 - **Whoever records counts for quiet**, like the controls. It is a program with a socket of its own, `record.sock`, and each command of
   `sim` ends only after it was written down. Without that, a tap and a call that come right after each other could be written in the
   wrong order, as they come from two programs.
-- **The file is whole at any moment.** So Ctrl-C is fine. Without a terminal use `record --stop`. `stop` ends it too.
+- **The file is whole at any moment,** as each time a new one takes the place of the old one. So Ctrl-C is fine. Without a terminal use
+  `record --stop`. `stop` ends it too. If a recording can't start, there is no file.
 - It goes on when a program is killed and started again, and writes that down.
 - A call that was going on before can't be brought back, and where the screen was isn't in it. So begin right after `start`.
 - **Clicks in the controls** are written down as the commands they cause, such as `call from Anna`. Time that was skipped there becomes
@@ -77,9 +83,12 @@ maphos/sim help                                  # everything that can be said
 - `--headless` starts the controls too, without a window. So scenarios can tap there.
 
 ## Tests
-`cargo test -p sim`, about 2 seconds.
+`cargo test -p sim`, 3 to 7 seconds. Time is made up in all but two, which record with the real clock. One of them lets 20 ms pass.
 
 - `tests/core.rs`: what needs no program.
 - `tests/program.rs`: the command itself: wrong words, a program that died, two at once, what is kept of a failure, and that a recording gives
   the same screen again, also one of taps in both the phone and the controls. It also plays everything in [maphos/scenarios](../../scenarios).
+  In `tests/program/`: several commands at once, what is left when something went wrong, and a stand-in for a program that is slow to
+  notice or to write down, as the real ones are too quick to show whether `sim` waits for them.
+- `tests/laptop.rs`: `maphos/sim` itself, with a small script in place of Podman. Not tested: windows, and what only the real one does.
 - `tests/fuzzing.rs`: random words and logs. Longer: `maphos/check fuzz sim`.

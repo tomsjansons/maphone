@@ -21,9 +21,10 @@ use wire::chance::Bytes;
 /// - any run comes to an end, with any replies, and does its commands in their order
 /// - any screen can be judged, and a thing is never so and not so
 /// - any recording can be read, and lasts as long as what was recorded
+/// - whatever is heard while programs come and go, nothing is asked of one that is gone when it is played
 pub fn fuzz(data: &[u8]) {
     let mut bytes = Bytes::new(data);
-    match bytes.below(6) {
+    match bytes.below(7) {
         0 => text(&String::from_utf8_lossy(bytes.take(usize::MAX))),
         1 => {
             let mut all = String::new();
@@ -46,7 +47,8 @@ pub fn fuzz(data: &[u8]) {
                 judge(&mut bytes);
             }
         }
-        _ => record(&mut bytes),
+        5 => record(&mut bytes),
+        _ => come_and_go(&mut bytes),
     }
 }
 
@@ -830,4 +832,107 @@ fn record(bytes: &mut Bytes<'_>) {
         }
     }
     assert_eq!((time, again, others), (at, typed, expected));
+}
+
+/// The programs come and go, and the recorder hears of it. Often it also hears what nobody could have said at that moment.
+fn come_and_go(bytes: &mut Bytes<'_>) {
+    let mut recording = Recording::new();
+    let mut now = situation(bytes);
+    now.phones = 0;
+    let real = now.mode == sim_api::ClockMode::Real;
+    let (mut laptop, mut world, mut screen) = (Millis(0), false, false);
+    while !bytes.is_empty() {
+        let past = Millis(bytes.byte().into());
+        laptop = laptop.plus(past);
+        if real {
+            now.at = now.at.plus(past);
+        }
+        let heard = match bytes.below(12) {
+            0 => Heard::WorldOpened,
+            1 => Heard::ScreenOpened,
+            2 | 3 => {
+                // A world that is new begins anew.
+                if !world {
+                    now.at = Millis(bytes.byte().into());
+                    now.phones = 0;
+                }
+                world = true;
+                Heard::WorldAnswered(Ok(WorldDone::Situation(now.clone())))
+            }
+            4 | 5 => {
+                screen = true;
+                Heard::ScreenAnswered(Ok(ScreenDone::Watching))
+            }
+            6 => {
+                world = false;
+                Heard::WorldClosed
+            }
+            7 => {
+                screen = false;
+                Heard::ScreenClosed
+            }
+            8 => {
+                now.phones = bytes.below(2).into();
+                Heard::WorldReported(WorldReport::Situation(now.clone()))
+            }
+            9 => {
+                let came = now.at;
+                now.at = now.at.plus(Millis(bytes.byte().into()));
+                Heard::WorldReported(WorldReport::Did {
+                    at: came,
+                    command: WorldCommand::TimeTo { at: now.at },
+                    done: WorldDone::Time {
+                        at: now.at,
+                        target: now.at,
+                        clock: now.clock,
+                    },
+                })
+            }
+            10 => Heard::ScreenReported(ScreenReport::Pressed(some_key(bytes))),
+            _ => Heard::ScreenReported(ScreenReport::Typed {
+                text: some_text(bytes),
+            }),
+        };
+        let was_ready = recording.is_ready();
+        let asks = matches!(heard, Heard::WorldOpened | Heard::ScreenOpened);
+        let todo = recording.step(laptop, heard);
+        let todo = todo.expect("nobody has refused");
+        assert_eq!(todo == Some(ToDo::Watch), asks);
+        assert!(todo != Some(ToDo::Write) || recording.is_ready());
+        assert!(recording.is_ready() || !was_ready);
+        assert_eq!(recording.is_ready(), was_ready || world && screen);
+        // It could end at any moment.
+        let end = bytes.yes().then_some(laptop);
+        can_be_played(&recording.text(end), world, screen);
+    }
+}
+
+/// Nothing is said to a program that is gone, none is killed twice, and at the end the same ones run.
+fn can_be_played(text: &str, world: bool, screen: bool) {
+    let lines = read(text).expect("a recording can be read");
+    let heard_of_world = !lines.is_empty();
+    let (mut world_runs, mut phone_runs, mut screen_runs) = (true, true, true);
+    for line in &lines {
+        let command = &line.command;
+        match command {
+            Command::Program(deed, program) => {
+                let runs = match program {
+                    Program::World => &mut world_runs,
+                    Program::Phone => &mut phone_runs,
+                    Program::Screen => &mut screen_runs,
+                    Program::Controls => panic!("nobody has told of the controls: {text}"),
+                };
+                assert_eq!(*runs, *deed == Deed::Kill, "{command} in {text}");
+                *runs = *deed == Deed::Restart;
+            }
+            Command::World(_) => assert!(world_runs, "{command} in {text}"),
+            Command::Screen(..) => assert!(screen_runs, "{command} in {text}"),
+            _ => panic!("nobody has done {command}: {text}"),
+        }
+    }
+    if heard_of_world {
+        assert_eq!(world_runs, world, "{text}");
+        // One that has come before the world was heard of isn't missed if it goes.
+        assert!(screen_runs || !screen, "{text}");
+    }
 }

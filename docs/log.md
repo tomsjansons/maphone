@@ -882,3 +882,14 @@ With the user, on the images with suspend:
 - A tap on a screen that is off or has no connection says so, and so does the power button without a connection. A tree that is too long for a line says what to ask for
   instead. What the phone can't read is shown, and can be asked again.
 - Each fix was taken out again once, and a test failed each time.
+
+### maphOS: findings of a review of `sim` and the recorder
+- **Two commands at once** no longer lose a program from the list. They lock `run/lock` and read the list again under it.
+- **The recorder's states** moved from the shell of `sim` into `scenario`, and are fuzzed. That found one more fault while it was written: a screen that went
+  before the world had answered was written down as restarted. While the world is gone no time is recorded any more, as nobody could play it.
+- A recording is replaced as a whole, and one that can't start leaves no file. A broken or older list doesn't stop `start`.
+- `maphos/sim` names a wrong word also when no phone runs, `reset` works on a stopped one, and `stop now` stops nothing. It has tests of its own, with a
+  script in place of Podman.
+- Four new scenarios: calls in both directions at the same moment, one of them lost by the modem, hold on a call you started, and why a call fails
+  without a network.
+- Ten fixes and waits were taken out once each, and `maphos/sim` was put back to the old one. A test failed each time.

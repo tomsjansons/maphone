@@ -1,7 +1,9 @@
 //! An instance that runs: its programs, and everything that is asked of them.
 use super::process::{self, SOON, alive};
 use super::{absolute, outside, unwritable};
-use crate::{List, Options, has_noticed, json_or_text, last_lines, log, name, running, sockets};
+use crate::{
+    List, Options, Process, has_noticed, json_or_text, last_lines, log, name, running, sockets,
+};
 use scenario::{Deed, Event, Failed, Line, Next, Program, Run, Window};
 use sim_api::{
     ScreenCommand, ScreenDone, ScreenProblem, ScreenProtocol, Screenshot, WorldProtocol,
@@ -20,6 +22,8 @@ use wire::{Counts, Protocol, Running};
 const LIMIT: Duration = Duration::from_secs(5);
 /// The same for starting, as the laptop may have much else to do.
 const START: Duration = Duration::from_secs(20);
+/// How long to wait for quiet before looking at the list again.
+const PART: Duration = Duration::from_secs(1);
 /// Whoever records is one more program that must have handled everything, or it could write things down in the wrong order.
 pub const RECORD: &str = "record";
 
@@ -28,9 +32,16 @@ const END: &str = "/tmp/end";
 
 pub struct Live {
     pub instance: Instance,
+    /// As it was read last. Somebody else may have changed it since.
     list: List,
-    /// Whether somebody records.
-    recorded: bool,
+    /// Whether there is one.
+    started: bool,
+    /// Why it can't be read. Then `list` has what was found running.
+    broken: Option<String>,
+    /// Whoever records.
+    recorder: Option<Process>,
+    /// Nobody else can change the list now.
+    locked: bool,
     callers: BTreeMap<Program, Caller>,
     quiet: Option<Quiet>,
     /// Where pictures go if only a name is given.
@@ -46,21 +57,86 @@ impl Live {
             Ok(instance) => instance,
             Err(why) => return Err(unwritable(&folder, &why.to_string())),
         };
-        let own = folder.file_name().unwrap_or_default().to_string_lossy();
-        let named = if own == "phone" {
-            String::new()
-        } else {
-            format!(" --name {own}")
-        };
-        Ok(Self {
-            list: process::read_list(&instance)?.unwrap_or_default(),
-            recorded: process::read_recorder(&instance)?.is_some(),
+        let mut live = Self {
+            list: List::default(),
+            started: false,
+            broken: None,
+            recorder: None,
+            locked: false,
             instance,
             callers: BTreeMap::new(),
             quiet: None,
             pictures: absolute(""),
-            call: ("maphos/sim ", named),
-        })
+            call: call(&folder),
+        };
+        live.reload();
+        Ok(live)
+    }
+
+    /// Reads again who should run.
+    fn reload(&mut self) {
+        let list = process::read_list(&self.instance);
+        let recorder = process::read_recorder(&self.instance);
+        self.started = !matches!(list, Ok(None));
+        let (list, broken) = match list {
+            Ok(list) => (list.unwrap_or_default(), None),
+            Err(why) => {
+                let mut found = List::default();
+                for (program, process) in process::find(&self.instance) {
+                    found.set(program, Some(process));
+                }
+                (found, Some(why))
+            }
+        };
+        self.broken = broken;
+        if (&self.list, self.recorder) != (&list, recorder) {
+            (self.list, self.recorder) = (list, recorder);
+            self.forget();
+        }
+    }
+
+    /// Does this while nobody else can change what runs here, and with the list as it is then.
+    pub fn alone<T>(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self.locked {
+            return change(self);
+        }
+        let lock = process::lock(&self.instance)?;
+        self.locked = true;
+        self.reload();
+        let done = change(self);
+        self.locked = false;
+        drop(lock);
+        done
+    }
+
+    /// Writes down who should run.
+    fn save(&self) -> Result<(), String> {
+        process::write_list(&self.instance, self.started.then_some(&self.list))
+    }
+
+    /// An error if nothing was started here, or if nobody can say what.
+    pub fn has_list(&self) -> Result<(), String> {
+        if let Some(why) = &self.broken {
+            let (stop, start) = (self.how("stop"), self.how("start --headless"));
+            return Err(format!("{why}. End what runs with {stop}, then {start}"));
+        }
+        if !self.started {
+            return Err("it was stopped in the meantime".into());
+        }
+        Ok(())
+    }
+
+    /// Whether it should run, and wasn't killed by command.
+    pub fn runs(&self, program: Program) -> bool {
+        self.list.running.contains_key(name(program))
+    }
+
+    fn any_alive(&self) -> bool {
+        let mut programs = self.list.programs().into_iter();
+        programs.any(|(_, process)| alive(process))
     }
 
     /// One for a scenario. It can't be spoken to from outside.
@@ -76,11 +152,19 @@ impl Live {
 
     /// An instance that was started. Programs may have ended since.
     pub fn started(folder: PathBuf) -> Result<Self, String> {
-        let live = Self::open(folder)?;
-        if process::read_list(&live.instance)?.is_none() {
-            let start = live.how("start --headless");
-            return Err(format!("nothing runs here. Start it with {start}"));
+        let nothing = |how: String| Err(format!("nothing runs here. Start it with {how}"));
+        // A name that was never used leaves no folder behind.
+        if !folder.exists() {
+            let (before, behind) = call(&folder);
+            return nothing(format!("{before}start --headless{behind}"));
         }
+        let live = Self::open(folder)?;
+        // All of them are gone if the laptop was turned off.
+        let gone = !live.list.running.is_empty() && !live.any_alive();
+        if live.broken.is_none() && (!live.started || gone) {
+            return nothing(live.how("start --headless"));
+        }
+        live.has_list()?;
         Ok(live)
     }
 
@@ -90,60 +174,72 @@ impl Live {
     }
 
     pub fn start(&mut self, options: &Options) -> Result<(), String> {
-        if self
-            .list
-            .programs()
-            .iter()
-            .any(|(_, process)| alive(*process))
-        {
-            let stop = self.how("stop");
-            return Err(format!("this phone runs already. End it with {stop}"));
+        self.alone(|live| {
+            if live.any_alive() {
+                let stop = live.how("stop");
+                return Err(format!("this phone runs already. End it with {stop}"));
+            }
+            // What is left from the last time would only confuse.
+            for program in Program::ALL {
+                let _ = fs::remove_file(live.instance.log(name(program)));
+                let _ = fs::remove_file(process::printed(&live.instance, program));
+            }
+            live.write_contacts()?;
+            (live.started, live.broken) = (true, None);
+            live.list = List {
+                options: options.clone(),
+                running: BTreeMap::new(),
+            };
+            let mut all = Program::ALL.into_iter();
+            all.try_for_each(|program| live.spawn(program))
+                .map_err(|why| live.give_up(why))
+        })?;
+        // Not alone any more, so that somebody can close a window or stop it.
+        self.wait_for_quiet(START).map_err(|why| self.give_up(why))
+    }
+
+    /// It didn't start, for this reason. So nothing of it stays.
+    fn give_up(&mut self, why: String) -> String {
+        match self.alone(Self::end) {
+            Ok(()) => why,
+            Err(also) => format!("{why}\nAnd what was started could not be ended: {also}"),
         }
-        // What is left from the last time would only confuse.
-        for program in Program::ALL {
-            let _ = fs::remove_file(self.instance.log(name(program)));
-            let _ = fs::remove_file(process::printed(&self.instance, program));
-        }
-        self.write_contacts()?;
-        self.list = List {
-            options: options.clone(),
-            running: BTreeMap::new(),
-        };
-        self.recorded = false;
-        let started = Program::ALL
-            .into_iter()
-            .try_for_each(|program| self.spawn(program))
-            .and_then(|()| self.wait_for_quiet(START));
-        if let Err(why) = started {
-            self.end()?;
-            return Err(why);
-        }
-        Ok(())
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
-        if self.list.running.is_empty() && !self.recorded {
-            println!("nothing was running");
-            return self.end();
-        }
-        if let Err(why) = self.all_alive() {
-            println!("{why}");
-        }
-        self.end()?;
-        println!("stopped. The phone's data is still there");
-        Ok(())
+        self.alone(|live| {
+            if !live.any_alive() && live.recorder.is_none() {
+                println!("nothing was running");
+                return live.end();
+            }
+            if let Err(why) = live.all_alive() {
+                println!("{why}");
+            }
+            live.end()?;
+            println!("stopped. The phone's data is still there");
+            Ok(())
+        })
     }
 
     /// Somebody has closed the window of this program, which is the one that runs this. Without its screen the phone is of no use, so
     /// everything ends. Without the controls it goes on, as if they had been killed by command.
     pub fn closed(&mut self, program: Program) -> Result<(), String> {
         println!("the window was closed");
-        if program == Program::Screen {
-            self.end()?;
-            return end_container();
-        }
-        self.list.set(program, None);
-        process::write_list(&self.instance, Some(&self.list))
+        let all = self.alone(|live| {
+            // Somebody may have started another one in place of this one just now.
+            let me = (program, std::process::id());
+            let mut listed = live.list.programs().into_iter();
+            if !listed.any(|(program, process)| (program, process.pid) == me) {
+                return Ok(false);
+            }
+            if program == Program::Screen {
+                return live.end().map(|()| true);
+            }
+            live.has_list()?;
+            live.list.set(program, None);
+            live.save().map(|()| false)
+        })?;
+        if all { end_container() } else { Ok(()) }
     }
 
     /// Ends everything that belongs to this instance, but not whoever does this.
@@ -154,26 +250,36 @@ impl Live {
         let others = all.filter(|process| process.pid != std::process::id());
         process::kill(others.collect::<Vec<_>>())?;
         self.list = List::default();
+        self.started = false;
         self.forget();
-        process::write_list(&self.instance, None)
+        self.save()
     }
 
     pub fn reset(&mut self) -> Result<(), String> {
-        let runs = self.list.running.contains_key(name(Program::Phone));
-        // It remembers everything while it runs.
-        if runs {
-            self.kill(Program::Phone)?;
-        }
-        let data = self.instance.data();
-        match fs::remove_dir_all(&data) {
-            Err(why) if why.kind() != io::ErrorKind::NotFound => {
-                return Err(unwritable(&data, &why.to_string()));
+        let runs = self.alone(|live| {
+            let runs = live.any_alive();
+            if runs {
+                live.has_list()?;
             }
-            _ => {}
-        }
-        self.write_contacts()?;
+            let runs = runs && live.runs(Program::Phone);
+            // It remembers everything while it runs.
+            if runs {
+                live.kill(Program::Phone)?;
+            }
+            let data = live.instance.data();
+            match fs::remove_dir_all(&data) {
+                Err(why) if why.kind() != io::ErrorKind::NotFound => {
+                    return Err(unwritable(&data, &why.to_string()));
+                }
+                _ => {}
+            }
+            live.write_contacts()?;
+            if runs {
+                live.spawn(Program::Phone)?;
+            }
+            Ok(runs)
+        })?;
         if runs {
-            self.spawn(Program::Phone)?;
             self.wait_for_quiet(LIMIT)?;
         }
         println!("the phone has forgotten everything but its contacts");
@@ -194,27 +300,51 @@ impl Live {
         let process = process.map_err(|why| format!("can't start {}: {why}", program.word()))?;
         self.list.set(program, Some(process));
         self.forget();
-        process::write_list(&self.instance, Some(&self.list))
+        self.save().map_err(|why| {
+            // Nobody may run who isn't on the list, such as when the disk is full.
+            self.list.set(program, None);
+            match process::kill([process]) {
+                Ok(()) => why,
+                Err(also) => format!("{why}\nAnd {} can't be ended: {also}", program.word()),
+            }
+        })
+    }
+
+    /// Kills or restarts one of them. The list is read again first, as somebody else may have changed it.
+    fn change(&mut self, deed: Deed, program: Program) -> Result<(), String> {
+        self.alone(|live| {
+            live.has_list()?;
+            live.kill(program)?;
+            match deed {
+                Deed::Kill => Ok(()),
+                Deed::Restart => live.spawn(program),
+            }
+        })
     }
 
     /// The others notice it only a moment later. Until then the screen would show what was before.
     fn kill(&mut self, program: Program) -> Result<(), String> {
         let killed = self.list.programs().into_iter();
-        let killed: Vec<_> = killed.filter(|(one, _)| *one == program).collect();
-        process::kill(killed.into_iter().map(|(_, process)| process))?;
-        self.list.set(program, None);
-        self.forget();
-        process::write_list(&self.instance, Some(&self.list))?;
+        let killed = killed.filter(|(one, _)| *one == program);
+        let killed: Vec<Process> = killed.map(|(_, process)| process).collect();
+        if !killed.is_empty() {
+            process::kill(killed)?;
+            self.list.set(program, None);
+            self.forget();
+            self.save()?;
+        }
         let end = Instant::now() + LIMIT;
         let mut others: Vec<_> = self
             .should_run()
             .into_iter()
-            .map(|(_, path)| (path, None))
+            .map(|(_, path, process)| (path, process, None))
             .collect();
         loop {
-            let counts: Vec<Counts> = others
+            // One that has ended by itself has no connections either.
+            let counts: Vec<Option<Counts>> = others
                 .iter_mut()
-                .filter_map(|(path, caller)| counts(path, caller))
+                .filter(|(_, process, _)| alive(*process))
+                .map(|(path, _, caller)| counts(path, caller))
                 .collect();
             if has_noticed(program, &counts) {
                 return Ok(());
@@ -236,14 +366,14 @@ impl Live {
     }
 
     /// Who should run now, and where to ask.
-    fn should_run(&self) -> Vec<(Running, PathBuf)> {
+    fn should_run(&self) -> Vec<(Running, PathBuf, Process)> {
         let programs = self.list.programs().into_iter();
         let mut all: Vec<_> = programs
-            .map(|(program, _)| (running(program), self.socket(program)))
+            .map(|(program, process)| (running(program), self.socket(program), process))
             .collect();
-        if self.recorded {
+        if let Some(process) = self.recorder {
             let recorder = Running::new(RECORD, &[RECORD]);
-            all.push((recorder, self.instance.socket(RECORD)));
+            all.push((recorder, self.instance.socket(RECORD), process));
         }
         all
     }
@@ -254,7 +384,16 @@ impl Live {
     }
 
     /// The error says which programs have ended by themselves, and how.
-    pub fn all_alive(&self) -> Result<(), String> {
+    pub fn all_alive(&mut self) -> Result<(), String> {
+        let programs = self.list.programs();
+        if programs.iter().all(|(_, process)| alive(*process)) {
+            return Ok(());
+        }
+        // Another command may be restarting it at this moment. When it is done, the list says what is true.
+        self.alone(|live| live.say_who_died())
+    }
+
+    fn say_who_died(&self) -> Result<(), String> {
         let mut dead = String::new();
         for (program, process) in self.list.programs() {
             if alive(process) {
@@ -284,15 +423,16 @@ impl Live {
     fn wait_for_quiet(&mut self, limit: Duration) -> Result<(), String> {
         let end = Instant::now() + limit;
         loop {
+            self.reload();
+            self.has_list()?;
             self.all_alive()?;
             if self.quiet.is_none() {
-                self.quiet = Some(Quiet::new("sim", self.should_run()));
+                let all = self.should_run().into_iter();
+                let all = all.map(|(program, path, _)| (program, path));
+                self.quiet = Some(Quiet::new("sim", all));
             }
-            // In parts, so that a program that ends in the meantime is noticed soon.
-            let quiet = self
-                .quiet
-                .as_mut()
-                .map(|quiet| quiet.wait(Duration::from_secs(1)));
+            // In parts, so that it is noticed soon when a program ends, or somebody else has changed the list.
+            let quiet = self.quiet.as_mut().map(|quiet| quiet.wait(PART));
             let Some(Err(busy)) = quiet else {
                 return Ok(());
             };
@@ -314,7 +454,7 @@ impl Live {
         body: P::Request,
     ) -> Result<P::Answer, String> {
         let word = program.word();
-        if !self.list.running.contains_key(name(program)) {
+        if !self.runs(program) {
             let again = self.how(&format!("restart {word}"));
             return Err(format!(
                 "{word} was killed or closed before. Start it again with {again}"
@@ -406,14 +546,7 @@ impl Live {
                     say(self.log().trim_end().into());
                     Ok(Event::Logged)
                 }
-                Next::Program(deed, program) => {
-                    let killed = self.kill(program);
-                    let done = match deed {
-                        Deed::Kill => killed,
-                        Deed::Restart => killed.and_then(|()| self.spawn(program)),
-                    };
-                    done.map(|()| Event::Program)
-                }
+                Next::Program(deed, program) => self.change(deed, program).map(|()| Event::Program),
                 Next::Sleep(nap) => {
                     thread::sleep(Duration::from_millis(nap.0));
                     Ok(Event::Slept)
@@ -424,7 +557,18 @@ impl Live {
     }
 }
 
-/// What a program has sent and handled. `None` if it doesn't say, as then it has no connections either.
+/// What to write on the laptop before and behind the words, for the instance in this folder.
+fn call(folder: &Path) -> (&'static str, String) {
+    let own = folder.file_name().unwrap_or_default().to_string_lossy();
+    let named = if own == "phone" {
+        String::new()
+    } else {
+        format!(" --name {own}")
+    };
+    ("maphos/sim ", named)
+}
+
+/// What a program has sent and handled. `None` if it doesn't say.
 fn counts(path: &Path, caller: &mut Option<Caller>) -> Option<Counts> {
     if caller.is_none() {
         *caller = Caller::connect("sim", path, Duration::ZERO).ok();

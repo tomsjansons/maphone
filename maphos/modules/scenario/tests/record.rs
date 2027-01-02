@@ -2,7 +2,7 @@
 mod common;
 use common::Outside;
 use device_api::Millis;
-use scenario::{Program, Recorder, read};
+use scenario::{Heard, Program, Recorder, Recording, ToDo, read};
 use sim_api::*;
 use world::Event;
 
@@ -205,4 +205,128 @@ fn it_begins_with_how_it_was() {
     let (_, lines) = Recorder::new(&outside.watch());
     assert!(lines.contains(&"# There was a call with Mum already. It isn't in here.".into()));
     assert!(read(&lines.join("\n")).is_ok());
+}
+
+/// As the shell hands it over: the world and the screen have answered, and the lines so far are left out.
+fn recording(now: &Situation) -> (Recording, usize) {
+    let mut recording = Recording::new();
+    let mut hear = |heard| recording.step(Millis(1000), heard).unwrap();
+    assert_eq!(hear(Heard::ScreenOpened), Some(ToDo::Watch));
+    assert_eq!(hear(Heard::ScreenAnswered(Ok(ScreenDone::Watching))), None);
+    assert_eq!(hear(Heard::WorldOpened), Some(ToDo::Watch));
+    let answer = Heard::WorldAnswered(Ok(WorldDone::Situation(now.clone())));
+    assert_eq!(hear(answer), Some(ToDo::Write));
+    assert!(recording.is_ready());
+    let begin = recording.text(None).lines().count();
+    (recording, begin)
+}
+
+fn lines(recording: &Recording, begin: usize, end: Option<u64>) -> Vec<String> {
+    let text = recording.text(end.map(Millis));
+    text.lines().skip(begin).map(String::from).collect()
+}
+
+/// A screen that goes before it has answered was never there, and one that goes twice has gone once.
+#[test]
+fn only_what_was_there_can_go() {
+    let now = Outside::new().situation();
+    let mut early = Recording::new();
+    early.step(Millis(0), Heard::ScreenOpened).unwrap();
+    early.step(Millis(0), Heard::WorldOpened).unwrap();
+    let answer = || Heard::WorldAnswered(Ok(WorldDone::Situation(now.clone())));
+    assert_eq!(early.step(Millis(0), answer()), Ok(None));
+    assert_eq!(early.step(Millis(0), Heard::ScreenClosed), Ok(None));
+    assert!(!early.is_ready() && !early.text(None).contains("kill"));
+    // The same if it has answered, but the world has not yet.
+    let mut early = Recording::new();
+    let there = || Heard::ScreenAnswered(Ok(ScreenDone::Watching));
+    for heard in [there(), Heard::ScreenClosed, answer(), there()] {
+        early.step(Millis(0), heard).unwrap();
+    }
+    assert!(early.is_ready() && !early.text(None).contains("restart"));
+
+    let (mut recording, begin) = recording(&now);
+    for heard in [
+        Heard::ScreenClosed,
+        Heard::ScreenOpened,
+        Heard::ScreenClosed,
+        Heard::ScreenReported(ScreenReport::Pressed(Key::Tab)),
+        Heard::ScreenOpened,
+        Heard::ScreenAnswered(Ok(ScreenDone::Watching)),
+        Heard::WorldClosed,
+        Heard::WorldOpened,
+        Heard::WorldClosed,
+        Heard::WorldReported(WorldReport::Situation(now.clone())),
+        Heard::WorldOpened,
+        answer(),
+    ] {
+        recording.step(Millis(2000), heard).unwrap();
+    }
+    assert_eq!(
+        lines(&recording, begin, Some(3000)),
+        [
+            "kill screen",
+            "restart screen",
+            "kill world",
+            "restart world"
+        ]
+    );
+}
+
+/// Without a world nobody can let time pass, so such a line could not be played.
+#[test]
+fn no_time_passes_while_the_world_is_gone() {
+    let mut now = Outside::with(ClockMode::Real).situation();
+    now.at = Millis(500);
+    let (mut recording, begin) = recording(&now);
+    let mut hear = |at, heard| _ = recording.step(Millis(at), heard).unwrap();
+    let press = || Heard::ScreenReported(ScreenReport::Pressed(Key::Tab));
+    hear(1200, press());
+    hear(1300, Heard::WorldClosed);
+    hear(4000, press());
+    assert_eq!(
+        lines(&recording, begin, Some(5000)),
+        ["time +200ms", "press tab", "kill world", "press tab"]
+    );
+    now.at = Millis(0);
+    let answer = Heard::WorldAnswered(Ok(WorldDone::Situation(now)));
+    recording.step(Millis(6000), answer).unwrap();
+    recording.step(Millis(6100), press()).unwrap();
+    assert_eq!(
+        lines(&recording, begin + 4, Some(6300)),
+        ["restart world", "time +100ms", "press tab", "time +200ms"]
+    );
+}
+
+/// Somebody skips a minute in the controls, and what is tapped then is after it.
+#[test]
+fn a_tap_after_skipped_time_is_after_it() {
+    let now = Outside::with(ClockMode::Real).situation();
+    let (mut recording, begin) = recording(&now);
+    let later = Millis::secs(60);
+    let skipped = WorldReport::Did {
+        at: Millis(0),
+        command: WorldCommand::TimeSkip { by: later },
+        done: WorldDone::Time {
+            at: later,
+            target: later,
+            clock: now.clock,
+        },
+    };
+    let mut hear = |at, heard| _ = recording.step(Millis(at), heard).unwrap();
+    hear(1000, Heard::WorldReported(skipped));
+    hear(1300, Heard::ScreenReported(ScreenReport::Pressed(Key::Tab)));
+    assert_eq!(
+        lines(&recording, begin, None),
+        ["time +1m", "time +300ms", "press tab"]
+    );
+}
+
+#[test]
+fn who_does_not_let_itself_be_watched_is_named() {
+    let hear = |heard| Recording::new().step(Millis(0), heard).unwrap_err();
+    let world = hear(Heard::WorldAnswered(Ok(WorldDone::Faults(vec![]))));
+    assert!(world.contains("the world doesn't let"), "{world}");
+    let screen = hear(Heard::ScreenAnswered(Err(ScreenProblem::Off)));
+    assert!(screen.contains("the screen doesn't let"), "{screen}");
 }

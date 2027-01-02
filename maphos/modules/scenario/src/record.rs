@@ -156,7 +156,10 @@ impl Recorder {
 
     /// The world is there again, with what it answers to `watch`. Its time has begun anew.
     pub fn world_back(&mut self, now: &Situation) -> Vec<String> {
-        let lines = self.program(Deed::Restart, Program::World);
+        let mut lines = self.program(Deed::Restart, Program::World);
+        if now.phones > 0 && core::mem::take(&mut self.phone_gone) {
+            lines.extend(self.program(Deed::Restart, Program::Phone));
+        }
         (self.written, self.at) = (now.at, now.at);
         self.phones = now.phones;
         lines

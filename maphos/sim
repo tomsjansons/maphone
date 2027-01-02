@@ -74,6 +74,20 @@ need_running() {
 	running || fail "$name isn't running. Start it with: maphos/sim start --headless --name $name"
 }
 
+# In place of this script, for when it doesn't run. Our program reads the words first, so wrong ones are named as such, with 2. Of the
+# others it says that nothing runs, but `reset` works all the same.
+not_running() {
+	build
+	if [ "$command" = reset ]; then
+		# Under the name of the phone, so that nobody can start it at the same time.
+		set -- --name "$container" --label "maphos.root=$root" --network=none "$image" \
+			"$program" --instance "$instance" "$@"
+	else
+		set -- --network=none "$image" "$program" --instance "$instance" "$@"
+	fi
+	last_box $terminal "$@"
+}
+
 # Podman wants to know whether there is a terminal.
 terminal=''
 if [ -t 0 ] && [ -t 1 ]; then terminal=--tty; fi
@@ -152,20 +166,21 @@ play | help)
 	;;
 restart)
 	# The place to try a change: the program that is started again is the new one.
-	need_running
+	running || not_running "$@"
 	build
 	exec podman exec $terminal --workdir "$(inside)" "$container" "$program" --instance "$instance" "$@"
 	;;
 stop)
-	need_running
-	# Ask it first, so that it can end in order. Then the container goes, whatever it answered.
+	running || not_running "$@"
+	# Ask it first, so that it can end in order. Then the container goes, unless the words were wrong.
 	status=0
 	podman exec "$container" "$program" --instance "$instance" "$@" || status=$?
+	[ "$status" != 2 ] || exit 2
 	podman stop --time 2 "$container" >/dev/null || fail "$container could not be stopped, see above"
 	exit $status
 	;;
 *)
-	need_running
+	running || not_running "$@"
 	exec podman exec $terminal --workdir "$(inside)" "$container" "$program" --instance "$instance" "$@"
 	;;
 esac

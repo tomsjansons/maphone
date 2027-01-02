@@ -24,6 +24,22 @@ fn json_of(tree: &Tree) -> String {
     serde_json::to_string_pretty(tree).unwrap_or_else(|why| format!("{{\"error\": \"{why}\"}}"))
 }
 
+/// Whether `maphos/sim` lets a file with this whole path be seen in the container. `..` is taken as it is written.
+pub fn can_be_seen(path: &str) -> bool {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => _ = parts.pop(),
+            part => parts.push(part),
+        }
+    }
+    matches!(
+        parts[..],
+        ["maphone", "maphos", ..] | ["maphone", "build", "maphos", ..]
+    )
+}
+
 /// A name for what is kept of each file: that of the file without its folder and ending. No two are the same, and each can be a
 /// folder.
 pub fn unique_names(files: &[String]) -> Vec<String> {

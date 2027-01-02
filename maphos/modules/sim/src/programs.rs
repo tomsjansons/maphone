@@ -33,11 +33,14 @@ pub fn running(program: Program) -> Running {
     Running::new(name(program), sockets(program))
 }
 
-/// Whether none of these programs still has a connection to one that was killed.
-pub fn has_noticed(killed: Program, counts: &[Counts]) -> bool {
-    let links = counts.iter().flat_map(|counts| &counts.links);
-    let mut with = links.map(|link| link.with.as_str());
-    with.all(|with| with != name(killed) && !sockets(killed).contains(&with))
+/// Whether none of the other programs still has a connection to one that was killed. `None` stands for one that runs but doesn't
+/// say, and so perhaps hasn't noticed.
+pub fn has_noticed(killed: Program, others: &[Option<Counts>]) -> bool {
+    let knows = |with: &str| with == name(killed) || sockets(killed).contains(&with);
+    others.iter().all(|counts| match counts {
+        Some(counts) => !counts.links.iter().any(|link| knows(&link.with)),
+        None => false,
+    })
 }
 
 /// A process, so that another one that gets its number later isn't taken for it.

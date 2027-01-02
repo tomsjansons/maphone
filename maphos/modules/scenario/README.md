@@ -8,7 +8,8 @@ recorded. Only a core: it sends nothing and opens no file.
   file with several errors gives all of them at once.
 - **`expect`:** compares a screen with what it should be, and says what is there instead.
 - **`Run`:** is told what came of the last step, and says the next one. Lets time pass without jumping over anything.
-- **`Recorder`:** what the world and the screen report, as lines.
+- **`Recording`:** what is heard from the world and the screen, when to ask them, and what is in the file in which state. Inside,
+  **`Recorder`** turns reports into lines.
 
 ## Does not handle
 - Files, sockets, the terminal, when it is quiet, showing JSON, keeping what is needed after a failure: `sim`.
@@ -132,23 +133,25 @@ If a step can't be done at all, the event is `Trouble(why)`, and the run ends wi
 - **Nothing after a failure is done.** That is the moment to keep the log, the tree and a picture.
 
 ## Recording one
-Send `watch` to the world and to the phone's screen. The answer of the world goes into `Recorder::new`, and each report into `world` or
-`screen`. All give lines to write, and `finish` the last ones.
+Connect to the world and to the phone's screen, and hand everything that comes into `Recording::step(now, heard)`, with the laptop's clock. It
+says whether to send `watch`, or to write `text` into the file. `is_ready` says when both have answered. At the end, `text` with the
+time has the last lines.
 
 - **Not the controls:** what is clicked there comes from the world.
 - It begins with the battery, the network, the clock and what is missing or broken. Calls that were going on can't be
   brought back. A comment says so.
-- **With the real clock** the time between two things becomes a line, such as `time +1s300ms`. A screen doesn't know the time of the world.
-  So ask the world for its `situation` at each report of the screen, and hand in its `at`. Otherwise a tap is as early as what
-  came before it.
+- **With the real clock** the time between two things becomes a line, such as `time +1s300ms`. A screen doesn't know the time of the world,
+  so it is worked out from the laptop's clock. While the world is gone no time passes, as nobody could play that.
 - **A tap on something without a label** has to be reported with its position. With an empty label nobody knows where it was, so the recorder
   writes only a comment.
 - **Time that was skipped** in the controls becomes `time +`, like any other.
-- **Programs that are killed and started again** become lines too: `gone` and `screen_back` or `world_back`. The world tells of the phone.
+- **Programs that are killed and started again** become lines too. The world tells of the phone. If that is killed while the world
+  is gone, nobody tells, and it isn't written down.
 - Letters that come one after the other become one `type`. The time between them is lost.
 
 ## Tests
 `cargo test -p scenario`. `tests/common` has the real `world` and a tiny phone, so scenarios are really played there,
 the one from the roadmap too. The fuzz target throws in texts, commands, screens, replies and reports. It asserts
 that print and read agree, that a run ends and does its commands in order, that only what has a visible pixel is there, and that
-a recording lasts as long as what was recorded.
+a recording lasts as long as what was recorded. Also that nothing in a recording is said to a program that is gone at that moment, however they come
+and go.

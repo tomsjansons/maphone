@@ -1,6 +1,6 @@
 //! Scenario files, each with a new phone of its own, several at the same time.
 use super::live::Live;
-use super::{absolute, outside};
+use super::{absolute, outside, unreadable};
 use crate::{Options, unique_names};
 use scenario::{Window, read};
 use sim_api::{ScreenCommand, ScreenDone};
@@ -72,8 +72,7 @@ impl Drop for Fresh {
 
 /// Plays one. What comes back is to be printed.
 fn one(file: &Path, kept: &Path) -> Result<String, String> {
-    let text =
-        fs::read_to_string(file).map_err(|why| format!("can't read {}: {why}", outside(file)))?;
+    let text = fs::read_to_string(file).map_err(|why| unreadable(file, &why.to_string()))?;
     let lines = read(&text).map_err(|problems| {
         let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
         problems.join("\n")

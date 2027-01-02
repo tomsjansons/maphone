@@ -1,11 +1,19 @@
 //! The command itself, as `maphos/sim` calls it in the container. Each test has its own folder, and they run at the same time.
 //!
-//! The time is made up, and nothing here sleeps: each command ends when all is quiet.
+//! The time is made up, and nothing here sleeps, as each command ends when all is quiet. Two tests are different: the ones about recording
+//! with the real clock. Of these one lets 20 ms of real time pass, and they must stay that short.
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+
+#[path = "program/at_once.rs"]
+mod at_once;
+#[path = "program/broken.rs"]
+mod broken;
+#[path = "program/stand_in.rs"]
+mod stand_in;
 
 struct Phone(PathBuf);
 
@@ -22,7 +30,10 @@ fn sim(folder: &Path) -> Command {
 }
 
 fn run(command: &mut Command) -> Said {
-    let output = command.output().unwrap();
+    said(command.output().unwrap())
+}
+
+fn said(output: Output) -> Said {
     let text = |bytes| String::from_utf8(bytes).unwrap();
     match output.status.code() {
         Some(0) => Ok(text(output.stdout)),
@@ -89,11 +100,31 @@ impl Phone {
 
     /// Everything that runs in this folder.
     fn processes(&self) -> Vec<String> {
-        let folder = self.0.to_str().unwrap();
-        let all = fs::read_dir("/proc").unwrap().filter_map(Result::ok);
-        let words = all.filter_map(|one| fs::read_to_string(one.path().join("cmdline")).ok());
-        words.filter(|words| words.contains(folder)).collect()
+        // The blank ends it, or it would be that of sim-1-10 too.
+        processes_with(&format!("{}\0", self.0.display()))
     }
+
+    /// Records into this file, and is ready when this returns.
+    #[track_caller]
+    fn record(&self, file: &Path) -> Child {
+        let recorder = sim(&self.0)
+            .args(["record", file.to_str().unwrap()])
+            .stdout(Stdio::piped())
+            .spawn();
+        let mut recorder = recorder.unwrap();
+        let mut said = String::new();
+        let mut out = BufReader::new(recorder.stdout.as_mut().unwrap());
+        out.read_line(&mut said).unwrap();
+        assert!(said.starts_with("recording into "), "{said}");
+        recorder
+    }
+}
+
+/// All processes with this in their command line.
+fn processes_with(part: &str) -> Vec<String> {
+    let all = fs::read_dir("/proc").unwrap().filter_map(Result::ok);
+    let words = all.filter_map(|one| fs::read_to_string(one.path().join("cmdline")).ok());
+    words.filter(|words| words.contains(part)).collect()
 }
 
 impl Drop for Phone {
@@ -280,10 +311,26 @@ fn reset_deletes_only_the_data_of_the_phone() {
 }
 
 /// Plays one file with this text, and gives what was printed.
+#[track_caller]
 fn play(folder: &Path, text: &str) -> Said {
     let file = folder.join("one.scenario");
     fs::write(&file, text).unwrap();
-    run(sim(&folder.join("kept")).arg("play").arg(file))
+    played(sim(&folder.join("kept")).arg("play").arg(file))
+}
+
+/// Playing leaves no program and no phone behind, however it went.
+#[track_caller]
+fn played(command: &mut Command) -> Said {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = command.spawn().unwrap();
+    let phones = format!("maphos-play-{}-", child.id());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(processes_with(&phones), [""; 0]);
+    let left = fs::read_dir(std::env::temp_dir()).unwrap();
+    let left = left.map(|one| one.unwrap().file_name().into_string().unwrap());
+    let left: Vec<String> = left.filter(|name| name.starts_with(&phones)).collect();
+    assert_eq!(left, [""; 0]);
+    said(output)
 }
 
 #[test]
@@ -353,6 +400,12 @@ fn a_scenario_that_fails_keeps_what_is_needed() {
         said.contains("FAILED  /laptop/no.scenario\n  can't read /laptop/no.scenario"),
         "{said}"
     );
+    assert!(
+        said.contains(
+            "Only files in /laptop/maphos/ and /laptop/build/maphos/ can be seen from here"
+        ),
+        "{said}"
+    );
 }
 
 /// Everything that is done, by several commands, is the same when it is done again.
@@ -361,13 +414,7 @@ fn what_was_recorded_gives_the_same_screen() {
     let phone = Phone::start();
     let file = phone.0.join("mine.scenario");
     let name = file.to_str().unwrap();
-    let recorder = sim(&phone.0)
-        .args(["record", name])
-        .stdout(Stdio::piped())
-        .spawn();
-    let mut recorder = recorder.unwrap();
-    let mut said = BufReader::new(recorder.stdout.take().unwrap()).lines();
-    assert!(said.next().unwrap().unwrap().starts_with("recording into "));
+    let mut recorder = phone.record(&file);
     assert!(
         phone
             .fails("record other")
@@ -418,7 +465,7 @@ fn what_was_recorded_gives_the_same_screen() {
         "{recorded}"
     );
     phone.does("expect \"Pēc stundas\"");
-    assert!(run(sim(&phone.0.join("kept")).args(["play", name])).is_ok());
+    assert!(played(sim(&phone.0.join("kept")).args(["play", name])).is_ok());
 }
 
 /// With the laptop's clock, what was done has times. And `stop` ends a recording too.
@@ -427,13 +474,7 @@ fn recording_with_the_real_clock() {
     let phone = Phone::nothing();
     phone.does("start --headless --clock real");
     let file = phone.0.join("mine.scenario");
-    let mut recorder = sim(&phone.0)
-        .args(["record", file.to_str().unwrap()])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut said = BufReader::new(recorder.stdout.take().unwrap()).lines();
-    said.next().unwrap().unwrap();
+    let mut recorder = phone.record(&file);
     phone.does("time +20ms");
     phone.does("tap \"Dialer\"");
     phone.does("stop");
@@ -454,14 +495,7 @@ fn clicks_on_both_screens_give_the_same_again() {
     let phone = Phone::nothing();
     phone.does("start --headless --clock real --utc-offset 180");
     let file = phone.0.join("mine.scenario");
-    let name = file.to_str().unwrap();
-    let recorder = sim(&phone.0)
-        .args(["record", name])
-        .stdout(Stdio::piped())
-        .spawn();
-    let mut recorder = recorder.unwrap();
-    let mut said = BufReader::new(recorder.stdout.take().unwrap()).lines();
-    assert!(said.next().unwrap().unwrap().starts_with("recording into "));
+    let mut recorder = phone.record(&file);
     for line in [
         // It goes on by itself, and would be another one a moment later.
         "controls tap \"Device time\"",
@@ -517,7 +551,7 @@ fn the_scenarios_pass() {
         .map(|file| file.unwrap().path());
     let mut files: Vec<PathBuf> = files.collect();
     files.sort();
-    assert!(files.len() >= 12);
+    assert!(files.len() >= 17);
     for file in &files {
         let text = fs::read_to_string(file).unwrap();
         assert!(
@@ -530,7 +564,7 @@ fn the_scenarios_pass() {
     let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     let build = target.and_then(|target| Some(target.parent()?.to_owned()));
     let kept = build.unwrap_or_else(std::env::temp_dir).join("play");
-    if let Err((_, said)) = run(sim(&kept).arg("play").args(files)) {
+    if let Err((_, said)) = played(sim(&kept).arg("play").args(files)) {
         panic!("{said}");
     }
 }

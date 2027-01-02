@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! text ─> read ─> lines ─> Run::step(event) ─> what was done, and what to do next
-//! reports ─> Recorder ─> text
+//! what is heard ─> Recording ─> Recorder ─> text
 //! ```
 #![no_std]
 #![warn(missing_docs)]
@@ -18,6 +18,7 @@ mod fuzzing;
 mod guide;
 mod read;
 mod record;
+mod recording;
 mod run;
 mod times;
 mod words;
@@ -31,4 +32,5 @@ pub use fuzzing::fuzz;
 pub use guide::{GUIDE, Usage};
 pub use read::{Problem, read};
 pub use record::Recorder;
+pub use recording::{Heard, Recording, ToDo};
 pub use run::{Done, Event, Failed, Next, Run, Told, Turn, Why};

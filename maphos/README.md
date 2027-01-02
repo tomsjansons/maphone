@@ -58,6 +58,8 @@ One instance is one folder. Two instances share nothing.
                          controls.sock controls listen, sim connects
                          record.sock   sim record listens, sim connects
                          programs.json which programs should run, by sim
+                         record.json   who records, by sim record. Taking it away ends the recording
+                         lock          held by the one command that may change programs.json
 <instance>/log/          <program>.jsonl, one line for each thing that happened
                          <program>.txt, what it printed
 ```
@@ -99,6 +101,8 @@ was written down. Otherwise two things from two programs could change their orde
 **Only `sim` knows which programs should be running**, and its list is the whole truth:
 - A program on the list that doesn't answer, a missing connection between two of them, or one that only one end knows, is
   not quiet.
+- Commands that change the list do so one after the other: each locks `run/lock` and reads the list again. All others read it again
+  while they wait.
 - Connections to a program that isn't on the list are ignored, whether missing or left over. So it can be quiet after
   the world was killed on purpose.
 
@@ -160,6 +164,7 @@ maphos/sim start --headless --name a  # without windows, in the container `mapho
 **How `maphos/sim` does it:** it builds our programs, which are all in one file, and starts a container that only waits for its end. In it
 it runs `sim --instance FOLDER WORDS...`, without `--name`. `sim start` starts the programs, lets go of the terminal, and ends when all is
 quiet. If it fails, the container goes. `sim stop` is asked first, then the container goes too. When somebody closes the phone's window, `sim` ends the container from inside. `play` has a container of its own.
+If no phone runs, the words go to `sim` in a container of its own all the same. It says which ones are wrong, or that nothing runs, and carries out `reset`.
 
 ## Trying things, and scenarios
 ```sh
