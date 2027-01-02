@@ -43,6 +43,12 @@ they look for faults in unsafe code, which we don't have.
 
 So the last kind stays hidden. Tiny targets also run at about half the speed or less.
 
+**Inputs are long from the start,** up to 4096 bytes, by `-len_control=0`. libFuzzer alone begins with very short ones and lets them grow
+only when it finds nothing new, and `-use_value_profile=1` always finds something new. Measured with `phone-world`: after 20,000 inputs they
+still had at most 14 bytes, which is too short for a call, a fault and a hang-up. A phone that tries only once to hang up was found in
+25 seconds with 0 of 3 seeds before, and with 2 of 3 now. Each input takes longer, so the short round tries fewer, and still reaches about
+twice as much of `phone` and `phone-world`. The table above is from before this.
+
 There are two programs. `fuzz-engine` is libFuzzer with all targets in it. `fuzz` starts it, one target at a time, and
 makes sense of how it ended. When the stack is used up, the system ends the engine before it can save the
 input. So the engine writes down each input before trying it, in memory.

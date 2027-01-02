@@ -20,6 +20,7 @@ handle and who does.
 | `wire` | Messages to lines of JSON and back, counting, and when all is quiet | Unix sockets |
 | `world` | People, battery, network, time | Socket, real clock |
 | `phone` | Calls, texts, devices | Sockets, data folder |
+| `phone-world` | `phone` against `world`, only for tests | None. Tests with both programs |
 | `ui` | Tree, layout, themes, finding, list of things to draw, drawing into pixels | None |
 | `window` | | winit and softbuffer: a picture out, mouse and keys in |
 | `test-screen` | Phone state to a tree, taps to requests | Socket, window |
@@ -30,12 +31,14 @@ handle and who does.
 | `container-test` | | None. Tests that the container keeps its promises, such as Landlock |
 
 `phone`, `test-screen` and `ui` never depend on `world` or `sim-api`, with two exceptions: `ui` describes a screen in the
-types of `sim-api`, and the shell of `test-screen` answers its screen commands. Nothing above the device layer may know
+types of `sim-api`, and the shell of `test-screen` answers its screen commands. What needs `phone` and `world`
+together is in `phone-world`. Nothing above the device layer may know
 that it is a simulator.
 
 ### Shape of a module
 - `src/lib.rs` is the core: `#![no_std]`, with `alloc`. No files, network, clock, chance, threads, or maps with
   a random order. `src/main.rs`, or `src/shell.rs` behind the feature `std`, is the shell, and decides nothing.
+  With `shell.rs`, `main.rs` only calls it. Then tests of other crates can run the program too.
 - A core is `fn step(&mut State, Event) -> Vec<Effect>`, or a pure function.
 - It never panics, whatever comes in. What can't be is an error or is ignored, and is logged.
 - **Fuzzing:** each core has `pub fn fuzz(data: &[u8])` in `src/fuzzing.rs`, behind the feature `fuzz`. It turns bytes into
@@ -95,6 +98,9 @@ Connections to `sim` itself aren't counted, so neither is what `sim record` is t
 Who listens knows the name from the first line of who connects. `sim` has for each program the sockets it listens on,
 and so finds out who is meant. When a program was stopped, the others may notice it a moment after `sim` finds it quiet:
 wait for what they show then.
+
+**Quiet doesn't know who waits for the laptop's clock.** There is one such case: the phone, while its requests for the alarm
+go wrong. See [phone](modules/phone/README.md#when-something-goes-wrong).
 
 Every command of `sim` ends when it is quiet, or fails after 5 real seconds and says who is busy.
 

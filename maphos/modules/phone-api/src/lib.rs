@@ -39,7 +39,8 @@ pub const MAX_CONTACTS: usize = 500;
 pub struct Snapshot {
     /// Whether the phone is on. If it is off, the screen is black, whatever else is in here.
     pub power: Power,
-    /// What the clock shows. `None` if the phone doesn't know.
+    /// What the clock shows, to the minute: `second` is always 0, so that not every second is a change.
+    /// `None` if the phone doesn't know.
     pub clock: Option<DateTime>,
     /// `None` if the phone doesn't know. [`Devices::battery`] says why.
     pub battery: Option<Battery>,
@@ -404,6 +405,8 @@ pub enum Refused {
     NotNow,
     /// The text is empty or too long.
     BadText,
+    /// It can't be written to the data folder. So a new text is gone, and one to send again is as it was before.
+    NotStored,
 }
 
 impl fmt::Display for Refused {
@@ -414,6 +417,7 @@ impl fmt::Display for Refused {
             Self::Unknown => f.write_str("there is no such thing any more"),
             Self::NotNow => f.write_str("that isn't possible now"),
             Self::BadText => f.write_str("the text is empty or too long"),
+            Self::NotStored => f.write_str("the phone can't store it"),
         }
     }
 }

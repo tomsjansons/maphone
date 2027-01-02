@@ -806,3 +806,28 @@ With the user, on the images with suspend:
   - A tap on something without a label gives a comment in the recording, as the screen didn't say where it was.
   - A test program that ends with 255 no longer stops the tests after it.
   - Each fix was taken out again once, and a test failed each time. Fuzzed for 45 seconds, 188,000 runs. Nothing found.
+
+### maphOS: the phone service
+- New in `maphos/modules/`: `phone`, and `phone-world` with everything that needs the phone and the made-up world together. Calls, texts,
+  missing devices, faults, restarts, and turning off at 0 % work by command. No screen yet. Only on the laptop.
+- What the phone does when something fails is in [its README](../maphos/modules/phone/README.md#when-something-goes-wrong).
+- 17 tests start the real programs and take about a second together. They never sleep, and each has its own folder.
+- Fuzzed for a minute or less each: both cores together 63,000 runs, and the phone with a device layer that talks nonsense 135,000. Nothing
+  found in these. Before that, it found that `Order` of `device-api` didn't allow an alarm that was on its way while another one rang.
+- 25 faults put into `phone` on purpose. 23 were caught by the two together and one by the nonsense alone. The last, keeping a call that isn't in
+  the whole state any more, can't happen with this world, and has a test of its own. At first one more was missed, that the phone
+  tries only once to hang up: the fuzz target now checks that, and makes what the user wants next go wrong more often.
+
+### maphOS: faults found by reviewing the phone service
+- **The fuzz target did not check that a call the user hung up has ended,** although the lines above said so. It does now.
+- **Texts:** one that can't be stored is refused (`NotStored`, new in `phone-api`) and not shown as `failed`. None is sent while the phone is off. An
+  answer after the 30 seconds still counts, so a later "delivered" finds its text.
+- **Strange files in `data/texts`** stop nothing any more and stay where they are. One text that was too long had left every screen without a
+  picture, and a file with the highest number had made new texts replace each other.
+- **Devices:** one that never answers is `missing` after the second time and no longer `asking` for ever. Alarms without an answer don't pile up.
+- **The repeated alarm** is now set again after a second even if something is asked all the time. What `quiet` can't know about it is in
+  [the README](../maphos/modules/phone/README.md#when-something-goes-wrong).
+- **The fuzz rules got stricter:** a text may be sent only in the step in which the user is told `Ok`, and every text is a different one.
+- **Why the engine missed what the seeded test found:** its inputs had at most 14 bytes, even after 20,000 of them. Now they are long from the start,
+  for all modules. The short round reaches about twice as much of both, see [fuzz](../maphos/modules/fuzz/README.md).
+- Each fix was taken out again once, and a test failed each time.

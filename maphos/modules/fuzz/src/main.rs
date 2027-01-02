@@ -302,6 +302,9 @@ fn engine(name: &str) -> Result<Command, String> {
         .arg("-use_value_profile=1")
         .arg(format!("-max_len={bytes}"))
         .arg(format!("-timeout={seconds}"))
+        // Long inputs from the start. Otherwise they are still shorter than 15 bytes after 20,000 runs, and nothing that
+        // needs a few events in a row is ever tried. See README.md.
+        .arg("-len_control=0")
         .arg(format!("-rss_limit_mb={MAX_MEMORY_MB}"));
     Ok(command)
 }

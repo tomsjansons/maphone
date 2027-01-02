@@ -7,6 +7,8 @@
 #![warn(missing_docs)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 mod calls;
 mod commands;
@@ -14,10 +16,12 @@ mod faults;
 #[cfg(feature = "fuzz")]
 mod fuzzing;
 mod people;
+#[cfg(feature = "std")]
+pub mod shell;
 mod texts;
 
 #[cfg(feature = "fuzz")]
-pub use fuzzing::fuzz;
+pub use fuzzing::{choose_command, fuzz};
 pub use people::people;
 
 use alloc::collections::{BTreeMap, BTreeSet};

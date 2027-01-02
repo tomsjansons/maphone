@@ -300,7 +300,8 @@ fn choose_who(bytes: &mut Bytes<'_>) -> Who {
     }
 }
 
-fn choose_command(bytes: &mut Bytes<'_>, id: u64, now: Millis) -> WorldCommand {
+/// A random command. Also for fuzzing other cores against the world. `id` makes the texts different from each other.
+pub fn choose_command(bytes: &mut Bytes<'_>, id: u64, now: Millis) -> WorldCommand {
     match bytes.below(20) {
         0..=3 => WorldCommand::CallFrom {
             who: choose_who(bytes),
