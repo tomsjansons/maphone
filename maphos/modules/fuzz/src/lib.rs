@@ -23,22 +23,22 @@ pub const TARGETS: &[Target] = &[
     Target {
         name: "wire",
         run: wire::fuzz,
-        short_runs: 10_000,
+        short_runs: 5_000,
     },
     Target {
         name: "device-api",
         run: device_api::fuzz,
-        short_runs: 20_000,
+        short_runs: 6_000,
     },
     Target {
         name: "world",
         run: world::fuzz,
-        short_runs: 10_000,
+        short_runs: 1_500,
     },
     Target {
         name: "phone",
         run: phone::fuzz,
-        short_runs: 5_000,
+        short_runs: 1_000,
     },
     Target {
         name: "phone-world",

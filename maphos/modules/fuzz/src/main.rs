@@ -230,6 +230,9 @@ fn engine(name: &str) -> Result<Command, String> {
         // 16 bits are hit only by chance. See README.md.
         .arg("-use_value_profile=1")
         .arg(format!("-max_len={MAX_INPUT_BYTES}"))
+        // Long inputs from the start. Otherwise they are still shorter than 15 bytes after 20,000 runs, and nothing that
+        // needs a few events in a row is ever tried. See README.md.
+        .arg("-len_control=0")
         .arg(format!("-timeout={MAX_INPUT_SECONDS}"))
         .arg(format!("-rss_limit_mb={MAX_MEMORY_MB}"));
     Ok(command)
