@@ -198,13 +198,18 @@ fn choose_command(bytes: &mut Bytes<'_>) -> Command {
                 on @ Network::On { .. } => Coverage::Exactly(on),
             },
         }),
-        6 => WorldCommand::TimeBy {
-            by: if bytes.yes() {
+        6 => {
+            let by = if bytes.yes() {
                 Millis(bytes.number())
             } else {
                 Millis::choose(bytes)
-            },
-        },
+            };
+            if bytes.yes() {
+                WorldCommand::TimeBy { by }
+            } else {
+                WorldCommand::TimeSkip { by }
+            }
+        }
         7 => WorldCommand::SetClock(match bytes.below(3) {
             0 => SetClock::Exactly(WallTime::choose(bytes)),
             1 => SetClock::Local(WallTime::choose(bytes).local()),
@@ -708,6 +713,11 @@ fn world_done(bytes: &mut Bytes<'_>, command: &WorldCommand) -> WorldDone {
         }
         WorldCommand::Network(_) => WorldDone::Network(Network::choose(bytes)),
         WorldCommand::SetClock(_) => WorldDone::Clock(WallTime::choose(bytes)),
+        WorldCommand::TimeSkip { by } => WorldDone::Time {
+            at: *by,
+            target: *by,
+            clock: WallTime::choose(bytes),
+        },
         WorldCommand::Device { device, here } => WorldDone::Device {
             device: *device,
             here: *here,
@@ -760,7 +770,7 @@ fn record(bytes: &mut Bytes<'_>) {
     let (mut recorder, mut lines) = Recorder::new(&situation);
     let mut at = start;
     let mut typed = String::new();
-    let mut expected = 0;
+    let (mut expected, mut skipped) = (0, Millis(0));
     while !bytes.is_empty() {
         at = at.plus(Millis(bytes.byte().into()));
         lines.extend(match bytes.below(6) {
@@ -792,11 +802,19 @@ fn record(bytes: &mut Bytes<'_>) {
             }
             3 => {
                 let came = at;
-                at = at.plus(Millis(bytes.byte().into()));
-                let target = at.plus(Millis(bytes.below(3).into()));
+                let by = Millis(bytes.byte().into());
+                at = at.plus(by);
+                let skips = bytes.yes();
+                let (target, command) = if skips {
+                    skipped = skipped.plus(by);
+                    (at, WorldCommand::TimeSkip { by })
+                } else {
+                    let target = at.plus(Millis(bytes.below(3).into()));
+                    (target, WorldCommand::TimeTo { at: target })
+                };
                 recorder.world(&WorldReport::Did {
                     at: came,
-                    command: WorldCommand::TimeTo { at: target },
+                    command,
                     done: WorldDone::Time {
                         at,
                         target,
@@ -819,9 +837,14 @@ fn record(bytes: &mut Bytes<'_>) {
     lines.extend(recorder.finish(Some(at)));
     let lines = read(&lines.join("\n")).expect("a recording can be read");
     let (mut time, mut again, mut others) = (start, String::new(), 0);
+    let mut skips = Millis(0);
     for line in lines {
         match line.command {
             Command::World(WorldCommand::TimeBy { by }) => time = time.plus(by),
+            Command::World(WorldCommand::TimeSkip { by }) => {
+                time = time.plus(by);
+                skips = skips.plus(by);
+            }
             Command::Screen(_, Act::Type { text }) => again.push_str(&text),
             Command::Screen(_, Act::Tap(_) | Act::Press(_))
             | Command::Program(..)
@@ -832,6 +855,7 @@ fn record(bytes: &mut Bytes<'_>) {
         }
     }
     assert_eq!((time, again, others), (at, typed, expected));
+    assert_eq!(skips, skipped, "what was skipped is skipped again");
 }
 
 /// The programs come and go, and the recorder hears of it. Often it also hears what nobody could have said at that moment.

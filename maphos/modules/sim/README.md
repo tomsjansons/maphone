@@ -68,7 +68,7 @@ maphos/sim help                                  # everything that can be said
 - It goes on when a program is killed and started again, and writes that down.
 - A call that was going on before can't be brought back, and where the screen was isn't in it. So begin right after `start`.
 - **Clicks in the controls** are written down as the commands they cause, such as `call from Anna`. Time that was skipped there becomes
-  `time +10s`, which stops at each thing in between. So what the phone hears in one go while recording, it hears one by one when played.
+  `time skip 10s`, so the phone hears of it in one go again when it is played.
 - With the laptop's clock the time between two things is written too, so a recording of windows can be played without.
 - A file that is there is never replaced.
 
@@ -76,6 +76,8 @@ maphos/sim help                                  # everything that can be said
 - **`start` opens two:** the phone and the [controls](../controls/README.md). All commands work on them too, and what they do is seen there.
 - **Closing the phone ends everything**, like `stop`: without its screen it is of no use. **Closing the controls** leaves the phone alone, and
   `restart controls` brings them back. Neither counts as a crash.
+- **When the desktop ends**, such as when you log out, that closes the windows, so everything ends too. Only on Wayland: on X11 the library ends the two
+  programs with windows itself, and world, phone and container stay until `stop`.
 - **F12 is the power button.** `press power` does the same.
 - **The clock follows the laptop**, in its time zone: `maphos/sim` passes `--utc-offset`. With `--clock manual` time passes only by command and by
   the controls. When summer time begins while it runs, the phone's clock doesn't notice.

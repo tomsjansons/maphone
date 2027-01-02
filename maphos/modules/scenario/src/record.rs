@@ -93,9 +93,17 @@ impl Recorder {
         };
         self.write_typed(&mut lines);
         self.at = self.at.max(*at);
+        if let (WorldCommand::TimeSkip { by }, WorldDone::Time { at, .. }) = (command, done) {
+            // Not a wait: the phone hears of everything in it only at the end, and may do something else then.
+            self.write_time(&mut lines);
+            lines.push(Command::World(command.clone()).to_string());
+            self.written = self.written.plus(*by);
+            self.at = self.at.max(*at);
+            return lines;
+        }
         if let WorldDone::Time { at, target, .. } = done {
             self.at = self.at.max(*at);
-            // It may be by the laptop's clock, or a part that somebody has skipped. Several moves with the same target are one wait. If something else comes in between, the wait is cut there.
+            // Several moves with the same target are one wait. If something else comes in between, the wait is cut there.
             if at == target {
                 self.write_time(&mut lines);
             }

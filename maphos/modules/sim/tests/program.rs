@@ -521,7 +521,7 @@ fn clicks_on_both_screens_give_the_same_again() {
     assert!(recorded.contains("\ncall from Anna\n"), "{recorded}");
     assert!(recorded.contains(" +03:00\n"), "{recorded}");
     // A minute was skipped, and the clock of the recorder with it.
-    let minutes = recorded.matches("time +1m").count();
+    let minutes = recorded.matches("\ntime skip 1m\n").count();
     assert_eq!(minutes, 1, "{recorded}");
 
     let again = Phone::start();
@@ -540,6 +540,37 @@ fn clicks_on_both_screens_give_the_same_again() {
         rest.to_owned()
     };
     assert_eq!(situation(&again), situation(&phone), "{recorded}");
+}
+
+/// Step by step this ends differently: the phone gives up after 5 seconds, asks again, and the call is 5 seconds long. Here it hears of the
+/// whole minute at once, and the call is as long as that.
+#[test]
+fn what_was_skipped_is_skipped_when_played() {
+    let phone = Phone::start();
+    let file = phone.0.join("mine.scenario");
+    let mut recorder = phone.record(&file);
+    for line in [
+        "controls tap \"Anna calls\"",
+        "tap \"Answer\"",
+        "controls tap \"Requests are ignored\"",
+        "controls tap \"Fault call-hang-up\"",
+        "tap \"Hang up\"",
+        "controls tap \"+1 min\"",
+        "expect \"01:00\"",
+    ] {
+        phone.does(line);
+    }
+    phone.does("record --stop");
+    assert!(recorder.wait().unwrap().success());
+    let recorded = fs::read_to_string(&file).unwrap();
+    let tree = |recorded: &str| {
+        let again = Phone::start();
+        for line in recorded.lines().filter(|line| !line.starts_with('#')) {
+            assert!(again.tell(&[line]).is_ok(), "{line}");
+        }
+        again.does("tree")
+    };
+    assert_eq!(tree(&recorded), phone.does("tree"), "{recorded}");
 }
 
 /// The scenarios of maphOS. They are kept as tests, and as examples of how to write one.

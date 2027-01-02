@@ -13,8 +13,8 @@ use sim_api::{Coverage, FaultKind, FaultOn, Key, OtherSide, Target, Who, WorldCo
 pub enum Command {
     /// Something happens in the made-up world.
     ///
-    /// Three of these have no words, and no text gives them: [`WorldCommand::TimeTo`], [`WorldCommand::TimeSkip`] and
-    /// [`WorldCommand::Watch`]. They belong to those who play and record, and to the controls. Their text is a comment.
+    /// Two of these have no words, and no text gives them: [`WorldCommand::TimeTo`] and [`WorldCommand::Watch`]. They belong to
+    /// those who play and record. Their text is a comment.
     World(WorldCommand),
     /// Something with a screen.
     Screen(Window, Act),
@@ -121,23 +121,16 @@ impl From<Command> for Line {
     }
 }
 
-/// How requests are called. Each in the words of `device-api`.
-pub(crate) const REQUESTS: [(&str, RequestKind); 14] = [
-    ("calls-state", RequestKind::CallsState),
-    ("call-start", RequestKind::CallStart),
-    ("call-answer", RequestKind::CallAnswer),
-    ("call-hang-up", RequestKind::CallHangUp),
-    ("call-hold", RequestKind::CallHold),
-    ("call-resume", RequestKind::CallResume),
-    ("call-tone", RequestKind::CallTone),
-    ("texts-state", RequestKind::TextsState),
-    ("text-send", RequestKind::TextSend),
-    ("text-taken", RequestKind::TextTaken),
-    ("battery-state", RequestKind::BatteryState),
-    ("network-state", RequestKind::NetworkState),
-    ("time-state", RequestKind::TimeState),
-    ("wake-at", RequestKind::WakeAt),
-];
+/// How requests are called.
+pub(crate) const REQUESTS: [(&str, RequestKind); RequestKind::ALL.len()] = {
+    let mut all = [("", RequestKind::CallsState); RequestKind::ALL.len()];
+    let mut n = 0;
+    while n < all.len() {
+        all[n] = (RequestKind::ALL[n].name(), RequestKind::ALL[n]);
+        n += 1;
+    }
+    all
+};
 
 pub(crate) const PROGRAMS: [(&str, Program); 4] = [
     ("world", Program::World),
@@ -173,11 +166,6 @@ pub(crate) const KINDS: [(&str, NetworkKind); 4] = [
 pub(crate) fn word_for<T: PartialEq>(table: &[(&'static str, T)], value: &T) -> &'static str {
     let found = table.iter().find(|(_, one)| one == value);
     found.map_or("", |(word, _)| word)
-}
-
-/// What a kind of request is called in `fault`.
-pub fn request_word(kind: RequestKind) -> &'static str {
-    word_for(&REQUESTS, &kind)
 }
 
 pub(crate) fn on_off(on: bool) -> &'static str {
@@ -246,7 +234,7 @@ fn world(f: &mut fmt::Formatter<'_>, command: &WorldCommand) -> fmt::Result {
         WorldCommand::Fault(fault) => {
             let on = match &fault.on {
                 FaultOn::Device(device) => device.name(),
-                FaultOn::Request(kind) => request_word(*kind),
+                FaultOn::Request(kind) => kind.name(),
             };
             write!(f, "fault {on} {}", word_for(&FAULTS, &fault.kind))?;
             fault
@@ -256,7 +244,7 @@ fn world(f: &mut fmt::Formatter<'_>, command: &WorldCommand) -> fmt::Result {
         WorldCommand::NoFaults => f.write_str("no faults"),
         WorldCommand::Situation => f.write_str("situation"),
         WorldCommand::TimeTo { at } => write!(f, "# time to {} after the start", Span(*at)),
-        WorldCommand::TimeSkip { by } => write!(f, "# time skips {}", Span(*by)),
+        WorldCommand::TimeSkip { by } => write!(f, "time skip {}", Span(*by)),
         WorldCommand::Watch => f.write_str("# watch"),
     }
 }

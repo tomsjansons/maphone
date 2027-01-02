@@ -93,7 +93,7 @@ fn call(who: &str) -> WorldCommand {
 }
 
 #[test]
-fn skipped_time_is_time_that_passes() {
+fn skipped_time_is_skipped_again() {
     for mode in [ClockMode::Manual, ClockMode::Real] {
         let mut outside = Outside::with(mode);
         let (mut recorder, _) = Recorder::new(&outside.watch());
@@ -102,7 +102,7 @@ fn skipped_time_is_time_that_passes() {
         outside.tell(call("mum")).unwrap();
         let told = std::mem::take(&mut outside.told);
         let lines: Vec<_> = told.iter().flat_map(|one| recorder.world(one)).collect();
-        assert_eq!(lines, ["time +1m", "call from mum"]);
+        assert_eq!(lines, ["time skip 1m", "call from mum"]);
     }
 }
 
@@ -318,7 +318,7 @@ fn a_tap_after_skipped_time_is_after_it() {
     hear(1300, Heard::ScreenReported(ScreenReport::Pressed(Key::Tab)));
     assert_eq!(
         lines(&recording, begin, None),
-        ["time +1m", "time +300ms", "press tab"]
+        ["time skip 1m", "time +300ms", "press tab"]
     );
 }
 

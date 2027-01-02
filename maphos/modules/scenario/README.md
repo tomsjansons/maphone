@@ -30,7 +30,8 @@ Empty lines do nothing.
 | `charging on` or `off` | `charging on` | |
 | `network none`, `slow` or `good` | `network slow` | |
 | `network 2g 0..100`, or `3g`, `4g`, `5g` | `network 4g 15` | Strength in percent |
-| `time +LENGTH` | `time +1h30m` | Lets time pass. Units `d h m s ms`. With the real clock it sleeps so long |
+| `time +LENGTH` | `time +1h30m` | Lets time pass, and stops at each thing that is due until the phone has done what it wants. **For nearly everything.** Units `d h m s ms`. With the real clock it sleeps so long |
+| `time skip LENGTH` | `time skip 1h` | All of it at once. The phone hears of everything in it only afterwards. For a phone that has slept, and for going on quickly with the real clock. The controls do this |
 | `time HOUR:MINUTE` | `time 14:30` | Sets the clock. No time passes |
 | `time DATE TIME [ZONE]` | `time 2027-01-04 09:00:00 +02:00` | The same. Seconds can be left out |
 | `device calls`, `texts`, `battery`, `network` or `time`, and `on` or `off` | `device calls off` | As if the phone had none |
@@ -144,7 +145,8 @@ time has the last lines.
   so it is worked out from the laptop's clock. While the world is gone no time passes, as nobody could play that.
 - **A tap on something without a label** has to be reported with its position. With an empty label nobody knows where it was, so the recorder
   writes only a comment.
-- **Time that was skipped** in the controls becomes `time +`, like any other.
+- **Time that was skipped** in the controls becomes `time skip`, as `time +` can end differently. If a request to hang up is lost, the phone
+  asks again after 5 seconds with `time +1m`, and only after the whole minute with `time skip 1m`.
 - **Programs that are killed and started again** become lines too. The world tells of the phone. If that is killed while the world
   is gone, nobody tells, and it isn't written down.
 - Letters that come one after the other become one `type`. The time between them is lost.

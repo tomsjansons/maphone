@@ -53,6 +53,7 @@ fn everything_comes_back_the_same() {
         "network 5g 100",
         "time +10s",
         "time +1d2h3m4s5ms",
+        "time skip 1h30m",
         "time +0s",
         "time 09:05",
         "time 2027-01-04 09:05:00",

@@ -67,9 +67,9 @@ pub const GUIDE: &[Usage] = &[
     ),
     usage(
         "time",
-        "time +LENGTH, or time [YEAR-MONTH-DAY] HOUR:MINUTE[:SECOND] [ZONE]",
+        "time +LENGTH, or time skip LENGTH, or time [YEAR-MONTH-DAY] HOUR:MINUTE[:SECOND] [ZONE]",
         "time +1h30m",
-        "With + lets time pass, from one thing that is due to the next. Without, sets the clock, and no time passes",
+        "With + lets time pass, and the phone can answer each thing that is due. With skip in one go, as if it had slept. Without, sets the clock, and no time passes",
     ),
     usage(
         "device",

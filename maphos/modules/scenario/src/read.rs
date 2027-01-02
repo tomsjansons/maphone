@@ -425,6 +425,11 @@ fn network(rest: &mut Rest<'_>) -> Result<Coverage, Wrong> {
 
 fn time(rest: &mut Rest<'_>) -> Result<WorldCommand, Wrong> {
     let first = rest.any("the time")?;
+    if first == "skip" {
+        let by = rest.any("the length of time")?;
+        let by = read_span(by.strip_prefix('+').unwrap_or(by))?;
+        return Ok(WorldCommand::TimeSkip { by });
+    }
     if let Some(span) = first.strip_prefix('+') {
         return Ok(WorldCommand::TimeBy {
             by: read_span(span)?,
