@@ -1,6 +1,8 @@
 //! Text to commands. Errors are meant for somebody who can't ask back, such as a coding agent.
 use crate::closest::meant;
-use crate::command::{Act, Command, DEFAULT_WAIT, FAULTS, KEYS, KINDS, Line, REQUESTS, Window};
+use crate::command::{
+    Act, Command, DEFAULT_WAIT, Deed, FAULTS, KEYS, KINDS, Line, PROGRAMS, REQUESTS, Window,
+};
 use crate::expect::{COMPARISONS, Check, Comparison, Expect, LENGTHS, PAINTS, Shade, WORDS};
 use crate::find::Named;
 use crate::guide::{FIELDS, GUIDE, Usage, WHAT};
@@ -346,6 +348,16 @@ fn other(begins: &str, rest: &mut Rest<'_>, words: &[Word]) -> Result<Command, W
         }
         "situation" => WorldCommand::Situation,
         "log" => return Ok(Command::Log),
+        "kill" => {
+            return Ok(Command::Program(
+                Deed::Kill,
+                rest.one_of("the program", &PROGRAMS)?,
+            ));
+        }
+        "restart" => {
+            let program = rest.one_of("the program", &PROGRAMS)?;
+            return Ok(Command::Program(Deed::Restart, program));
+        }
         _ => {
             let Some(first) = words.first() else {
                 return Err(String::from("there is no command").into());
@@ -367,7 +379,7 @@ fn belongs_to_sim(word: &Word) -> Option<String> {
         "stop" | "exit" | "quit" | "end" => Some(format!(
             "{text} is no command of a scenario. It ends by itself after its last line"
         )),
-        "start" | "record" | "shell" | "help" => Some(format!(
+        "start" | "reset" | "play" | "record" | "shell" | "help" => Some(format!(
             "{text} is no command of a scenario, only of the program sim"
         )),
         "sim" => Some("here a command is written without sim in front".into()),

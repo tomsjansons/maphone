@@ -18,8 +18,40 @@ pub enum Command {
     World(WorldCommand),
     /// Something with a screen.
     Screen(Window, Act),
+    /// Something with one of the programs themselves.
+    Program(Deed, Program),
     /// Shows what has happened so far.
     Log,
+}
+
+/// What to do with a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    /// Ends it at once, without letting it tidy up.
+    Kill,
+    /// Starts it again. If it still runs, it is killed first.
+    Restart,
+}
+
+/// One of the programs of an instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Program {
+    /// The made-up world. Begins anew when it is started again.
+    World,
+    /// The phone service.
+    Phone,
+    /// What draws the phone's screen.
+    Screen,
+}
+
+impl Program {
+    /// All there are.
+    pub const ALL: [Self; 3] = [Self::World, Self::Phone, Self::Screen];
+
+    /// Its word in a command.
+    pub fn word(self) -> &'static str {
+        word_for(&PROGRAMS, &self)
+    }
 }
 
 /// Which screen.
@@ -105,6 +137,12 @@ pub(crate) const REQUESTS: [(&str, RequestKind); 14] = [
     ("wake-at", RequestKind::WakeAt),
 ];
 
+pub(crate) const PROGRAMS: [(&str, Program); 3] = [
+    ("world", Program::World),
+    ("phone", Program::Phone),
+    ("screen", Program::Screen),
+];
+
 /// How keys are called. In one word each, as a command has no quotes for them.
 pub(crate) const KEYS: [(&str, Key); 6] = [
     ("power", Key::Power),
@@ -148,6 +186,8 @@ impl fmt::Display for Command {
                 }
                 write!(f, "{act}")
             }
+            Self::Program(Deed::Kill, program) => write!(f, "kill {}", program.word()),
+            Self::Program(Deed::Restart, program) => write!(f, "restart {}", program.word()),
             Self::Log => f.write_str("log"),
         }
     }

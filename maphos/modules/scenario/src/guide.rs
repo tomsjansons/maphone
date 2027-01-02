@@ -132,6 +132,18 @@ pub const GUIDE: &[Usage] = &[
         r#"wait "Call ended" within 30s"#,
         "Lets time pass until it is so. Fails after 1 minute of made-up time, or after LENGTH",
     ),
+    usage(
+        "kill",
+        "kill world|phone|screen",
+        "kill phone",
+        "Ends a program at once, and waits until the others have noticed",
+    ),
+    usage(
+        "restart",
+        "restart world|phone|screen",
+        "restart phone",
+        "Starts a program again, and kills it first if it still runs. The world begins anew",
+    ),
     usage("log", "log", "log", "Shows what has happened so far"),
     usage(
         "controls",

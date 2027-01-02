@@ -164,6 +164,9 @@ fn choose_command(bytes: &mut Bytes<'_>) -> Command {
     } else {
         Window::Phone
     };
+    if bytes.below(16) == 0 {
+        return some_deed(bytes);
+    }
     Command::World(match bytes.below(18) {
         0 => WorldCommand::CallFrom {
             who: some_who(bytes),
@@ -276,6 +279,16 @@ fn some_name(bytes: &mut Bytes<'_>) -> Named {
             .map(|(_, role)| *role),
         label: some_text(bytes),
     }
+}
+
+fn some_deed(bytes: &mut Bytes<'_>) -> Command {
+    let deed = if bytes.yes() {
+        Deed::Kill
+    } else {
+        Deed::Restart
+    };
+    let program = bytes.pick(&Program::ALL).copied();
+    Command::Program(deed, program.unwrap_or(Program::World))
 }
 
 fn some_target(bytes: &mut Bytes<'_>) -> Target {
@@ -593,7 +606,8 @@ fn lie(bytes: &mut Bytes<'_>) -> Option<Event> {
     if bytes.byte() != 1 {
         return None;
     }
-    Some(match bytes.below(6) {
+    Some(match bytes.below(7) {
+        5 => Event::Program,
         0 => Event::World(Ok(WorldDone::Time {
             at: Millis::choose(bytes),
             target: Millis::choose(bytes),
@@ -618,6 +632,7 @@ fn reply(
     match to {
         Next::Quiet => Event::Quiet,
         Next::Log => Event::Logged,
+        Next::Program(..) => Event::Program,
         Next::Sleep(nap) => {
             assert!(real, "only if the clock is real");
             *moved = moved.plus(nap);
@@ -746,7 +761,13 @@ fn record(bytes: &mut Bytes<'_>) {
     let mut expected = 0;
     while !bytes.is_empty() {
         at = at.plus(Millis(bytes.byte().into()));
-        lines.extend(match bytes.below(5) {
+        lines.extend(match bytes.below(6) {
+            4 => {
+                expected += 2;
+                let mut lines = recorder.gone(Program::Screen);
+                lines.extend(recorder.screen_back());
+                lines
+            }
             0 => {
                 let text = some_text(bytes);
                 typed.push_str(&text);
@@ -801,6 +822,7 @@ fn record(bytes: &mut Bytes<'_>) {
             Command::World(WorldCommand::TimeBy { by }) => time = time.plus(by),
             Command::Screen(_, Act::Type { text }) => again.push_str(&text),
             Command::Screen(_, Act::Tap(_) | Act::Press(_))
+            | Command::Program(..)
             | Command::World(WorldCommand::CallFrom { .. }) => {
                 others += 1;
             }

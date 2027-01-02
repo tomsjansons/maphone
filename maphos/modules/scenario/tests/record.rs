@@ -2,7 +2,7 @@
 mod common;
 use common::Outside;
 use device_api::Millis;
-use scenario::{Recorder, read};
+use scenario::{Program, Recorder, read};
 use sim_api::*;
 use world::Event;
 
@@ -146,6 +146,31 @@ fn a_tap_on_something_without_a_label() {
     // This is how the screen should say it.
     let lines = recorder.screen(&tap(Target::At { x: 3, y: 4 }), None);
     assert_eq!(lines, ["tap 3,4"]);
+}
+
+#[test]
+fn programs_that_go_and_come_back() {
+    let mut outside = Outside::new();
+    let mut now = outside.watch();
+    let (mut recorder, _) = Recorder::new(&now);
+    let mut phones = |recorder: &mut Recorder, phones| {
+        now.phones = phones;
+        recorder.world(&WorldReport::Situation(now.clone()))
+    };
+    assert_eq!(phones(&mut recorder, 1), [""; 0]);
+    assert_eq!(phones(&mut recorder, 0), ["kill phone"]);
+    assert_eq!(phones(&mut recorder, 1), ["restart phone"]);
+    assert_eq!(recorder.gone(Program::Screen), ["kill screen"]);
+    assert_eq!(recorder.screen_back(), ["restart screen"]);
+    let typed = ScreenReport::Typed { text: "a".into() };
+    recorder.screen(&typed, Some(Millis(3000)));
+    assert_eq!(recorder.gone(Program::World), ["type \"a\"", "kill world"]);
+    // A new one begins at 0, and the phone finds it a moment later. Nobody has started the phone again for that.
+    let mut new = Outside::new().situation();
+    new.phones = 0;
+    assert_eq!(recorder.world_back(&new), ["restart world"]);
+    assert_eq!(phones(&mut recorder, 1), [""; 0]);
+    assert_eq!(recorder.finish(Some(Millis(2000))), ["time +2s"]);
 }
 
 #[test]

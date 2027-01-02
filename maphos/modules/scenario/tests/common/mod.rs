@@ -220,6 +220,8 @@ impl Outside {
                 RunEvent::Screen(self.screen(command))
             }
             Next::Log => RunEvent::Logged,
+            // There are no programs here, only values.
+            Next::Program(..) => RunEvent::Program,
             Next::Sleep(nap) => {
                 self.steps.push(format!("Sleep {}", nap.0));
                 // The laptop's clock has gone on. The shell of the world tells it that.

@@ -1,5 +1,5 @@
 //! What somebody does, as the lines of a scenario.
-use crate::command::{Act, Command, Window};
+use crate::command::{Act, Command, Deed, Program, Window};
 use crate::words::Plain;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -20,6 +20,9 @@ pub struct Recorder {
     at: Millis,
     /// Typed, and perhaps there is more to come. Keys arrive one by one.
     typed: String,
+    /// How many phones the world has last told of, and whether the phone was seen to go.
+    phones: u32,
+    phone_gone: bool,
 }
 
 impl Recorder {
@@ -64,6 +67,8 @@ impl Recorder {
             written: now.at,
             at: now.at,
             typed: String::new(),
+            phones: now.phones,
+            phone_gone: false,
         };
         (recorder, lines)
     }
@@ -71,9 +76,20 @@ impl Recorder {
     /// Something from the world.
     pub fn world(&mut self, report: &WorldReport) -> Vec<String> {
         let mut lines = Vec::new();
-        // A situation follows from what was done, or from time passing, and that comes by itself when it is played.
-        let WorldReport::Did { at, command, done } = report else {
-            return lines;
+        let (at, command, done) = match report {
+            WorldReport::Did { at, command, done } => (at, command, done),
+            // It follows from what was done, or from time passing, and that comes by itself when it is played. But for the phone.
+            WorldReport::Situation(now) => {
+                let before = core::mem::replace(&mut self.phones, now.phones);
+                if before > 0 && now.phones == 0 {
+                    self.phone_gone = true;
+                    return self.program(Deed::Kill, Program::Phone);
+                }
+                if now.phones > 0 && core::mem::take(&mut self.phone_gone) {
+                    return self.program(Deed::Restart, Program::Phone);
+                }
+                return lines;
+            }
         };
         self.write_typed(&mut lines);
         self.at = self.at.max(*at);
@@ -124,6 +140,32 @@ impl Recorder {
                 lines.push(tap.to_string());
             }
         }
+        lines
+    }
+
+    /// The connection to the world or the screen was lost, so somebody has killed it. Nobody has to say that of the phone, as the
+    /// world does.
+    pub fn gone(&mut self, program: Program) -> Vec<String> {
+        self.program(Deed::Kill, program)
+    }
+
+    /// The screen is there again.
+    pub fn screen_back(&mut self) -> Vec<String> {
+        self.program(Deed::Restart, Program::Screen)
+    }
+
+    /// The world is there again, with what it answers to `watch`. Its time has begun anew.
+    pub fn world_back(&mut self, now: &Situation) -> Vec<String> {
+        let lines = self.program(Deed::Restart, Program::World);
+        (self.written, self.at) = (now.at, now.at);
+        self.phones = now.phones;
+        lines
+    }
+
+    fn program(&mut self, deed: Deed, program: Program) -> Vec<String> {
+        let mut lines = Vec::new();
+        self.begin_act(&mut lines, None);
+        lines.push(Command::Program(deed, program).to_string());
         lines
     }
 

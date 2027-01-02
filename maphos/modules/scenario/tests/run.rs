@@ -385,6 +385,21 @@ fn trouble_ends_it() {
     assert!(play(stuck).contains("only 500ms of 1s have passed"));
 }
 
+/// A program that has died keeps the others from getting quiet. So its restart can't wait for that.
+#[test]
+fn a_restart_comes_before_quiet() {
+    let mut run = Run::new(read("restart phone\nkill world").unwrap());
+    let restart = Next::Program(Deed::Restart, Program::Phone);
+    assert_eq!(run.step(Event::Begin).next, restart);
+    let turn = run.step(Event::Program);
+    let told = turn.told.map(|told| told.to_string());
+    let wanted = "line 1: restart phone -> it was started";
+    assert_eq!((told.as_deref(), turn.next), (Some(wanted), Next::Quiet));
+    let kill = Next::Program(Deed::Kill, Program::World);
+    assert_eq!(run.step(Event::Quiet).next, kill);
+    assert_eq!(run.step(Event::Program).next, Next::Quiet);
+}
+
 #[test]
 fn nothing_to_do() {
     let mut run = Run::new([]);

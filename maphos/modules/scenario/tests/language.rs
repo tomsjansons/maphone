@@ -89,6 +89,8 @@ fn everything_comes_back_the_same() {
         "press back-tab",
         "press escape",
         "log",
+        "kill phone",
+        "restart screen",
         "expect \"Answer\"",
         "expect \"off\"",
         "expect off",
@@ -233,7 +235,7 @@ fn all_that_is_wrong_is_said_at_once() {
         said,
         [
             "line 1: bttery is no command. Did you mean battery?\n  possible: call, text, other, battery, charging, \
-             network, time, device, fault, no, situation, tree, screenshot, tap, type, press, expect, wait, log, controls",
+             network, time, device, fault, no, situation, tree, screenshot, tap, type, press, expect, wait, kill, restart, log, controls",
             "line 3: 101 is no number from 0 to 100\n  possible: battery 0..100. For example: battery 3",
         ]
     );
@@ -300,6 +302,7 @@ fn errors_say_what_is_possible() {
     says("time 2027-01-04 10:00 +15:00", &["at most 14 hours"]);
     says("tree --styl", &["--styl is too much", "--style"]);
     says("tap", &["the label or position is missing"]);
+    says("kill", &["the program is missing", "world, phone, screen"]);
     says("press", &["the key is missing", "back-tab"]);
     says("press powr", &["powr is no key. Did you mean power?"]);
     // Words that no scenario has. None of them is a slip of the pen.

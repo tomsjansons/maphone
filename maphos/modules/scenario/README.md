@@ -12,7 +12,7 @@ recorded. Only a core: it sends nothing and opens no file.
 
 ## Does not handle
 - Files, sockets, the terminal, when it is quiet, showing JSON, keeping what is needed after a failure: `sim`.
-- `start`, `stop`, `record` and `shell`. Those are words of `sim` alone.
+- `start`, `stop`, `reset`, `play`, `record` and `shell`. Those are words of `sim` alone.
 - The rules for every screen. The screen answers `expect rules` itself, from `ui`.
 - What is possible in the world, such as whether somebody has this name: `world` says no, and the run ends with that.
 
@@ -44,6 +44,8 @@ Empty lines do nothing.
 | `press KEY` | `press power` | `power`, `enter`, `backspace`, `tab`, `back-tab` or `escape`. Power turns the phone on and off |
 | `expect WHAT` | `expect "Answer" height >= 48` | Fails if it isn't so now |
 | `wait WHAT [within LENGTH]` | `wait "Call ended" within 30s` | Lets time pass until it is so, for 1 minute at most if not said |
+| `kill world`, `phone` or `screen` | `kill phone` | Ends a program at once. The others have noticed it afterwards |
+| `restart world`, `phone` or `screen` | `restart phone` | Starts it again, and kills it first if it still runs. The world begins anew |
 | `log` | `log` | |
 | `controls ...` | `controls tap "Anna calls"` | `tree`, `screenshot`, `tap`, `type`, `press`, `expect`, `wait` in the window with the controls |
 
@@ -112,12 +114,14 @@ line 7: expect "Answre" -> FAILED: expected "Answre", but nothing is called that
 | `World(command)` | Send it to `world.sock` | `World(reply)` |
 | `Screen(window, command)` | Send it to `screen.sock` or `controls.sock` | `Screen(reply)` |
 | `Log` | Show the log | `Logged` |
+| `Program(deed, program)` | Kill it, and wait until the others have noticed. Or start it | `Program` |
 | `Sleep(length)` | Let so much real time pass. Only with the real clock | `Slept` |
 | `End(result)` | Stop. An error names the command and the reason | |
 
 If a step can't be done at all, the event is `Trouble(why)`, and the run ends with that. The first event is `Begin`.
 
-- **Quiet** comes before the first command, after each one, and after each stop of the time.
+- **Quiet** comes before the first command, after each one, and after each stop of the time. Not before `kill` and `restart` at the
+  start: the program may have died, and then it can't get quiet.
 - **Time** goes from one thing that is due to the next. After 100,000 of them within one command the run fails, so it always comes to
   an end.
 - **A reply of the wrong kind** ends the run, such as a battery after `network slow`.
@@ -139,7 +143,8 @@ Send `watch` to the world and to the phone's screen. The answer of the world goe
   came before it.
 - **A tap on something without a label** has to be reported with its position. With an empty label nobody knows where it was, so the recorder
   writes only a comment.
-- Keys that come one after the other become one `type`. The time between them is lost.
+- **Programs that are killed and started again** become lines too: `gone` and `screen_back` or `world_back`. The world tells of the phone.
+- Letters that come one after the other become one `type`. The time between them is lost.
 
 ## Tests
 `cargo test -p scenario`. `tests/common` has the real `world` and a tiny phone, so scenarios are really played there,

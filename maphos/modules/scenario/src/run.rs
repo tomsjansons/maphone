@@ -1,5 +1,5 @@
 //! Plays a scenario. It is told what came of the last step, and says the next one.
-use crate::command::{Act, Command, Line, Window};
+use crate::command::{Act, Command, Deed, Line, Program, Window};
 use crate::expect::{Expect, Mismatch};
 use crate::times::Span;
 use alloc::collections::VecDeque;
@@ -25,6 +25,8 @@ pub enum Event {
     Screen(Result<ScreenDone, ScreenProblem>),
     /// The log was shown. For [`Next::Log`].
     Logged,
+    /// The program was killed or started. For [`Next::Program`].
+    Program,
     /// So much real time has passed. For [`Next::Sleep`].
     Slept,
     /// It didn't work at all: it doesn't get quiet, a program doesn't answer, the log can't be read. Says why.
@@ -42,6 +44,8 @@ pub enum Next {
     Screen(Window, ScreenCommand),
     /// Show the log.
     Log,
+    /// Kill this program, and wait until the others have noticed. Or start it, without waiting for more.
+    Program(Deed, Program),
     /// Let so much real time pass. Only if the clock of the world is the real one, which nobody can move.
     Sleep(Millis),
     /// Nothing more. This is how it went.
@@ -80,6 +84,8 @@ pub enum Done {
     After(Millis),
     /// The log was shown.
     Logged,
+    /// The program was killed or started.
+    Program(Deed),
     /// So much real time has passed.
     Slept(Millis),
 }
@@ -188,7 +194,11 @@ impl Run {
             (Doing::Ended(result), _) => self.end(result),
             (_, Event::Trouble(why)) => self.fail(Why::Trouble(why)),
             // A phone that has only just connected isn't noticed until it is quiet.
-            (Doing::Nothing, Event::Begin) => next(Next::Quiet),
+            (Doing::Nothing, Event::Begin) => match self.lines.front().map(|line| &line.command) {
+                // It may be the one that keeps it from getting quiet.
+                Some(Command::Program(..)) => self.begin(),
+                _ => next(Next::Quiet),
+            },
             (Doing::Settling, Event::Quiet) => self.begin(),
             (Doing::Asked, Event::World(reply)) => match reply {
                 Ok(done) => self.answered(Done::World(done)),
@@ -199,6 +209,10 @@ impl Run {
                 Err(why) => self.fail(Why::Screen(why)),
             },
             (Doing::Asked, Event::Logged) => self.answered(Done::Logged),
+            (Doing::Asked, Event::Program) => match self.lines.front().map(|line| &line.command) {
+                Some(Command::Program(deed, _)) => self.done(Done::Program(*deed)),
+                _ => self.fail(Why::Trouble("no program should have been touched".into())),
+            },
             (Doing::Moving(before), Event::World(reply)) => match reply {
                 Ok(WorldDone::Time { at, target, clock }) => {
                     self.moved(before, at, target, WorldDone::Time { at, target, clock })
@@ -233,6 +247,7 @@ impl Run {
             ),
             Command::World(command) => (Doing::Asked, Next::World(command.clone())),
             Command::Log => (Doing::Asked, Next::Log),
+            Command::Program(deed, program) => (Doing::Asked, Next::Program(*deed, *program)),
             Command::Screen(window, act) => {
                 let (doing, command) = match act {
                     Act::Tree { style, .. } => {
@@ -260,7 +275,7 @@ impl Run {
     fn act(&self) -> Option<&Act> {
         match &self.lines.front()?.command {
             Command::Screen(_, act) => Some(act),
-            Command::World(_) | Command::Log => None,
+            Command::World(_) | Command::Log | Command::Program(..) => None,
         }
     }
 
@@ -524,6 +539,8 @@ impl fmt::Display for Done {
             Self::After(Millis(0)) => f.write_str("it is so already"),
             Self::After(waited) => write!(f, "it is so after {}", Span(*waited)),
             Self::Logged => f.write_str("shown"),
+            Self::Program(Deed::Kill) => f.write_str("it is gone, and the others have noticed"),
+            Self::Program(Deed::Restart) => f.write_str("it was started"),
             Self::Slept(slept) => write!(f, "{} have passed on the laptop's clock", Span(*slept)),
         }
     }
