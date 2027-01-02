@@ -799,3 +799,14 @@ With the user, on the images with suspend:
 - 25 faults put into `phone` on purpose. 23 were caught by the two together and one by the nonsense alone. The last, keeping a call that isn't in
   the whole state any more, can't happen with this world, and has a test of its own. At first one more was missed, that the phone
   tries only once to hang up: the fuzz target now checks that, and makes what the user wants next go wrong more often.
+
+### maphOS: the test screen
+- New in `maphos/modules/`: `test-screen`, `screen-program` with what every program with a screen shares, and `screen-world`, which tests
+  the real world, phone and test screen together. No window yet, only commands and pictures. Only on the laptop.
+- New in `sim-api` and `ui`: pressing keys and the power button, a tap by role and label, the theme's colours by name, and
+  asking a screen which rules it breaks.
+- Each page keeps all rules of `ui` at the A30's size and at 1080x2400, light and dark. Looked at the pictures too, and corrected a few pages.
+- 10 tests with the real programs take about a second together. They never sleep, and each has its own folder.
+- Fuzzed for 45 seconds each: `screen-program` 3,350 runs, `test-screen` 5,791. Nothing found in these. Before that, it found that a finger
+  lifted outside the screen was reported as a tap that can't be repeated.
+- 12 faults put in on purpose, one at a time. A test or the fuzz target caught each. Three were caught by the fuzz target alone.
