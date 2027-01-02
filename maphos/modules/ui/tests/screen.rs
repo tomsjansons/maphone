@@ -747,3 +747,37 @@ fn a_button_that_vanishes_under_the_finger_leaves_the_focus() {
     ui.tap(&mut frame, &Target::At { x, y }).unwrap();
     assert!(!node(&frame, "Message").focused);
 }
+
+/// Otherwise nobody knows that there is more.
+#[test]
+fn a_list_that_scrolls_has_a_bar() {
+    let mut ui = Ui::new();
+    let mut bar = |count: usize, wheel: i32| {
+        ui.forget();
+        let entries = (0..count).map(|n| {
+            text(format!("{n}"))
+                .height(Size::Fixed(100))
+                .fill(Tone::Surface)
+        });
+        let root: Element<Action> = column(vec![list(entries.collect())]);
+        let mut frame = ui.show(&PLAIN, root);
+        ui.input(
+            &mut frame,
+            Input::Wheel {
+                x: 9,
+                y: 9,
+                by: wheel,
+            },
+        );
+        let picture = ui.draw(&frame);
+        let line = PLAIN.theme.color(Tone::Line);
+        let high = (0..400).filter(|y| picture.pixel(299, *y) == Some(line));
+        let high: Vec<u32> = high.collect();
+        high.first().map(|first| (*first, high.len()))
+    };
+    assert_eq!(bar(4, 0), None, "all of it can be seen");
+    assert_eq!(bar(8, 0), Some((0, 200)));
+    assert_eq!(bar(8, 200), Some((100, 200)));
+    assert_eq!(bar(8, 9999), Some((200, 200)));
+    assert_eq!(bar(200, 0), Some((0, 24)));
+}

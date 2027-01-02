@@ -293,3 +293,18 @@ fn a_theme_has_names() {
     assert!(json.contains(r##""theme":{"accept":"#1a7f37"}"##), "{json}");
     assert_eq!(serde_json::from_str::<Tree>(&json).unwrap(), tree);
 }
+
+#[test]
+fn why_nothing_can_be_done() {
+    for (why, json, words) in [
+        (ScreenProblem::Off, r#""off""#, "the screen is off"),
+        (
+            ScreenProblem::NoConnection,
+            r#""no_connection""#,
+            "the screen has no connection",
+        ),
+    ] {
+        assert_eq!(serde_json::to_string(&why).unwrap(), json);
+        assert_eq!(why.to_string(), words);
+    }
+}

@@ -42,6 +42,13 @@ fn main() -> ExitCode {
 ## Good to know
 - **The app hears each answer together with its request**, so it needs no numbers. What isn't answered when the connection is lost never will
   be: `Event::Lost`.
+- **A request that can't be read there,** or is too long to be sent, comes back as `Event::Unanswered`. Don't wait for it any more, and say so.
+- **`App::is_connected`:** say `false` while there is nothing to show without the other program. Then a tap, text and the power button fail
+  with `NoConnection`. While something can still be tapped, taps and text work as always. On a screen that is off, taps and text fail with `Off`. By hand
+  nothing happens either, and nobody is told.
+- **A tree has to fit into one line, 1 MiB.** With style that is enough for about 2800 elements, or 470 contacts on the test screen, and without style
+  for about 8000. Above that the answer is `TreeTooLong`, which says what to ask for instead: the tree without style, the rules or a
+  screenshot. `expect` of `sim` always asks for the style, but for `expect rules`, so it fails then too.
 - **`Connected` is the moment to ask for something**, such as `watch` of the world. The phone shows itself without.
 - **Watching:** each tap, text and key is told, by hand or by command. A tap by hand is told by its label if that is enough to find the
   button again, or else by position. Nobody is told of scrolling by hand, and a tap by label scrolls as far as it needs. So
@@ -51,6 +58,6 @@ fn main() -> ExitCode {
 - A relative file name for a screenshot is relative to where the program was started.
 
 ## Tests
-`cargo test -p screen-program`. The fuzz target does the same on two screens, once by hand and once from what was reported, and both must show
+`cargo test -p screen-program`. `tests/shell.rs` has the program talk to one that can't read it. The fuzz target does the same on two screens, once by hand and once from what was reported, and both must show
 the same. With a real app and real sockets it is tested in [test-screen](../test-screen/README.md) and
 [screen-world](../screen-world/README.md).

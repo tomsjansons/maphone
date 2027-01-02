@@ -37,6 +37,7 @@ Messages that control the simulator. `sim` and the controls send the same ones, 
   100 %, and means the same on every screen.
 - **`rules`** is answered by the screen, with what `ui` calls violations. They can't be worked out from a tree: it
   doesn't say which text is cut off on purpose.
+- A tree that doesn't fit into a line of 1 MiB is answered with `TreeTooLong`. With the style that happens from about 2800 elements on.
 - A tree can be 50 elements deep. Deeper JSON can't be read.
 
 It has no fuzz target, as there is nothing here that decides.

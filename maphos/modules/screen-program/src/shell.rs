@@ -6,7 +6,7 @@
 use crate::{App, Event, Options, Outcome, Program, Reply, RequestOf};
 use serde::Serialize;
 use sim_api::{ScreenCommand, ScreenDone, ScreenProblem, ScreenProtocol, ScreenReport};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::process::ExitCode;
 use std::string::{String, ToString};
 use std::time::Duration;
@@ -170,7 +170,13 @@ impl<A: App> Running<A> {
             }
             What::Message(_) => return self.note("unexpected", &"not a message for here"),
             What::Unreadable(why) => return self.note("unreadable", &why),
-            What::Refused { id, error } => return self.note("refused", &(id, error)),
+            What::Refused { id, error } => {
+                self.note("refused", &(id, error));
+                let Some(request) = id.and_then(|id| self.asked.remove(&id)) else {
+                    return;
+                };
+                Event::Unanswered { request }
+            }
         };
         let requests = self.program.step(event);
         self.ask(requests);
@@ -217,7 +223,8 @@ impl<A: App> Running<A> {
     }
 
     fn ask(&mut self, requests: Vec<RequestOf<A>>) {
-        for request in requests {
+        let mut requests = VecDeque::from(requests);
+        while let Some(request) = requests.pop_front() {
             self.note("ask", &request);
             let sent = match self.link {
                 Some(link) => self.hub.request(self.other, link, request.clone()),
@@ -225,7 +232,14 @@ impl<A: App> Running<A> {
             };
             match sent {
                 Ok(id) => _ = self.asked.insert(id, request),
-                Err(why) => self.check(Err(why)),
+                Err(why) => {
+                    let too_long = matches!(why, NotSent::Unwritable(_));
+                    self.check(Err(why));
+                    // Otherwise the connection is lost, and the app hears of that.
+                    if too_long {
+                        requests.extend(self.program.step(Event::Unanswered { request }));
+                    }
+                }
             }
         }
     }

@@ -41,8 +41,12 @@ Labels are whole: `expect "Call ended"`.
 
 ## Good to know
 - **Calls take the whole screen.** What was typed is still there afterwards.
+- **Calls keep the phone's order,** so a new one comes below, and no button moves when somebody calls. When a call ends, those below move
+  up. So what ends a call is always in the left half, and `Answer`, `Hold`, `Resume` and `Keys` are in the right one: a tap that comes too late
+  can still meet another call, but it never answers instead of refusing, or the other way round. Only the keys for tones are on both sides.
 - **What the phone would refuse can't be tapped.** `src/can.rs` has the same rules as the phone. If it refuses all the same, it says why.
 - **The same isn't asked twice** before the phone has answered, so a double tap sends one text. Tones are the exception.
+- **If the phone can't read a request,** the screen says so, and the same can be asked again.
 - **A text stays in its field until the phone has stored it.** If the phone service goes away before, the screen says to look whether the
   text was sent.
 - The newest text is at the top, as a list in `ui` starts there.

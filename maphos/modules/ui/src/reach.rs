@@ -80,31 +80,74 @@ impl<A> Frame<A> {
         }
     }
 
+    /// Everything of which a part lies in `place` in this view, each with that part, in the order of drawing. The same as
+    /// asking [`Frame::seen`] of each element, but it leaves out whatever lies elsewhere with all that is inside. So it is
+    /// as quick in a long list as in a short one.
+    pub(crate) fn within(&self, place: Area, view: &View) -> Vec<(usize, Area)> {
+        let root = self.items.first().map(|_| (0, place, 0));
+        self.found(view, root.into_iter().collect())
+    }
+
+    /// The same for what is inside of a list, and nothing around that list cuts anything off.
+    fn within_list(&self, list: usize, place: Area, view: &View) -> Vec<(usize, Area)> {
+        let lower = self.lower(list, view).saturating_add(view.by(list));
+        self.found(view, self.children_at(list, place, lower))
+    }
+
+    /// `open` are those to look at, the next one last: the element, what may be seen of it, and how much lower it lies.
+    fn found(&self, view: &View, mut open: Vec<(usize, Area, i32)>) -> Vec<(usize, Area)> {
+        let mut found = Vec::new();
+        while let Some((index, clip, lower)) = open.pop() {
+            let Some(item) = self.items.get(index) else {
+                continue;
+            };
+            let Some(part) = clip.meet(item.area.lower(lower)) else {
+                continue;
+            };
+            found.push((index, part));
+            if let Some(clip) = clip.meet(item.inside.lower(lower)) {
+                let lower = lower.saturating_add(view.by(index));
+                open.append(&mut self.children_at(index, clip, lower));
+            }
+        }
+        found
+    }
+
+    /// The children that may lie in `clip` if they are this much lower than now, the last one first.
+    fn children_at(&self, index: usize, clip: Area, lower: i32) -> Vec<(usize, Area, i32)> {
+        let Some(item) = self.items.get(index) else {
+            return Vec::new();
+        };
+        let area = |child: &usize| {
+            let item = self.items.get(*child);
+            item.map_or(Area::default(), |item| item.area.lower(lower))
+        };
+        let mut children = item.children.as_slice();
+        if item.downwards {
+            let from = children.partition_point(|child| area(child).bottom() <= clip.y);
+            let to = children.partition_point(|child| area(child).y < clip.bottom());
+            children = children.get(from..to).unwrap_or_default();
+        }
+        let children = children.iter().rev();
+        children.map(|child| (*child, clip, lower)).collect()
+    }
+
     /// The parts of `start` where a tap would get to this element, if of the later ones only `others` were there.
-    fn free(
-        &self,
-        index: usize,
-        start: Option<Area>,
-        others: core::ops::Range<usize>,
-        seen: impl Fn(usize) -> Option<Area>,
-    ) -> Vec<Area> {
+    fn free(&self, index: usize, start: Option<Area>, others: &[(usize, Area)]) -> Vec<Area> {
         let mut free = Vec::new();
         // Where nothing was found yet, from the top down.
         let mut open: Vec<Area> = start.into_iter().collect();
-        for other in others.rev() {
+        for (other, area) in others.iter().rev() {
             if open.is_empty() {
                 break;
             }
-            if !self.items.get(other).is_some_and(Item::stops) {
+            if !self.items.get(*other).is_some_and(Item::stops) {
                 continue;
             }
-            let Some(area) = seen(other) else {
-                continue;
-            };
-            if !self.takes_tap(index, other) {
-                free.extend(open.iter().filter_map(|part| part.meet(area)));
+            if !self.takes_tap(index, *other) {
+                free.extend(open.iter().filter_map(|part| part.meet(*area)));
             }
-            open = open.iter().flat_map(|part| part.around(area)).collect();
+            open = open.iter().flat_map(|part| part.around(*area)).collect();
         }
         free.append(&mut open);
         free
@@ -116,8 +159,8 @@ impl<A> Frame<A> {
         if self.over_middle(index, view).is_none() {
             return Some(seen.middle());
         }
-        let others = index + 1..self.items.len();
-        let free = self.free(index, Some(seen), others, |other| self.seen(other, view));
+        let others = from(self.within(seen, view), index + 1);
+        let free = self.free(index, Some(seen), &others);
         let largest = free.into_iter().max_by_key(|part| part.size())?;
         Some(largest.middle())
     }
@@ -125,11 +168,10 @@ impl<A> Frame<A> {
     /// What takes the tap in its middle.
     pub(crate) fn over_middle(&self, index: usize, view: &View) -> Option<usize> {
         let (x, y) = self.seen(index, view)?.middle();
-        let later = self.items.iter().enumerate().skip(index + 1).rev();
-        later
-            .filter(|(_, item)| item.stops())
-            .map(|(other, _)| other)
-            .find(|other| self.seen(*other, view).is_some_and(|area| area.has(x, y)))
+        let there = from(self.within(Area::pixel(x, y), view), index + 1);
+        let mut there = there.into_iter().rev().map(|(other, _)| other);
+        there
+            .find(|other| self.items.get(*other).is_some_and(Item::stops))
             .filter(|other| self.takes_tap(index, *other))
     }
 
@@ -174,13 +216,14 @@ impl<A> Frame<A> {
     fn beside(&self, index: usize, list: usize, view: &View) -> Option<View> {
         let end = self.items.get(list)?.end;
         // What is in the list moves together with the element, and everything else stays.
-        let moving = |other| self.part(other, view, Some(list));
-        let own = self.free(index, moving(index), index + 1..end, moving);
+        let own = self.part(index, view, Some(list));
+        let others = own.map(|own| self.within_list(list, own, view));
+        let own = self.free(index, own, &from(others.unwrap_or_default(), index + 1));
         let inside = self.items.get(list)?.inside;
         let inside = inside.lower(self.lower(list, view));
         let room = self.seen(list, view).and_then(|seen| seen.meet(inside));
-        let others = end..self.items.len();
-        let room = self.free(index, room, others, |other| self.seen(other, view));
+        let others = room.map(|room| self.within(room, view));
+        let room = self.free(index, room, &from(others.unwrap_or_default(), end));
         let mut best = (0, 0);
         for part in &own {
             for place in &room {
@@ -211,4 +254,10 @@ impl<A> Frame<A> {
             self.reachable(index)
         }
     }
+}
+
+/// Without those before `first`.
+fn from(mut items: Vec<(usize, Area)>, first: usize) -> Vec<(usize, Area)> {
+    items.retain(|(index, _)| *index >= first);
+    items
 }

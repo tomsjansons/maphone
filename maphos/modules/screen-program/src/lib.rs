@@ -40,13 +40,18 @@ pub trait App {
         true
     }
 
+    /// Whether it has from the other program what it shows. If not, and nothing can be tapped, that is the reason given.
+    fn is_connected(&self) -> bool {
+        true
+    }
+
     /// Everything on the screen.
     fn view(&self) -> Element<Self::Action>;
 
     /// Something happened. Says what to ask the other program.
     fn step(&mut self, event: EventOf<Self>) -> Vec<RequestOf<Self>>;
 
-    /// Somebody pressed the power button. `None` if there is none.
+    /// Somebody pressed the power button. `None` if there is none. Without a connection it does nothing.
     fn power(&mut self) -> Option<Vec<RequestOf<Self>>> {
         None
     }
@@ -77,6 +82,12 @@ pub enum Event<D, Q, A, R> {
         request: Q,
         /// What it says.
         answer: A,
+    },
+    /// This was asked, and no answer will come: one of the two programs can't read what the other one wrote, or it is too long
+    /// for a line.
+    Unanswered {
+        /// What was asked.
+        request: Q,
     },
     /// The user did this on the screen.
     Did(D),

@@ -15,6 +15,10 @@ impl Area {
         Self { x, y, w, h }
     }
 
+    pub fn pixel(x: i32, y: i32) -> Self {
+        Self::new(x, y, 1, 1)
+    }
+
     pub fn right(self) -> i32 {
         self.x.saturating_add(self.w)
     }

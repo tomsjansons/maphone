@@ -1,4 +1,5 @@
 //! A screen at one moment: the tree that was given, and where everything in it lies.
+use crate::area::Area;
 use crate::element::Element;
 use crate::layout::Item;
 use crate::reach::View;
@@ -91,6 +92,11 @@ impl<A> Frame<A> {
     /// be tapped doesn't count.
     pub fn find_to_tap(&self, label: &str) -> Result<NodeId, ScreenProblem> {
         self.search_to_tap(label, None).map(number)
+    }
+
+    /// Whether anything at all can be tapped now, maybe after scrolling.
+    pub fn can_be_tapped(&self) -> bool {
+        !self.can_be_used().is_empty()
     }
 
     pub(crate) fn search(&self, label: &str, role: Option<Role>) -> Result<usize, ScreenProblem> {
@@ -212,9 +218,9 @@ impl<A> Frame<A> {
 
     /// The topmost element at this pixel that a finger can't go through.
     pub(crate) fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        self.items
-            .iter()
-            .rposition(|item| item.stops() && item.visible.is_some_and(|visible| visible.has(x, y)))
+        let there = self.within(Area::pixel(x, y), &View::default());
+        let mut there = there.into_iter().rev().map(|(index, _)| index);
+        there.find(|index| self.items.get(*index).is_some_and(Item::stops))
     }
 
     /// The element itself or the nearest around it that can be tapped.

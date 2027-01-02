@@ -854,3 +854,12 @@ With the user, on the images with suspend:
 - **Different from the design:** `sim record` counts for quiet, or a tap and a call could be written down in the wrong order.
 - The 11 tests with the real programs take 1 to 2 seconds together, all scenarios included. They ran 24 times with others going on, and never failed.
 - Tried from the laptop: two phones at once, mum calls, tree, tap, picture, and recording. A command takes about a quarter of a second.
+
+### maphOS: findings of a review of the test screen and `ui`
+- **Calls keep their order.** A second call that came in used to put its `Refuse` and `Answer` where `Hold` and `Keys` of the first one were. Now it comes
+  below. What ends a call is always on the left and `Answer`, `Hold` and `Resume` on the right, so a call that moves up can't turn a tap into the opposite.
+- **Checking the rules** of a screen with 500 contacts took 20 seconds in the build of `sim`, and now 43 ms. `ui` looks only at what lies at a place.
+- A list with more than can be seen has a bar.
+- A tap on a screen that is off or has no connection says so, and so does the power button without a connection. A tree that is too long for a line says what to ask for
+  instead. What the phone can't read is shown, and can be asked again.
+- Each fix was taken out again once, and a test failed each time.

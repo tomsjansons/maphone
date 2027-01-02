@@ -1,7 +1,9 @@
 //! A list of things to draw, and the pixels they give.
 use crate::area::Area;
 use crate::frame::Frame;
+use crate::layout::Item;
 use crate::text::{Block, Fonts};
+use crate::theme::Tone;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use sim_api::{Color, Rect};
@@ -9,6 +11,11 @@ use tiny_skia::{
     FillRule, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, PremultipliedColorU8, Shader,
     Transform,
 };
+
+/// How wide the bar of a list is.
+const BAR: u16 = 3;
+/// It isn't shorter than this, however long the list is.
+const SHORTEST_BAR: u16 = 24;
 
 /// Something to draw. Nothing outside `clip` is drawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +105,18 @@ impl<A> Frame<A> {
     /// What to draw, from back to front.
     pub fn draws(&self) -> Vec<Draw> {
         let mut draws = Vec::new();
-        for item in self.items.iter().filter(|item| Self::is_drawn(item)) {
+        // Lists whose end hasn't come yet. Each has its bar on top of what is inside it, and below what follows.
+        let mut lists: Vec<&Item<A>> = Vec::new();
+        for (index, item) in self.items.iter().enumerate() {
+            while let Some(list) = lists.pop_if(|list| list.end <= index) {
+                draws.extend(self.bar(list));
+            }
+            if item.scroll.is_some() {
+                lists.push(item);
+            }
+            if !Self::is_drawn(item) {
+                continue;
+            }
             let Some(visible) = item.visible else {
                 continue;
             };
@@ -150,7 +168,37 @@ impl<A> Frame<A> {
                 });
             }
         }
+        draws.extend(lists.iter().rev().filter_map(|list| self.bar(list)));
         draws
+    }
+
+    /// The bar at the right of a list that has more than can be seen. It says where one is. It is only drawn, and no
+    /// element: taps go through, and it isn't in the described tree.
+    fn bar(&self, list: &Item<A>) -> Option<Draw> {
+        let area = self.bar_area(list)?;
+        let clip = area.meet(list.visible?)?;
+        let color = faded(self.screen.theme.color(Tone::Line), list.opacity);
+        (list.opacity > 0).then(|| Draw::Fill {
+            rect: area.into(),
+            clip: clip.into(),
+            radius: 0,
+            color,
+        })
+    }
+
+    pub(crate) fn bar_area(&self, list: &Item<A>) -> Option<Area> {
+        let scroll = list.scroll.filter(|scroll| scroll.range > 0)?;
+        let (inside, wide) = (list.inside, self.screen.px(BAR).max(1).min(list.inside.w));
+        let part = |of: i32, by: i32, all: i64| {
+            let part = i64::from(of) * i64::from(by) / all.max(1);
+            i32::try_from(part).unwrap_or(0)
+        };
+        let all = i64::from(inside.h) + i64::from(scroll.range);
+        let least = self.screen.px(SHORTEST_BAR).min(inside.h);
+        let high = part(inside.h, inside.h, all).max(least);
+        let down = part(inside.h - high, scroll.offset, scroll.range.into());
+        let (x, y) = (inside.right() - wide, inside.y.saturating_add(down));
+        Some(Area::new(x, y, wide, high))
     }
 }
 

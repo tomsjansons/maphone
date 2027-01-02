@@ -3,7 +3,7 @@ use crate::{App, Event, EventOf, Options, Outcome, Program, Reply, RequestOf};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use sim_api::{Key, Role, ScreenCommand, ScreenDone, ScreenReport, Target};
+use sim_api::{Key, Role, ScreenCommand, ScreenDone, ScreenProblem, ScreenReport, Target};
 use ui::{Element, Input, Screen, Ui, button, column, field, list, row, text};
 use wire::chance::Bytes;
 
@@ -68,6 +68,7 @@ impl App for Form {
             Event::Lost => self.told = "lost".into(),
             Event::Reported(told) => self.told = told,
             Event::Answered { request, answer } => self.told = format!("{request}: {answer}"),
+            Event::Unanswered { request } => self.told = format!("{request}?"),
             Event::Did(Action::Tap(n)) => self.tapped = Some(n),
             Event::Did(Action::Write(text)) => {
                 let letters = text.chars().filter(|c| c.is_alphabetic());
@@ -89,6 +90,7 @@ impl App for Form {
 /// - what is reported, done again on a second screen, gives the same app, the same requests and the same focus. This leaves out
 ///   scrolling by hand, as nobody is told of that, and taps by position once the two are scrolled differently: a tap by label
 ///   shows all of the button first, and a finger doesn't
+/// - nothing can be tapped or typed while the screen is off, and that is the reason given
 /// - a mouse that only passes over the screen changes nothing, and everything that changes the tree raises the revision
 /// - the command line is understood or refused
 pub fn fuzz(data: &[u8]) {
@@ -182,6 +184,10 @@ fn command(program: &mut Program<Form>, command: ScreenCommand) -> Outcome<Reque
         (ScreenCommand::Rules, Reply::Say(Ok(ScreenDone::Rules(_))))
         | (ScreenCommand::Watch, Reply::Say(Ok(ScreenDone::Watching)))
         | (ScreenCommand::Press(_), Reply::Say(Ok(ScreenDone::Pressed { .. }))) => true,
+        (ScreenCommand::Tap(_) | ScreenCommand::Type { .. }, reply) if program.app().off => {
+            let off = Reply::Say(Err(ScreenProblem::Off));
+            *reply == off && outcome.report.is_none() && outcome.requests.is_empty()
+        }
         (ScreenCommand::Tap(_), Reply::Say(Ok(ScreenDone::Tapped { .. }))) => {
             matches!(outcome.report, Some(ScreenReport::Tapped(_)))
         }
@@ -223,7 +229,8 @@ fn choose_command(bytes: &mut Bytes<'_>, x: i32, y: i32) -> ScreenCommand {
 
 fn choose_event(bytes: &mut Bytes<'_>) -> EventOf<Form> {
     let text = choose_text(bytes);
-    match bytes.below(4) {
+    match bytes.below(5) {
+        4 => Event::Unanswered { request: text },
         0 => Event::Connected,
         1 => Event::Lost,
         2 => Event::Reported(text),

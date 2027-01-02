@@ -147,9 +147,8 @@ pub fn problem(problem: &Problem) -> String {
     format!("{} didn't work: {why}", action(problem.action))
 }
 
-/// What to say when the phone refuses something. `None` if there is nothing to say, as it was over already.
-pub fn refused(ask: &Ask, why: Refused) -> Option<String> {
-    let what = match ask {
+fn asked(ask: &Ask) -> &'static str {
+    match ask {
         Ask::Dial { .. } => action(Action::Dial),
         Ask::Answer { .. } => action(Action::Answer),
         Ask::HangUp { .. } => action(Action::HangUp),
@@ -158,13 +157,29 @@ pub fn refused(ask: &Ask, why: Refused) -> Option<String> {
         Ask::Tone { .. } => action(Action::Tone),
         Ask::SendText { .. } | Ask::SendAgain { .. } => action(Action::SendText),
         Ask::TurnOff => "Turning off",
+        Ask::TurnOn => "Turning on",
+        Ask::MarkRead { .. } => "Marking the texts as read",
+        Ask::DismissEnded { .. } | Ask::DismissProblem { .. } => "Closing that",
+    }
+}
+
+/// What to say when the phone refuses something. `None` if there is nothing to say, as it was over already.
+pub fn refused(ask: &Ask, why: Refused) -> Option<String> {
+    let over = match ask {
         Ask::MarkRead { .. }
         | Ask::DismissEnded { .. }
         | Ask::DismissProblem { .. }
-        | Ask::TurnOn => return None,
+        | Ask::TurnOn => true,
+        Ask::HangUp { .. } => why == Refused::Unknown,
+        _ => false,
     };
-    if matches!(ask, Ask::HangUp { .. }) && why == Refused::Unknown {
-        return None;
-    }
-    Some(format!("{what} didn't work: {why}"))
+    (!over).then(|| format!("{} didn't work: {why}", asked(ask)))
+}
+
+/// What to say when no answer will come, as one of the two can't read the other.
+pub fn unanswered(ask: &Ask) -> String {
+    format!(
+        "{} didn't work: the phone and the screen don't understand each other",
+        asked(ask)
+    )
 }
