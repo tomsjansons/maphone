@@ -230,8 +230,8 @@ class Phone:
 
     def restart(self, how):
         self.send(how)
-        self.read(rb"reboot: Restarting system", 60)
-        self.wait_for_shell()
+        # In one go: on a busy laptop both may arrive together
+        self.read(rb"(?s)reboot: Restarting system.*(Files in /root|Everything here is in RAM)", 150)
 
     def kill(self):
         self.qemu.kill()

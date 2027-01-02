@@ -930,3 +930,18 @@ First time on the phone, in the user's network with the user's permission. The c
   kernels. Found by reading. Unbinding and binding worked four times before and after the fix, and the kernel's check
   for freed memory said nothing either time, so that test doesn't prove the fix.
 - The check from the laptop asks UDP 67 too now. That part was tried by itself: refused over Wi-Fi.
+
+### Alpine, and no restarting for ever
+Items 22 and 26. Alpine 3.25.1 in a folder on `userdata`, beside our system in RAM. How to use it: [device.md](device.md#alpine).
+
+- **Decided: beside, not in place of ours.** Nothing that happens to Alpine can take away the shell over USB. Entered with `chroot`, all
+  its processes in one control group, so stopping it is sure.
+- **Decided: the restart's history is in memory, not on the flash**, as using the flash may be what crashes. 4 KB next to the
+  kernel's crash log, and the preloader's reason for the restart, which the launcher passes on. Seen on the phone: 2 after `reboot`, 1
+  after the watchdog.
+- **Where Alpine comes from:** signature checked with the release key, hash in the repository, checked again on the laptop and the phone.
+- **Found by random input:** a damaged letter at the end of a line, or inside the restart's reason, counted as a good one. The shell
+  compares in UTF-8 unless told otherwise. Both are normal tests now.
+- **Found in the emulator:** the way into Alpine moved its caller into Alpine's control group too. A stop script that ignores the
+  signal to end could have held up a shutdown. `startup start` by hand, soon after the start, did everything a second time.
+- **On the phone:**

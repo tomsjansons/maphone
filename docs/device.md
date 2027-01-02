@@ -51,8 +51,8 @@ Full config: [kernel-3.18.79.config](../device-info/kernel-3.18.79.config).
 - **Unless** RAM at `0x83ff0000` holds `00 45 4c 46`. Then `lk` thinks the kernel has
   saved a dump already, and carries on with the other checks. RAM survives the restart.
   `kernel/launcher.S` writes those bytes, so with the note in `para` our system comes back
-  by itself. An image that keeps crashing restarts for ever instead of ending in Android;
-  `scripts/try_kernel.py` can catch it at any restart.
+  by itself. An image that crashes before `/init` runs restarts for ever instead of ending in Android;
+  `scripts/try_kernel.py` can catch it at any restart. Later crashes: [below](#after-a-crash).
 - **Out of Android without touching the phone:** the stock kernel accepts a USB keyboard
   and touchscreen from the laptop (Android Open Accessory 2, requests 51 and 54 to 57),
   also with USB debugging off. Hold the power key (consumer usage `0x30`) for 1.5 seconds,
@@ -93,7 +93,8 @@ The phone is also a network card (CDC NCM) for the laptop, next to the serial po
 - The MAC addresses are made up and fixed. The laptop names the interface after the USB
   port, like `enp0s20f0u4i2`, so it keeps its name in the same port.
 - DHCP gives no router and no DNS server, so the laptop's internet stays where it was.
-- **Login:** `nc -t 10.213.77.1 23`, or any telnet program. Root, no password. Only the
+- **Login:** `nc -t 10.213.77.1 23`, or any telnet program. Root, no password. A shell in
+  [Alpine](#alpine) if that runs, else in our own system. Only the
   laptop at the other end of the cable can connect: not other networks the phone joins, and
   not hosts behind the laptop. `src/usb_login.c` sees to that. Other servers started on
   the phone are **not** protected this way, also if they listen on `10.213.77.1` only.
@@ -105,7 +106,14 @@ The phone is also a network card (CDC NCM) for the laptop, next to the serial po
   two OUT ones that have room for two packets are both taken, so a third function that
   receives much would be slow.
 
-**Internet for the phone.** Tried on 2027-01-01: ping, names, and 10 MB in 1.5 seconds. BusyBox's
+**Internet for the phone.** For `apk` and `wget`, without root on the laptop: run `scripts/share_internet.py`
+there, and on the phone
+
+```sh
+export http_proxy=http://10.213.77.2:3128 https_proxy=http://10.213.77.2:3128
+```
+
+It is a small web proxy that serves only the phone. For everything else, the real thing. Tried on 2027-01-01: ping, names, and 10 MB in 1.5 seconds. BusyBox's
 `wget` doesn't check certificates. On the laptop, until it restarts:
 
 ```sh
@@ -209,7 +217,7 @@ system: 2016 MB in `free`; Android: 1969 MB.
 | Area | Size | Who uses it | On our system |
 |---|---|---|---|
 | `0x83f00000` | 64 KB | Stock kernel's crash log (`ram_console`) | Free |
-| `0x83f10000` | 896 KB | Stock kernel's `pstore` | Our crash log in the first 64 KB, rest free |
+| `0x83f10000` | 896 KB | Stock kernel's `pstore` | Our crash log in the first 64 KB, then 4 KB for [how far a start got](#after-a-crash), rest free |
 | `0x83ff0000` | 64 KB | Stock kernel's crash dump, which `lk` looks for | First 4 KB kept for our crash mark |
 | `0x84000000` | 1 MB | RAM disk, put there by `lk` | Free once unpacked |
 | `0x8e000000` | 84 KB | Device tree from `lk` | Free, we have our own |
@@ -327,7 +335,8 @@ circuit for a restart. No processor core is needed for that.
 - Under load on the processor the first sensor is the hottest, by 4 to 5 °C.
 - **Why the phone restarted:** the preloader clears the watchdog's own status, but leaves a
   note in RAM at `0x83f00040`. Seen: `0x1` watchdog ran out, `0x2` restart by software (also
-  after a panic), `0x20` too hot. Read it at the very start; Linux reuses that memory.
+  after a panic), `0x20` too hot. Linux reuses that memory, so `kernel/launcher.S` reads it at the very
+  start and puts it on the kernel's command line, as `maphone.reset=`.
 
 ## Processor speed and idle
 Four Cortex-A7 cores that share one clock and one supply, so they always run at the same speed.
@@ -862,6 +871,63 @@ area is selected and that it counts in sectors.
   the lowest and highest sector written, and how many commands were refused.
 - The bootloader isn't ours and isn't held back: after a crash it may write a dump to `expdb`, see
   [Getting into each mode](#getting-into-each-mode).
+
+## Alpine
+A normal small Linux with many packages, in the folder `/data/alpine` on `userdata`. Version 3.25.1, from 2026-12-15.
+It was the newest stable one, and its branch gets fixes until 2028-11-01.
+
+| | |
+|---|---|
+| Put it there, from the laptop | `tools/venv/bin/python scripts/install_alpine.py` |
+| The same without the laptop, over Wi-Fi | `alpine install`, then `alpine start` |
+| Go inside | `alpine`, or log in over the cable, which leads there. `exit` comes back |
+| Programs | `apk update`, `apk search WORD`, `apk add NAME`, `apk del NAME`, all inside |
+| How it is | `alpine status`, and `startup` for what the start left out |
+| Stop and start it | `alpine stop`, `alpine start` |
+| Begin again | `scripts/install_alpine.py --again`. **Deletes all that was installed in it.** `/root` stays |
+
+- **It runs beside our own system, not in place of it.** Our system stays in RAM and stays in charge: screen, buttons, sleep,
+  charging, watchdog, storage, Wi-Fi. Alpine is entered with `chroot`. Reasons:
+  - Nothing that happens to Alpine can take away the shell over USB or a clean switching off. Had it replaced our
+    system, a broken Alpine would be a phone without a shell.
+  - Stopping it is simple: its processes are one control group.
+  - The price is two small systems: our RAM disk, about 7 MB, stays in memory.
+- **Shared:** kernel, devices, network, name servers and `/root`. **Its own:** programs, settings, users, `/tmp` and `/run`, both in RAM.
+- **Our commands work inside too:** `wifi`, `screen`, `sound`, `torch`, `sensors`, `storage`, `suspend`, `startup`, `reboot`, `poweroff`.
+  `phone` opens a shell of our own system.
+- **Nothing starts in it by itself.** `/etc/maphone/start` inside runs once at each start, and is yours to change. As it is, it starts
+  OpenRC's services if `openrc` is installed: `apk add openrc`, then `rc-update add NAME`. A service of maphOS can take
+  its place.
+- **The serial shell is always our own system's**, so there is one that needs nothing from the flash.
+- **Leave it out without a laptop:** the phone buzzes shortly about 2 seconds after our system starts. Hold Volume Down **after** that, for a second. Not earlier:
+  the preloader has a mode of its own for pressed keys (its text says "download keys are pressed"). Three
+  short buzzes confirm it.
+- **Limits:** everything in it may use all memory but 128 MB together, and 8192 processes. So a program that eats all memory ends, and
+  the shell over USB stays. `/sys/fs/cgroup` inside is its own group, for groups below it.
+
+### Security
+- **`chroot` is no wall.** Root in Alpine is root on the phone and can walk out. Landlock, seccomp, control groups and namespaces are
+  there for maphOS to build a sandbox with.
+- **Namespaces only for root.** `/proc/sys/user/max_user_namespaces` is 0, as making them without root had many holes in the past.
+  A browser's sandbox may need them: write 1000 there then.
+- **No way in over Wi-Fi.** Only the login listens, on the cable, and `/init`'s rule for its address is unchanged. A server that you start in
+  Alpine **is** open to the Wi-Fi, unless it listens on `127.0.0.1` only. That includes every service of `rc-update`.
+- **Where it comes from:** the file's hash is in `rootfs/lib/alpine/release`, and checked on the laptop and on the phone. It was written there after
+  checking the signature of Alpine's release key. Packages: `apk` checks the signature of each list and package.
+
+### Without power in the middle
+- **Installing Alpine:** it gets its name only when it is complete. What is left of a try goes away at the next one.
+- **Installing packages:** `apk` can leave a package half there. `apk fix` repairs it.
+
+### After a crash
+The phone restarts by itself, and looks how far the last start had got. What crashed it isn't tried twice in a row, so
+it never restarts for ever. The rules are in [startup's README](../rootfs/lib/startup/README.md).
+
+- Left out is only what was just starting. A crash later costs nothing, unless it happens three times in a row within 5
+  minutes of a start.
+- It says so at login, in `startup`, `storage` and `dmesg`, and with three short buzzes.
+- The next start is normal again. `startup start` brings everything back at once.
+- This can't help if the kernel crashes before `/init` runs.
 
 ## Download modes
 Two programs on the phone can talk to mtkclient over USB before Android starts.

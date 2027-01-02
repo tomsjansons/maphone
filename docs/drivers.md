@@ -34,11 +34,11 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 19 | Vibrator strength | done, 3.0 V like Android |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
 | 21 | A terminal and keyboard on the screen | hold: maphOS would replace it, see [its task 10](../roadmap/10-on-the-a30.md) |
-| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | next |
+| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | working: see [device.md](device.md#alpine) |
 | 23 | No way back into Android by accident: our system in `boot` too | after 22 |
 | 24 | Battery: "full" shows about 84%. Charging ends below 200 mA at 4.18 V, and the scale goes to 4.2 V at rest | small, any time |
 | 25 | Bluetooth, GPS and FM radio, on the same chip as Wi-Fi | next |
-| 26 | No restarting for ever: skip `storage start` when the last start ended in a crash | with 22 |
+| 26 | No restarting for ever: skip `storage start` when the last start ended in a crash | with 22. See [device.md](device.md#after-a-crash) |
 | 27 | Our other programs built with Zig: do those that run for long keep growing, as `wpa_supplicant` did? | small, any time |
 
 ## Rules
@@ -144,6 +144,14 @@ Steps that need hands on the phone. Nothing else waits for these.
 - **Power cut while writing:** only restarts by software and by the watchdog were tried. While `cp` runs,
   hold Power until the phone restarts, and look at the files after. If the battery can be taken out, try
   that too, without the cable.
+- **Power cut while `apk` works:** the same as above, while `apk add` runs in Alpine. Afterwards `apk fix` must end without
+  an error. Only watchdog restarts were tried.
+- **Leaving Alpine out by button:** run `reboot`. After the short buzz hold Volume Down for a second. Three short buzzes must
+  follow, and `startup` must say that Volume Down was held. Holding it before the buzz may lead into the preloader's own mode;
+  then hold Power until the phone restarts.
+- **Long press on Power:** hold Power until the phone restarts, then run
+  `grep -o 'maphone.reset=[0-9a-f]*' /proc/cmdline`. Write the number down. If it ends in 1 or 2, `startup` takes the
+  press for a crash, which must be changed in `rootfs/lib/startup/core.sh`.
 - **Vibrator:** hold the phone and run `echo 1 >/sys/class/leds/vibrator/brightness; sleep 1; echo 0 >/sys/class/leds/vibrator/brightness`.
   It must feel like a normal phone's. The accelerometer already says that it runs.
 - **A download without the cable:** join with `wifi join`, start a long download in the background that writes to

@@ -2,8 +2,9 @@
 """Install, start, stop, damage and crash Alpine on our kernel in QEMU.
 
 Usage: test_alpine_emulator.py [TEST...]     all tests if none is named
-       test_alpine_emulator.py --ramdisk     only make build/crash-ramdisk.cpio.gz, for an image that
-                                             crashes each time it mounts userdata, see docs/build.md
+       test_alpine_emulator.py --ramdisk [SECONDS]
+           only make build/crash-ramdisk.cpio.gz, for an image that crashes each time it mounts
+           userdata, or SECONDS later, see docs/build.md
 
 Needs what scripts/test_storage_emulator.py needs, as it uses the same card, and build/sandbox_test.
 Downloads Alpine and a few of its packages once. Logs are in build/storage-test.
@@ -78,10 +79,10 @@ def add_tools():
     (DIR / "alpine-crash.gz").write_bytes(image + gzip.compress(build_image.cpio(extra), 1, mtime=0))
 
 
-def crash_ramdisk():
+def crash_ramdisk(seconds):
     image = (ROOT / "build/maphone-ramdisk.cpio.gz").read_bytes()
     program = 0o100755
-    extra = [("crash", program, (0, 0), CRASH), ("bin/storage", program, (0, 0), CRASHING_STORAGE),
+    extra = [("crash", program, (0, 0), CRASH), ("bin/storage", program, (0, 0), CRASHING_STORAGE.replace(b"sh /crash", b"sleep %d; sh /crash" % seconds)),
              ("bin/storage.real", program, (0, 0), (ROOT / "rootfs/bin/storage").read_bytes())]
     (ROOT / "build/crash-ramdisk.cpio.gz").write_bytes(image + gzip.compress(build_image.cpio(extra), mtime=0))
 
@@ -120,8 +121,9 @@ def finish(phone):
 
 def crashed(phone, seconds=150):
     """It panics and comes back by itself."""
-    phone.read(rb"Kernel panic - not syncing: Out of memory: compulsory panic_on_oom is enabled", seconds)
-    phone.wait_for_shell()
+    # In one go: on a busy laptop both may arrive together
+    phone.read(rb"(?s)Kernel panic - not syncing: Out of memory: compulsory panic_on_oom is enabled.*"
+               rb"(Files in /root|Everything here is in RAM)", seconds)
 
 
 def test_install():
@@ -171,7 +173,8 @@ def test_packages():
     # A service like those in the packages
     phone.ok("printf '#!/sbin/openrc-run\\ncommand=/bin/sleep\\ncommand_args=9999\\ncommand_background=true\\n"
              "pidfile=/run/test.pid\\n' >/data/alpine/etc/init.d/test; chmod 755 /data/alpine/etc/init.d/test")
-    phone.ok("alpine run rc-update add test default; alpine stop; alpine start; sleep 8")
+    phone.ok("alpine run rc-update add test default; alpine stop; alpine start; n=0; "
+             "until [ -s /data/alpine/run/test.pid ] || [ $n = 60 ]; do sleep 1; n=$((n + 1)); done", 90)
     phone.ok("cat /data/alpine/run/phone/start.log; alpine run rc-service test status; grep -q sleep /proc/$(cat /data/alpine/run/test.pid)/cmdline")
     phone.ok("alpine stop; ! pgrep -f 'sleep 9999'")
     phone.ok("alpine start; alpine run apk del tree openrc", 60)
@@ -239,19 +242,23 @@ def test_damage():
 
 
 def test_crash_storage():
-    """Crashes each time userdata is mounted. Every second start must be one with a shell."""
+    """Crashes soon after userdata is mounted. Soon a start must follow that leaves it out and has a shell."""
     format_card(DIR / "crash_storage.card")
-    phone = start("crash_storage", "alpine-crash.gz")
+    phone = Phone("crash_storage", "on", ramdisk="alpine-crash.gz", append=RECORD + " loglevel=6")
+    counts = []
     for n in range(2):
-        crashed(phone)
-        assert "crashed while the storage" in phone.ok("sleep 6; startup"), phone.ok("startup")
+        # How often depends on how long after mounting it crashes, as the next stage has begun by then
+        out = phone.read(rb"startup: storage and Alpine were left out: [^\n]*crashed", 300)
+        counts.append(out.count(b"Kernel panic - not syncing"))
+        assert 1 <= counts[-1] <= 4, counts
+        assert "crashed" in phone.ok("startup; dmesg -n 1")
         assert "left out" in phone.ok(". /etc/profile") and "crashed" in phone.ok("storage")
         phone.ok("! grep /data /proc/mounts; [ -z \"$(cat /sys/bus/platform/devices/*.mmc/write_guard | grep 'writes: [1-9]')\" ]")
         if not n:
-            phone.restart("reboot")  # the next one is normal again, and crashes
+            phone.send("reboot")  # the next one is normal again, and crashes
     phone.kill()
     check_card(phone.card)
-    return "twice"
+    return f"{counts} crashes before it was left out"
 
 
 def test_crash_alpine():
@@ -264,8 +271,11 @@ def test_crash_alpine():
         assert "crashed while Alpine" in phone.ok("sleep 6; startup"), phone.ok("startup; dmesg | grep startup:")
         assert phone.ok("storage").startswith("ready") and "left out" in phone.ok("cat /tmp/startup")
         if not n:
-            phone.reset()  # the watchdog in a start that had left something out: a normal one follows
-    phone.ok(": >/data/alpine/etc/maphone/start; startup start")
+            phone.restart("reboot")  # a normal one follows
+        else:
+            phone.reset()  # the watchdog, though Alpine was left out: then it was something else
+            assert "without Alpine too" in phone.ok("sleep 6; startup") and "crashed" in phone.ok("storage")
+    phone.ok("storage start; : >/data/alpine/etc/maphone/start; startup start")
     state(phone, "running")
     phone.restart("reboot")
     state(phone, "running")
@@ -304,8 +314,8 @@ def test_reset_apk():
 
 
 def main():
-    if sys.argv[1:] == ["--ramdisk"]:
-        return crash_ramdisk()
+    if sys.argv[1:2] == ["--ramdisk"]:
+        return crash_ramdisk(int(sys.argv[2]) if sys.argv[2:] else 0)
     tests = {name[5:]: f for name, f in globals().items() if name.startswith("test_") and callable(f)}
     wanted = sys.argv[1:] or list(tests)
     if set(wanted) - set(tests):

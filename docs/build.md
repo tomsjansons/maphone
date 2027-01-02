@@ -44,11 +44,12 @@ Again after changing `rootfs/` or `src/`.
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/tap src/tap.c
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/usb_login src/usb_login.c
 zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/sound src/sound.c
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/held src/held.c
 scripts/build_wpa.sh
 python3 scripts/build_image.py
 ```
 
-The fourth downloads and builds what Wi-Fi needs to log in, in under a minute. Wi-Fi also needs the
+The fifth downloads and builds what Wi-Fi needs to log in, in under a minute. Wi-Fi also needs the
 phone's firmware and calibration:
 
 ```sh
@@ -60,7 +61,8 @@ so don't share it.** Without them everything else works, and `wifi` says that th
 
 Without `build/tap` the system still works, but nothing draws on the screen.
 Without `build/usb_login` there is no login over the network, and without `build/sound`
-no program to play and record with. `build_image.py` downloads
+no program to play and record with. Without `build/held` Volume Down can't leave out Alpine.
+`build_image.py` downloads
 BusyBox and a C library for its network servers, checks their hashes, and writes
 `build/maphone-ramdisk.cpio.gz`. It also makes `build/maphone-recovery.img`, our system
 on the stock kernel.
@@ -114,6 +116,27 @@ tools/venv/bin/python scripts/try_kernel.py build/k/final.img
 This also sets the phone's clock. To set it at another time, run `scripts/set_clock.py`
 the same way.
 
+## 6. Alpine, once
+Puts Alpine Linux on `userdata`, next to the files in `/root`. What it is for and how to use it:
+[device.md](device.md#alpine).
+
+```sh
+tools/venv/bin/python scripts/install_alpine.py
+```
+
+`userdata` must be formatted for us (`storage format userdata` on the phone, **which wipes it**). `--again` begins anew and
+**deletes what was installed in Alpine**.
+
+**Where the hash comes from.** For another version, change `rootfs/lib/alpine/release` after checking it like this. The key's
+fingerprint must be `0482 D840 22F5 2DF1 C4E7 CD43 293A CD09 07D9 495A`, as on <https://alpinelinux.org/downloads/>:
+
+```sh
+f=alpine-minirootfs-3.25.1-armv7.tar.gz
+curl -O https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/$f -O https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/$f.asc
+curl https://alpinelinux.org/keys/ncopa.asc | gpg --import
+gpg --verify $f.asc $f && sha256sum $f
+```
+
 # Changing things
 
 **A patch.** Commit the change in `build/linux`, then write all patches again:
@@ -160,6 +183,32 @@ On the phone itself, each described at its top:
 | `scripts/hash_storage.py` | Hashes everything but `userdata`, and compares it with the backup and an earlier run. Only reads |
 | `src/fill.c` | **Wipes `userdata`**: fills it with a pattern and reads it back |
 | `scripts/test_storage_phone.py` | Restarts the phone many times while it writes, cleanly or by the watchdog, and checks its files |
+
+**Alpine, and starting after a crash.** Run these after changing `rootfs/bin/alpine`, `startup`, `storage`, `reboot` or their
+folders in `rootfs/lib`. They use the same made-up phone as the storage tests, so build that first. In it,
+Alpine is installed, damaged, stopped, cut off while `apk` works, and crashes the kernel at each start:
+
+```sh
+zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s -Wall -Wextra -o build/sandbox_test src/sandbox_test.c
+scripts/test_alpine_emulator.py
+```
+
+On the phone:
+
+| | |
+|---|---|
+| `src/sandbox_test.c` | Shows that Landlock, seccomp, limits on memory, processes and processor time, and namespaces really hold |
+| `scripts/test_alpine_phone.py starts 10` | Restarts again and again, with times |
+| `scripts/test_alpine_phone.py apk 5` | The watchdog ends the phone while `apk` works. Run `scripts/share_internet.py` meanwhile |
+
+An image that crashes each time it mounts `userdata`, to see that the phone comes back with a shell. `--leave`, as
+`try_kernel.py` would otherwise catch the first crash:
+
+```sh
+scripts/test_alpine_emulator.py --ramdisk
+NAME=crash RAMDISK=build/crash-ramdisk.cpio.gz SMP=1 scripts/build_kernel.sh phone ...   # parts as above
+tools/venv/bin/python scripts/try_kernel.py build/k/crash.img --leave
+```
 
 **The memory test.** Fills all memory a program can get, on four cores, in about a minute,
 and stops at 80 °C. It lists the addresses it used; the gaps are in use by others. The log

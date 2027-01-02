@@ -41,18 +41,18 @@ start() {
 	if [ $alpine = yes ]; then
 		mark alpine
 		# What it starts may crash the phone a moment later
-		! alpine start || sleep 20
+		if alpine start; then sleep 20; what="everything was started"; else what="the storage: $(cat /tmp/storage). Alpine: $(cat /tmp/alpine)"; fi
 		mark up
-		say "everything was started"
-		sleep 300
-		mark settled
+		say "$what"
 	else
-		mark reduced
-		[ $storage = yes ] && what="Alpine was" || what="storage and Alpine were"
+		if [ $storage = yes ]; then mark reduced; what="Alpine was"; else mark bare; what="storage and Alpine were"; fi
 		say "$what left out: $because. The next start is normal again. To start it now: startup start"
 		[ -e /tmp/alpine ] || echo "not started: $because" >/tmp/alpine
 		buzz 3
+		[ $storage = yes ] || return
 	fi
+	sleep 300
+	mark settled
 }
 
 case $1 in

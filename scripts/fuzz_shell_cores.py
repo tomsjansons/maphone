@@ -205,13 +205,13 @@ def fuzz_scans(rng, count):
 
 
 # --- startup
-STAGES = (b"none", b"start", b"storage", b"alpine", b"up", b"settled", b"reduced", b"clean")
+STAGES = (b"none", b"start", b"storage", b"alpine", b"up", b"settled", b"reduced", b"bare", b"clean")
 
 
 def last_model(record):
     """The last whole line of each kind counts."""
     lines = [line.replace(b"\0", b"") for line in record.split(b"\n")[:-1]]
-    known = [m for m in (re.fullmatch(rb"maphone (?:start ([0-9]) ([01])|(storage|alpine|up|settled|reduced|clean))", line)
+    known = [m for m in (re.fullmatch(rb"maphone (?:start ([0-9]) ([01])|(storage|alpine|up|settled|reduced|bare|clean))", line)
                          for line in lines) if m]
     starts = [m for m in known if m[1]]
     stage = (known[-1][3] or b"start") if known else b"none"
@@ -221,8 +221,10 @@ def last_model(record):
 def decide_model(stage, crashes, unfinished, why):
     """Answers (storage, alpine, crashes, unfinished), by the table in rootfs/lib/startup/README.md"""
     crashed = why in (b"1", b"2")
-    if stage in (b"none", b"settled", b"reduced", b"clean") or stage == b"up" and not crashed:
+    if stage in (b"none", b"settled", b"bare", b"clean") or stage in (b"up", b"reduced") and not crashed:
         return b"yes", b"yes", 0, 0
+    if stage == b"reduced":
+        return b"no", b"no", 0, 0
     if stage == b"up":
         return (b"no", b"no", 0, 0) if crashes >= 2 else (b"yes", b"yes", crashes + 1, 0)
     if not crashed and not unfinished:
@@ -263,6 +265,13 @@ def check_decisions(rng):
     return len(cases)
 
 
+def stages(storage, alpine):
+    """Those that a start can get to"""
+    if storage == b"no":
+        return [b"start", b"bare"]
+    return [b"start", b"storage", *([b"reduced"] if alpine == b"no" else [b"alpine", b"up"]), b"settled"]
+
+
 def check_histories():
     """Whatever happens in a row of starts: never the same crash twice in a row, and never stuck."""
     seen = set()
@@ -274,17 +283,27 @@ def check_histories():
         seen.add((state, depth))
         left_out = alpine == b"no"
         for why in (b"1", b"2", b"0"):
-            reached = [b"start"] + [b"storage"] * (storage == b"yes") + ([b"reduced"] if left_out else [b"alpine", b"up", b"settled"])
+            reached = stages(storage, alpine)
             for stage in reached + [b"clean"]:
                 following = decide_model(stage, crashes, unfinished, why)
                 if why != b"0" and stage in (b"storage", b"alpine"):
                     expect(following[stage == b"alpine"] == b"no", "the same crash twice", state, stage, why)
-                if left_out and stage in (b"reduced", b"clean"):
+                if left_out and (stage in (b"bare", b"settled", b"clean") or stage == b"reduced" and why == b"0"):
                     expect(following[:2] == (b"yes", b"yes"), "stuck", state, stage, why)
                 follow((stage, crashes, unfinished, why), depth - 1)
 
+    def crashes_in_a_row(storage, alpine, crashes, unfinished):
+        """The most, until a start without both. It may crash anywhere, each time elsewhere."""
+        if storage == b"no":
+            return 0
+        return 1 + max(crashes_in_a_row(*decide_model(stage, crashes, unfinished, b"1"))
+                       for stage in stages(storage, alpine) if stage != b"settled")
+
     for stage in STAGES:
         follow((stage, 0, 0, b"1"), 8)
+    for unfinished in (0, 1):
+        most = crashes_in_a_row(b"yes", b"yes", 0, unfinished)
+        expect(most == 4, "crashes in a row", most)
     return len(seen)
 
 

@@ -12,7 +12,7 @@ last_start() {
 			stage=start unfinished=${line##* }
 			crashes=${line% *} crashes=${crashes##* }
 			;;
-		"maphone storage" | "maphone alpine" | "maphone up" | "maphone settled" | "maphone reduced" | "maphone clean")
+		"maphone storage" | "maphone alpine" | "maphone up" | "maphone settled" | "maphone reduced" | "maphone bare" | "maphone clean")
 			stage=${line#* } ;;
 		esac
 	done
@@ -35,6 +35,10 @@ decide() {
 		alpine=no because="the last start $ended while Alpine was starting"
 		[ "$1" != alpine ] || return 0
 		storage=no because="the last start $ended while the storage was starting"
+		;;
+	reduced)	# without Alpine, so that wasn't it
+		[ $ended = crashed ] || return 0
+		storage=no alpine=no because="the last start crashed without Alpine too"
 		;;
 	up)
 		[ $ended = crashed ] || return 0
