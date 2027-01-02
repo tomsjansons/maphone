@@ -14,11 +14,12 @@ pub struct Target {
     pub short_runs: u32,
 }
 
-/// The cores. A new one gets one line here, and one in Cargo.toml:
+/// The cores. A new one gets one line here, and two in Cargo.toml:
 ///
 /// ```text
 /// Target { name: "world", run: world::fuzz, short_runs: 50_000 },
 /// ```
+#[cfg(feature = "cores")]
 pub const TARGETS: &[Target] = &[
     Target {
         name: "wire",
@@ -40,7 +41,16 @@ pub const TARGETS: &[Target] = &[
         run: ui::fuzz,
         short_runs: 300,
     },
+    Target {
+        name: "scenario",
+        run: scenario::fuzz,
+        short_runs: 5_000,
+    },
 ];
+
+/// The engine for the examples has no cores in it.
+#[cfg(not(feature = "cores"))]
+pub const TARGETS: &[Target] = &[];
 
 /// Small targets that the tests of this module use. Never part of a round.
 pub const EXAMPLES: &[Target] = examples::EXAMPLES;

@@ -1,10 +1,11 @@
-//! Runs the real program on the examples. `maphos/check` builds the engine and names it in
-//! `MAPHOS_FUZZ_ENGINE`.
+//! Runs the real program on the examples. `maphos/check` builds an engine for them and names it in
+//! `MAPHOS_FUZZ_EXAMPLES`.
 
 use std::{
     fs,
     path::PathBuf,
     process::{Command, Output},
+    thread,
 };
 
 /// A folder for finds of one test alone.
@@ -49,21 +50,25 @@ fn finds_a_planted_bug_and_always_the_same_way() {
         files.sort();
         (folder, text, files)
     };
-    // No chance hits six bytes in a row, so this shows that it sees which code runs. And there is
+    // No chance hits four bytes in a row, so this shows that it sees which code runs. And there is
     // nothing smaller that fails.
-    let (folder, text, files) = round("bug-1");
-    assert_eq!(repeat_as_told(&folder, &text), b"OpenIt");
+    let (one, other) = thread::scope(|scope| {
+        let other = scope.spawn(|| round("bug-2"));
+        (round("bug-1"), other.join().unwrap())
+    });
+    let (folder, text, files) = one;
+    assert_eq!(repeat_as_told(&folder, &text), b"Open");
     // Finds are named after their content. It took many thousand inputs to get to this one.
-    assert_eq!(files, round("bug-2").2);
+    assert_eq!(files, other.2);
 }
 
 #[test]
 fn finds_16_bit_numbers() {
     let folder = folder("numbers");
     let (good, text) = fuzz(&folder, &["short", "example-numbers"]);
-    assert!(!good && text.contains("the three numbers"));
+    assert!(!good && text.contains("the two numbers"));
     let input = repeat_as_told(&folder, &text);
-    assert_eq!(input, [0xEF, 0xBE, 0x34, 0x12, 0x5A, 0xA5]);
+    assert_eq!(input, [0xEF, 0xBE, 0x34, 0x12]);
 }
 
 #[test]
@@ -88,6 +93,24 @@ fn leaves_good_code_alone() {
     let (good, text) = fuzz(&folder, &["short", "example-good"]);
     assert!(good && text.contains("50000 inputs"));
     assert!(!folder.join("finds").exists());
+}
+
+#[test]
+fn of_several_at_once_each_is_heard() {
+    let folder = folder("several");
+    let names = ["example-endless", "example-good", "example-overflow"];
+    let (good, text) = fuzz(&folder, &["short", names[0], names[1], names[2]]);
+    // One that finds something doesn't stop the others.
+    assert!(!good && text.contains("example-good: 50000 inputs"));
+    assert!(text.contains("signal 11") && text.contains("timeout"));
+    // And what each says isn't mixed.
+    for name in [names[0], names[2]] {
+        let (_, said) = text
+            .split_once(&format!("{name}: FOUND SOMETHING"))
+            .unwrap();
+        let (_, command) = said.split_once("maphos/check fuzz repeat ").unwrap();
+        assert!(command.starts_with(name), "{text}");
+    }
 }
 
 #[test]

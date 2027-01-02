@@ -220,6 +220,7 @@ version = "0.0.0"
 dependencies = [
  "device-api",
  "libfuzzer-sys",
+ "scenario",
  "serde_json",
  "ui",
  "wire",
@@ -432,6 +433,17 @@ name = "rustc-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+
+[[package]]
+name = "scenario"
+version = "0.0.0"
+dependencies = [
+ "device-api",
+ "scenario",
+ "sim-api",
+ "wire",
+ "world",
+]
 
 [[package]]
 name = "self_cell"

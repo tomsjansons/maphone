@@ -2,8 +2,9 @@
 
 use crate::Target;
 
-// The two with a bug to hit need about half a million inputs, but that is luck, and every change of the code
-// draws anew. So their limit is far above it. They stop when they hit.
+// The two with a bug to hit mostly need under a hundred thousand inputs, and up to 500,000 were seen. That is luck, and every
+// change of the code draws anew. So their limit is above it. They stop when they hit. But it is low enough that
+// they aren't hit when the fuzzer can't see what it should.
 pub const EXAMPLES: &[Target] = &[
     Target {
         name: "example-good",
@@ -13,12 +14,12 @@ pub const EXAMPLES: &[Target] = &[
     Target {
         name: "example-bug",
         run: bug,
-        short_runs: 10_000_000,
+        short_runs: 2_000_000,
     },
     Target {
         name: "example-numbers",
         run: numbers,
-        short_runs: 10_000_000,
+        short_runs: 1_000_000,
     },
     Target {
         name: "example-overflow",
@@ -37,13 +38,13 @@ fn good(data: &[u8]) {
     assert!(steps(data) <= DOOR.len());
 }
 
-/// The same, but it can't bear an open door. Six right bytes must come in a row. Without
-/// looking at which code runs, that is hopeless to hit: one in 256^6.
+/// The same, but it can't bear an open door. Four right bytes must come in a row. Without
+/// looking at which code runs, that is hopeless to hit: one in 256^4, which is four billion.
 fn bug(data: &[u8]) {
     assert!(steps(data) < DOOR.len(), "the door is open");
 }
 
-const DOOR: &[u8; 6] = b"OpenIt";
+const DOOR: &[u8; 4] = b"Open";
 
 /// How many steps towards the open door. Every wrong byte goes back to the start.
 fn steps(data: &[u8]) -> usize {
@@ -54,16 +55,14 @@ fn steps(data: &[u8]) -> usize {
             (0, b'O') => 1,
             (1, b'p') => 2,
             (2, b'e') => 3,
-            (3, b'n') => 4,
-            (4, b'I') => 5,
-            (5, b't') => return 6,
+            (3, b'n') => return 4,
             _ => 0,
         };
     }
     done
 }
 
-/// Breaks when three certain 16-bit numbers come in a row. Seeing branches alone doesn't help to
+/// Breaks when two certain 16-bit numbers come in a row. Seeing branches alone doesn't help to
 /// hit one of them, the fuzzer must also see how near it was.
 fn numbers(data: &[u8]) {
     let is = |place: usize, wanted: u16| {
@@ -71,8 +70,8 @@ fn numbers(data: &[u8]) {
         // Kept apart, or the compiler may make one large compare out of them, which is easier.
         std::hint::black_box(two.map_or(0, |two| u16::from_le_bytes([two[0], two[1]]))) == wanted
     };
-    if is(0, 0xBEEF) && is(2, 0x1234) && is(4, 0xA55A) {
-        panic!("the three numbers");
+    if is(0, 0xBEEF) && is(2, 0x1234) {
+        panic!("the two numbers");
     }
 }
 

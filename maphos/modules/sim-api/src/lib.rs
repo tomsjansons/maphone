@@ -10,8 +10,8 @@ mod screen;
 mod world;
 
 pub use screen::{
-    Border, Color, Node, NodeId, Paint, Rect, Role, ScreenCommand, ScreenDone, ScreenProblem,
-    ScreenReport, Screenshot, Style, Target, Tree,
+    Border, BrokenRule, Color, Node, NodeId, Paint, Rect, Role, ScreenCommand, ScreenDone,
+    ScreenProblem, ScreenReport, Screenshot, Style, Target, Tree,
 };
 pub use wire::{Busy, Counts, LogLine};
 pub use world::{

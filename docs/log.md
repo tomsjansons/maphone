@@ -788,3 +788,21 @@ With the user, on the images with suspend:
   - `sim_api::Tree` has the scale of the screen, so `height >= 48` means the same on each.
 - The fuzz target of `ui` is part of `maphos/check` now, and works out from the described tree alone what a tap or a key may reach.
 - Each fix was taken out again once, and a test failed each time.
+
+### maphOS: scenarios, and a faster check
+- New in `maphos/modules/`: `scenario`. The language of `sim` and of scenario files, `expect`, playing and recording. The scenario with
+  mum, dad and the battery from the task runs in a test, on the real `world` with a tiny phone made for the tests. The program
+  `sim` doesn't exist yet. The language is in [its README](../maphos/modules/scenario/README.md#the-language).
+- `sim-api` has a new question, `rules`: a screen tells which rules for every screen it breaks.
+- Fuzzed `scenario` for a minute, 190,000 runs. Nothing found.
+- `maphos/check` runs test programs at the same time, and the short round of fuzzing too. Warm it took 73 seconds, and now
+  19 to 27, with other builds going on. Most of it was the test of the fuzzer itself, which looked for six certain bytes, twice.
+  Now it looks for four.
+- Then a review of `scenario`, and its findings fixed:
+  - `expect` and `wait` don't find what nobody can see: scrolled away, with opacity 0, or covered as a whole.
+  - `tap` with a role fails if something else was tapped, and a reply of the wrong kind ends the run.
+  - `wait` and `time +` work with the real clock too, by sleeping. Tests go on with the clock that is moved by hand.
+  - `!=` fails if there is nothing to compare. Errors no longer suggest what can't be meant.
+  - A tap on something without a label gives a comment in the recording, as the screen didn't say where it was.
+  - A test program that ends with 255 no longer stops the tests after it.
+  - Each fix was taken out again once, and a test failed each time. Fuzzed for 45 seconds, 188,000 runs. Nothing found.
