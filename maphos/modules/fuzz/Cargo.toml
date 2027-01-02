@@ -12,6 +12,8 @@ libfuzzer-sys.workspace = true
 device-api = { path = "../device-api", features = ["fuzz"] }
 phone = { path = "../phone", default-features = false, features = ["fuzz"] }
 phone-world = { path = "../phone-world", features = ["fuzz"] }
+screen-program = { path = "../screen-program", default-features = false, features = ["fuzz"] }
+test-screen = { path = "../test-screen", default-features = false, features = ["fuzz"] }
 ui = { path = "../ui", features = ["fuzz"] }
 wire = { path = "../wire", features = ["fuzz"] }
 world = { path = "../world", default-features = false, features = ["fuzz"] }

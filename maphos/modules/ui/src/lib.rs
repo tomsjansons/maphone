@@ -30,5 +30,6 @@ pub use frame::{Frame, Screen};
 pub use fuzzing::{fuzz, fuzz_with};
 pub use input::{Input, Key, Tapped, Typed, Ui};
 pub use rules::{FINGER, Rule, Violation};
+pub use sim_api::Role;
 pub use text::Block;
 pub use theme::{Theme, Tone};

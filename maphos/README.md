@@ -23,16 +23,18 @@ handle and who does.
 | `phone-world` | `phone` against `world`, only for tests | None. Tests with both programs |
 | `ui` | Tree, layout, themes, finding, list of things to draw, drawing into pixels | None |
 | `window` | | winit and softbuffer: a picture out, mouse and keys in |
-| `test-screen` | Phone state to a tree, taps to requests | Socket, window |
-| `controls` | The same for the controls | Socket, window |
+| `screen-program` | What all programs with a screen share: an app, its screen, and the commands of `sim` for it | Sockets, pictures in files |
+| `test-screen` | Phone state to a tree, taps to requests | Only who it is. The rest is in `screen-program` |
+| `screen-world` | | None. Tests with the programs `world`, `phone` and `test-screen` |
+| `controls` | The same for the controls | The same |
 | `scenario` | Commands as text and back, the next step, comparing | None |
 | `sim` | Words to messages | Terminal, files, starting and stopping the programs |
 | `fuzz` | | Runs the fuzz target of every core |
 | `container-test` | | None. Tests that the container keeps its promises, such as Landlock |
 
 `phone`, `test-screen` and `ui` never depend on `world` or `sim-api`, with two exceptions: `ui` describes a screen in the
-types of `sim-api`, and the shell of `test-screen` answers its screen commands. What needs `phone` and `world` together is in
-`phone-world`. Nothing above the device layer may know that it is a simulator.
+types of `sim-api`, and `screen-program` around `test-screen` answers its screen commands. What needs `phone` and `world` together is in
+`phone-world`, and with the screen in `screen-world`. Nothing above the device layer may know that it is a simulator.
 
 ### Shape of a module
 - `src/lib.rs` is the core: `#![no_std]`, with `alloc`. No files, network, clock, chance, threads, or maps with

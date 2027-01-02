@@ -50,6 +50,16 @@ pub const TARGETS: &[Target] = &[
         run: ui::fuzz,
         short_runs: 300,
     },
+    Target {
+        name: "screen-program",
+        run: screen_program::fuzz,
+        short_runs: 150,
+    },
+    Target {
+        name: "test-screen",
+        run: test_screen::fuzz,
+        short_runs: 150,
+    },
 ];
 
 /// Small targets that the tests of this module use. Never part of a round.
