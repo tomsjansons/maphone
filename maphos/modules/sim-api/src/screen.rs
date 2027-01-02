@@ -57,7 +57,8 @@ impl From<ScreenReport> for ScreenCommand {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
-    /// In the middle of the element with precisely this label. There must be exactly one.
+    /// The element with precisely this label, in its middle or where nothing lies on top of it. There must be exactly
+    /// one that can be tapped.
     Label(String),
     /// At a position in pixels, from the top left.
     At {
@@ -126,6 +127,20 @@ pub enum ScreenProblem {
         /// Where they are.
         at: Vec<Rect>,
     },
+    /// Something has it, but not with the role that was asked for.
+    NoRole {
+        /// The label.
+        label: String,
+        /// The role.
+        role: Role,
+        /// The roles of what has the label.
+        there_are: Vec<Role>,
+    },
+    /// Nothing with this label ever reacts to a tap, for example as it is only text.
+    NotTappable {
+        /// The label.
+        label: String,
+    },
     /// It can't be tapped now.
     Disabled {
         /// The label.
@@ -156,13 +171,16 @@ pub enum ScreenProblem {
     },
 }
 
-/// What is on a screen.
+/// What is on a screen. Every position and length in it is in pixels of this screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tree {
     /// In pixels.
     pub width: u32,
     /// In pixels.
     pub height: u32,
+    /// How many pixels a length of 100 gets, so 150 on the A30. For tests that mean the same on every screen: they name
+    /// lengths for 100 %.
+    pub scale: u16,
     /// Whether it is lit. If not, it is black, and `root` has no children.
     pub on: bool,
     /// Everything. Not deeper than [`Tree::MAX_DEPTH`].
@@ -212,7 +230,7 @@ pub struct Node {
     pub value: Option<String>,
     /// Whether it reacts now. Always `true` for what never reacts.
     pub enabled: bool,
-    /// Whether what is typed goes here.
+    /// Whether what is typed goes here. Not while something lies on top of it.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub focused: bool,
     /// Where it is, as laid out. Parts of it may be cut off or covered.
@@ -419,7 +437,7 @@ impl fmt::Display for ScreenDone {
 /// The meaning, one element in each line. The looks are only in the JSON.
 impl fmt::Display for Tree {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "screen {}x{}", self.width, self.height)?;
+        write!(f, "screen {}x{}, {} %", self.width, self.height, self.scale)?;
         if !self.on {
             return f.write_str(", off");
         }
@@ -473,6 +491,17 @@ impl fmt::Display for ScreenProblem {
                 }
                 Ok(())
             }
+            Self::NoRole {
+                label,
+                role,
+                there_are,
+            } => {
+                write!(f, "\"{label}\" has the role {there_are:?}, not {role:?}")
+            }
+            Self::NotTappable { label } => write!(
+                f,
+                "\"{label}\" is there, but isn't something that can be tapped. A tap by position is possible"
+            ),
             Self::Disabled { label } => write!(f, "\"{label}\" is disabled"),
             Self::Covered { label, by } => write!(f, "\"{label}\" is covered by \"{by}\""),
             Self::Outside { width, height } => {

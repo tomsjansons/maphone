@@ -778,3 +778,13 @@ With the user, on the images with suspend:
   - `watch` tells of each command that was carried out, for `sim record`. For a screen there are only the messages so far.
   - Texts from one person keep their order.
   - Each fix was taken out again once, and a test failed each time.
+
+### maphOS: what a screen is made of
+- New in `maphos/modules/`: `ui`, with the tree, layout, themes, taps and keys, rules and drawing. Only on the laptop, nothing on the phone.
+- Then a review of it, and its findings fixed. The main ones:
+  - Keys and typing went to a field or button with a dialog on top of it. Now they stop there, and the focus is back when the dialog is gone.
+  - Very large text made the program end. It is at most 2000 pixels high now.
+  - A tap by label scrolls until nothing floats over the button. If that can't be, nothing moves.
+  - `sim_api::Tree` has the scale of the screen, so `height >= 48` means the same on each.
+- The fuzz target of `ui` is part of `maphos/check` now, and works out from the described tree alone what a tap or a key may reach.
+- Each fix was taken out again once, and a test failed each time.
