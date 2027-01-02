@@ -59,6 +59,13 @@ fn shrunk_pixels_are_mixed_by_how_much_is_covered() {
     assert_eq!(painted(&grey(2, &[0, 100, 100, 200]), (1, 1)), [100]);
     // One and a half pixels each.
     assert_eq!(painted(&grey(3, &[30, 60, 90]), (2, 1)), [40, 80]);
+    // Two pixels each, in a column that can't get narrower. The same in a row that can't get lower.
+    let line = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+    let beside = |n| [999, 999, n, 999, 999];
+    let column = [15, 35, 55, 75, 95].map(beside).concat();
+    assert_eq!(painted(&grey(1, &line), (5, 5)), column);
+    let row = [[999; 5], [999; 5], [15, 35, 55, 75, 95], [999; 5], [999; 5]];
+    assert_eq!(painted(&grey(10, &line), (5, 5)), row.concat());
 }
 
 #[test]

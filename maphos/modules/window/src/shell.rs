@@ -5,6 +5,7 @@ use ui::{Input, Key, Picture};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
+    error::EventLoopError,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
     keyboard::{Key as WinitKey, ModifiersState, NamedKey},
@@ -69,6 +70,10 @@ pub struct Look<'a> {
 pub enum Error {
     /// There is no Wayland and no X11, or it doesn't answer.
     NoDisplay(String),
+    /// [`Desktop::open`] was called before in this process.
+    Again,
+    /// The desktop has ended, or has thrown the window out. Only with Wayland, see README.md.
+    Gone,
     /// Something else, in the words of the library.
     Failed(String),
 }
@@ -80,6 +85,8 @@ impl fmt::Display for Error {
                 f,
                 "no display to show a window on. WAYLAND_DISPLAY or DISPLAY must name one that works ({why})"
             ),
+            Self::Again => f.write_str("a program can connect to the desktop only once"),
+            Self::Gone => f.write_str("the desktop has gone away, and the window with it"),
             Self::Failed(why) => write!(f, "the window failed: {why}"),
         }
     }
@@ -102,17 +109,20 @@ impl Waker {
     }
 }
 
-/// The connection to Wayland or X11. A process can have one in its life, and only on its main thread.
+/// The connection to Wayland or X11. A process can try to get one once in its life, and only on its main thread.
 #[derive(Debug)]
 pub struct Desktop(EventLoop<()>);
 
 impl Desktop {
-    /// Connects, without a window yet.
+    /// Connects, without a window yet. Another call is [`Error::Again`], also if the first one failed or its window is closed.
     ///
     /// # Panics
-    /// If this isn't the main thread, or not the first call.
+    /// If this isn't the main thread.
     pub fn open() -> Result<Self, Error> {
-        let desktop = EventLoop::new().map_err(|why| Error::NoDisplay(std::format!("{why}")))?;
+        let desktop = EventLoop::new().map_err(|why| match why {
+            EventLoopError::RecreationAttempt => Error::Again,
+            why => Error::NoDisplay(std::format!("{why}")),
+        })?;
         desktop.set_control_flow(ControlFlow::Wait);
         Ok(Self(desktop))
     }
@@ -135,7 +145,11 @@ impl Desktop {
         };
         let end = self.0.run_app(&mut shell);
         shell.error.map_or(Ok(()), Err)?;
-        end.map_err(failed)
+        end.map_err(|why| match why {
+            // Nothing here ends with a number, so it is from winit, which has lost the connection.
+            EventLoopError::ExitFailure(_) => Error::Gone,
+            why => failed(why),
+        })
     }
 }
 
@@ -180,7 +194,11 @@ impl<P: Program> Shell<'_, P> {
         let window = Rc::new(desktop.create_window(attributes).map_err(failed)?);
         let context = softbuffer::Context::new(desktop.owned_display_handle()).map_err(failed)?;
         let surface = softbuffer::Surface::new(&context, window.clone()).map_err(failed)?;
-        self.size(&window);
+        // A picture comes now anyway.
+        if self.size(&window) == Next::Close {
+            desktop.exit();
+            return Ok(());
+        }
         let picture = self.program.draw();
         let size = window.inner_size();
         window.request_redraw();

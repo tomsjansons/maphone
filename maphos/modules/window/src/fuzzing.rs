@@ -107,6 +107,11 @@ fn painted(view: &View, size: (u32, u32), window: (u32, u32), seed: u8) {
         if fits {
             let exact = u32::from_be_bytes([0, under.r, under.g, under.b]);
             assert_eq!(painted, exact, "at {x} {y} of {view:?}");
+        } else {
+            let at = [x, y].map(i64::from);
+            let at = [at[0] - view.corner[0], at[1] - view.corner[1]].map(i64::cast_unsigned);
+            let mixed = mixed(&picture, view.shown.map(i64::cast_unsigned), at);
+            assert_eq!(painted, mixed, "at {x} {y} of {view:?}");
         }
     }
     let area = size.0 * size.1;
@@ -114,4 +119,30 @@ fn painted(view: &View, size: (u32, u32), window: (u32, u32), seed: u8) {
         assert!(shown > 0, "nothing of {view:?} can be seen");
         assert!(!fits || shown >= area, "a part of {view:?} is missing");
     }
+}
+
+/// What lies under one pixel of a picture that is shown smaller, each part by how much of it is covered. Worked out pixel by pixel,
+/// and not row by row.
+fn mixed(picture: &Picture, shown: [u64; 2], at: [u64; 2]) -> u32 {
+    let size = [picture.width, picture.height].map(u64::from);
+    // In parts of which each pixel of the picture has `shown`, and each one shown has `size`.
+    let covered = |i: usize, n: u64| {
+        let from = (n * shown[i]).max(at[i] * size[i]);
+        let to = ((n + 1) * shown[i]).min((at[i] + 1) * size[i]);
+        to.saturating_sub(from)
+    };
+    let all = size[0] * size[1];
+    let mut sums = [all / 2; 3];
+    for y in 0..picture.height {
+        for x in 0..picture.width {
+            let part = covered(0, x.into()) * covered(1, y.into());
+            if let Some(pixel) = picture.pixel(x, y) {
+                sums[0] += part * u64::from(pixel.r);
+                sums[1] += part * u64::from(pixel.g);
+                sums[2] += part * u64::from(pixel.b);
+            }
+        }
+    }
+    let [r, g, b] = sums.map(|sum| u8::try_from(sum / all).unwrap_or(255));
+    u32::from_be_bytes([0, r, g, b])
 }

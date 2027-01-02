@@ -13,8 +13,8 @@ pub const BESIDE: u32 = 0x0020_2020;
 pub struct View {
     picture: [i64; 2],
     window: [i64; 2],
-    shown: [i64; 2],
-    corner: [i64; 2],
+    pub(crate) shown: [i64; 2],
+    pub(crate) corner: [i64; 2],
 }
 
 impl View {
@@ -81,7 +81,8 @@ impl View {
         };
         let lines = window.chunks_exact_mut(width).skip(top).take(high);
         let lines = (0..).zip(lines.map(|line| line.iter_mut().skip(left).take(wide)));
-        if self.shown[0] >= self.picture[0] {
+        // By both, as one pixel wide can't get narrower, but all the same too high.
+        if (0..2).all(|i| self.shown[i] >= self.picture[i]) {
             let times = to_usize(self.shown[0] / self.picture[0]);
             for (y, line) in lines {
                 let row = row(to_usize(y) / times);

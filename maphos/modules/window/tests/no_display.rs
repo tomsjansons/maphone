@@ -1,4 +1,4 @@
-//! Without a display there is an error that says so, and no panic.
+//! Without a display there is an error that says so, and no panic. The same for a second try.
 use std::{env, process::Command};
 use window::{Desktop, Error};
 
@@ -21,5 +21,13 @@ fn main() {
     }
     let error = Desktop::open().expect_err("there is no display");
     println!("{error}");
-    assert!(matches!(error, Error::NoDisplay(_)));
+    let named = env::var_os("WAYLAND_DISPLAY").is_some();
+    // In the words of the library: nothing is named, or what is named doesn't answer.
+    assert!(
+        matches!(&error, Error::NoDisplay(why) if named != why.contains("is set")),
+        "{error:?}"
+    );
+    let error = Desktop::open().expect_err("a process has only one try");
+    println!("{error}");
+    assert!(matches!(error, Error::Again), "{error:?}");
 }

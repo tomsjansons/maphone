@@ -36,7 +36,7 @@ impl Program for Phone {
 - **Wheel and touchpad.** A notch is 1/16 of the picture's height.
 - **Keys:** text in the laptop's layout, with AltGr and dead keys, and those in `ui::Key`. With Ctrl, Alt or the
   desktop's key held, nothing comes. A held Enter or Escape counts once.
-- **Wayland first**, and X11 if there is no Wayland.
+- **Wayland or X11**, by what is named: `WAYLAND_DISPLAY`, or else `DISPLAY`. If a Wayland is named but doesn't answer, X11 isn't tried.
 
 ## Does not handle
 - What is drawn, and what a tap means: `ui`.
@@ -46,7 +46,11 @@ impl Program for Phone {
 - Two windows in one program, touchscreens, scrolling sideways, the clipboard, input methods as for Chinese.
 
 ## Good to know
-- `Desktop::open` panics on any other thread than the main one, and when called twice. That is how winit is.
+- `Desktop::open` panics on any other thread than the main one. A process has one try: a second one is `Error::Again`, also if
+  the first failed or its window is closed. That is how winit is.
+- **When the desktop ends**, `show` comes back with `Error::Gone` on Wayland. On X11 it doesn't come back: Xlib writes a line of its own and ends the
+  whole process with 1, and nobody here is asked.
+- **Dead keys and Compose** come from a table that `LC_CTYPE` names. `maphos/sim` sets it, as the table for no language has no Latvian letters.
 - The size in `Look` is for 100 %. With 150 % the window is half as large again, but the phone stays at its own pixels with something free around it.
 - Desktops that leave title bars to programs, such as niri in its default and GNOME, get a plain one from winit, without words.
 - **Shrinking takes time:** on the laptop in a debug build, with other builds going on, 40 to 50 ms for a picture of 1080x2400 and 17 for one of 540x1132.

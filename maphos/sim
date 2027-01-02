@@ -80,6 +80,8 @@ if [ -t 0 ] && [ -t 1 ]; then terminal=--tty; fi
 
 # Sets $window to what the container needs to show windows here: one socket, and nothing else.
 find_window() {
+	# Dead keys and Compose come from a table that this names. Without it, it is one without ā or ļ.
+	locale=--env=LC_CTYPE=C.UTF-8
 	run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 	wayland=${WAYLAND_DISPLAY:-}
 	# Programs without a desktop around them, such as coding agents, aren't told its name.
@@ -91,7 +93,7 @@ find_window() {
 	case $wayland in '' | /*) ;; *) wayland=$run/$wayland ;; esac
 	if [ -S "$wayland" ]; then
 		# A folder that belongs to our user, as programs keep files of their own in there.
-		window="--mount=type=tmpfs,destination=/run/window,tmpfs-mode=0700,chown=true
+		window="$locale --mount=type=tmpfs,destination=/run/window,tmpfs-mode=0700,chown=true
 			--volume=$wayland:/run/window/wayland-0
 			--env=XDG_RUNTIME_DIR=/run/window --env=WAYLAND_DISPLAY=wayland-0"
 		return
@@ -102,7 +104,7 @@ find_window() {
 	[ -n "$number" ] && [ -S "$socket" ] ||
 		fail "no Wayland or X11 found, so no window can be shown. Use: maphos/sim start --headless"
 	# The key to X11 is kept under the name of the laptop, so the container must have the same.
-	window="--volume=$socket:$socket --env=DISPLAY=:${number%%.*} --hostname=$(uname -n)"
+	window="$locale --volume=$socket:$socket --env=DISPLAY=:${number%%.*} --hostname=$(uname -n)"
 	key=${XAUTHORITY:-$HOME/.Xauthority}
 	if [ -f "$key" ]; then
 		window="$window --volume=$key:/run/window/key:ro --env=XAUTHORITY=/run/window/key"
