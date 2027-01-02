@@ -175,6 +175,32 @@ impl RequestKind {
         Self::TimeState,
         Self::WakeAt,
     ];
+
+    /// Its name for people, as in scenarios.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::CallsState => "calls-state",
+            Self::CallStart => "call-start",
+            Self::CallAnswer => "call-answer",
+            Self::CallHangUp => "call-hang-up",
+            Self::CallHold => "call-hold",
+            Self::CallResume => "call-resume",
+            Self::CallTone => "call-tone",
+            Self::TextsState => "texts-state",
+            Self::TextSend => "text-send",
+            Self::TextTaken => "text-taken",
+            Self::BatteryState => "battery-state",
+            Self::NetworkState => "network-state",
+            Self::TimeState => "time-state",
+            Self::WakeAt => "wake-at",
+        }
+    }
+}
+
+impl fmt::Display for RequestKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 impl Request {
@@ -378,6 +404,17 @@ pub enum NetworkKind {
     /// NR.
     #[serde(rename = "5g")]
     G5,
+}
+
+impl fmt::Display for NetworkKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::G2 => "2G",
+            Self::G3 => "3G",
+            Self::G4 => "4G",
+            Self::G5 => "5G",
+        })
+    }
 }
 
 /// The clock.

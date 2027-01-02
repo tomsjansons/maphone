@@ -1,7 +1,7 @@
 //! Everything that is said in words, and how times are written.
 use alloc::format;
 use alloc::string::String;
-use device_api::{Battery, DateTime, Device, EndReason, Error, Network, NetworkKind};
+use device_api::{Battery, DateTime, Device, EndReason, Error, Network};
 use phone_api::{
     Action, Ask, EndedCall, MessageState, Presence, Problem, Refused, ShownState, Snapshot, Why,
 };
@@ -70,12 +70,6 @@ pub fn network(shown: &Snapshot) -> String {
         None => unknown(shown, Device::Network),
         Some(Network::None) => "No network".into(),
         Some(Network::On { kind, strength }) => {
-            let kind = match kind {
-                NetworkKind::G2 => "2G",
-                NetworkKind::G3 => "3G",
-                NetworkKind::G4 => "4G",
-                NetworkKind::G5 => "5G",
-            };
             format!("{kind} {} %", strength.get())
         }
     }
