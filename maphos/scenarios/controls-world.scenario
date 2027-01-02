@@ -27,7 +27,7 @@ expect not "Calls gone"
 controls tap "Requests are ignored"
 controls tap "Requests fail"
 controls tap "Fault call-start"
-controls expect "requests CallStart fail, 1 more times"
+controls expect "requests call-start fail, 1 more times"
 tap "Call Mum"
 expect "Calling didn't work: it failed"
 controls expect "No faults" disabled

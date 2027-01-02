@@ -23,22 +23,26 @@ controls --instance FOLDER [--size a30|modern|540x1132@150] [--theme light|dark]
 ## What is there
 | Part | Labels |
 |---|---|
-| Calls, only during one | `call 1 with Anna: ringing there`, `Anna answers`, `Anna hangs up`, `Line to Anna lost` |
-| People | The field `Text`, `Anna calls`, `Anna texts`, the same for everybody, `A hidden number calls` |
+| Calls, always at the top | `No calls`. During one: `call 1 with Anna: ringing there`, `Anna answers`, `Anna hangs up`, `Line to Anna lost` |
+| People | The field `Text`, `Anna calls`, `Anna texts`, the same for everybody, `A hidden number calls`, `Texts on their way: 0`, `Phones connected: 1` |
 | Time | `+1 s`, `+10 s`, `+1 min`, `+10 min`, `+1 hour`, `+1 day`, `Clock -1 hour`, `Clock +1 hour` |
 | Battery | `Battery -10`, `Battery -1`, `Battery +1`, `Battery +10`, `Charging` |
 | Network | `Network none`, `Network slow`, `Network good` |
 | Devices | `Device calls`, and the same for `texts`, `battery`, `network`, `time` |
 | Faults | `No faults`. What goes wrong: `Requests fail`, `Requests are ignored`, `Answers are lost`, `Only once`. Then where: `Fault calls`, `Fault call-start` and so on, with the names of the [language](../scenario/README.md#the-language) |
-| If something didn't work | `That didn't work: the phone has no network` |
+| If something didn't work, always at the bottom | `Nothing went wrong`, or `That didn't work: the phone has no network` |
 
-Short words on a button, such as `-10`, have a longer label, so that no two are the same.
+Short words on a button, such as `-10`, have a longer label, so that no two are the same. Only the whole label counts: `tap "calls"` finds
+nothing, and `tap "Device calls"` the switch.
 
 ## Good to know
-- **Time passes all at once** (`time_skip`), and the phone hears of everything in it only afterwards, as if it had slept. `sim time +10m` instead
+- **Nothing that can be clicked moves by itself.** Calls, what went wrong and the faults that are set have places that are always there and
+  always as large, and can be scrolled. A call keeps its place until it ends, and then the place stays empty until the next one comes. So a double
+  click never hits something else. The fuzz target checks that.
+- **Time passes all at once** (`time skip`), and the phone hears of everything in it only afterwards, as if it had slept. `sim time +10m` instead
   stops at each thing that is due and waits for the phone. The controls can't do that, as only `sim` knows when all is quiet.
-- **With the laptop's clock** the time shown has no seconds, and can be a minute old: the world tells of a change, not of each second.
-  `Clock +1 hour` asks the world for the time first.
+- **With the laptop's clock** the time shown has no seconds. The world tells of each new minute, at most a second late, whether the phone's screen
+  is on or not. `Clock +1 hour` asks the world for the time first, and two quick clicks are two hours.
 - **What can't be done can't be tapped**, such as texting nothing. The text goes away once somebody has sent it.
 - The window begins with 440x900 and can have any size. The page scrolls.
 
@@ -48,6 +52,6 @@ Short words on a button, such as `-10`, have a longer label, so that no two are 
 - `tests/page.rs`: each button and the command it gives, written as in a scenario, all rules on all sizes and themes, and a small stored
   picture. To look at everything: `PICTURES=<folder>`. To store a new one: `RENEW_PICTURES=1`.
 - `tests/fuzzing.rs`: random taps with a real world behind them. What is shown must be how the world is, and nothing that can be tapped may be
-  refused without a good reason. Checking the rules of `ui` takes long on this page, so it is done once in each run.
+  refused without a good reason. All rules of `ui` are checked after each step.
   For long: `maphos/check fuzz controls`.
 - With a real phone: `maphos/scenarios/controls-*.scenario`.

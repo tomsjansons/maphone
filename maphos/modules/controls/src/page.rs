@@ -1,11 +1,10 @@
 //! What the world has told, and the buttons to change it.
 use crate::{Action, Controls};
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use device_api::{CallState, Device, Millis, Percent, RequestKind};
-use scenario::request_word;
+use device_api::{CallId, CallState, Device, Millis, Percent, RequestKind};
 use sim_api::{
     ClockMode, Coverage, FaultKind, FaultOn, Live, OtherSide, Situation, Who, WorldCommand,
     WorldDone,
@@ -28,19 +27,7 @@ pub fn view(controls: &Controls) -> Element<Action> {
         .gap(8)
         .padding(16, 16);
     };
-    let mut parts = Vec::new();
-    // Above the list, or nobody would see it.
-    parts.extend(controls.notice.as_ref().map(|notice| {
-        text(notice.clone())
-            .role(Role::Alert)
-            .fill(Tone::Surface)
-            .border(1, Tone::Danger)
-            .radius(8)
-            .padding(8, 12)
-            .key("notice")
-    }));
     let sections = [
-        ("calls", calls(now)),
         ("people", people(controls, now)),
         ("time", time(now)),
         ("battery", battery(now)),
@@ -48,10 +35,38 @@ pub fn view(controls: &Controls) -> Element<Action> {
         ("devices", devices(now)),
         ("faults", faults(controls, now)),
     ];
-    let sections = sections.into_iter().filter(|(_, parts)| !parts.is_empty());
     let sections = sections.map(|(key, parts)| column(parts).gap(8).key(key));
-    parts.push(list(sections.collect()).gap(20).key("sections"));
-    column(parts).gap(12).padding(12, 16)
+    // Nothing that can be clicked may move because of a call or a notice, or a second click would hit something else. So both have a
+    // place that is always there and always as large, and so has everything in the sections that comes and goes.
+    column(Vec::from([
+        calls(controls, now).height(Size::Fill(2)).key("calls"),
+        list(sections.into())
+            .gap(20)
+            .height(Size::Fill(5))
+            .key("sections"),
+        notice(controls),
+    ]))
+    .gap(12)
+    .padding(12, 16)
+}
+
+fn notice(controls: &Controls) -> Element<Action> {
+    let (said, tone) = match &controls.notice {
+        Some(why) => (text(why.clone()).role(Role::Alert), Tone::Danger),
+        None => (text("Nothing went wrong").color(Tone::Muted), Tone::Line),
+    };
+    // Two lines. What is longer can be scrolled.
+    place(Vec::from([said]), 64).border(1, tone).key("notice")
+}
+
+/// Always this high, whatever is in it.
+fn place(parts: Vec<Element<Action>>, height: u16) -> Element<Action> {
+    list(parts)
+        .height(Size::Fixed(height))
+        .fill(Tone::Surface)
+        .border(1, Tone::Line)
+        .radius(8)
+        .padding(8, 12)
 }
 
 /// As wide as the one next to it.
@@ -63,20 +78,26 @@ fn tell(label: impl Into<String>, command: WorldCommand) -> Element<Action> {
     half(label, Action::Tell(command))
 }
 
-/// A button that says only `word`, but is found by its whole label.
+/// Words inside a button that is found by its whole label. So they have that too, and nobody finds the button by less.
+fn inside(label: &str, word: &str) -> Element<Action> {
+    text(word).label(label)
+}
+
+/// A button that says only `word`.
 fn short(label: String, word: &str, command: WorldCommand) -> Element<Action> {
-    button_with(label, text(word).weight(600), Action::Tell(command))
+    let word = inside(&label, word).weight(600);
+    button_with(label, word, Action::Tell(command))
         .align(Align::Center)
         .width(Size::Fill(1))
 }
 
 /// Something that is on or off.
 fn switch(label: String, word: &str, on: bool, action: Action) -> Element<Action> {
-    let inside = row(Vec::from([
-        text(word).weight(600).width(Size::Fill(1)),
-        text(if on { "on" } else { "off" }),
+    let words = row(Vec::from([
+        inside(&label, word).weight(600).width(Size::Fill(1)),
+        inside(&label, if on { "on" } else { "off" }),
     ]));
-    button_with(label, inside.gap(8), action)
+    button_with(label, words.gap(8), action)
         .role(Role::Switch)
         .value(on.to_string())
         .width(Size::Fill(1))
@@ -95,44 +116,79 @@ fn pairs(buttons: impl IntoIterator<Item = Element<Action>>) -> Vec<Element<Acti
     rows
 }
 
-fn calls(now: &Situation) -> Vec<Element<Action>> {
-    let mut parts = Vec::new();
+/// Each call in its place, and in each place the same buttons whatever its state. What isn't possible now can't be tapped.
+fn calls(controls: &Controls, now: &Situation) -> Element<Action> {
+    // The world can't tell two calls with the same person apart, so only the first has buttons.
     let mut seen = BTreeSet::new();
-    for Live { with, call } in &now.calls {
-        let state = WorldDone::Call {
-            call: call.id,
-            with: with.clone(),
-            state: call.state,
-        };
-        parts.push(text(state.to_string()).key(format!("call {}", call.id.0)));
-        // The world can't tell two calls with the same person apart, so neither can a button.
-        if !seen.insert(with) {
-            continue;
-        }
-        let named = now.people.iter();
-        let mut named = named.filter(|person| Some(&person.number) == call.number.as_ref());
-        let who = match (named.next(), &call.number) {
-            (Some(person), _) => Who::Name(person.name.clone()),
-            (None, Some(number)) => Who::Number(number.clone()),
-            (None, None) => Who::Hidden,
-        };
-        let side = |label: String, does| {
-            let who = Some(who.clone());
-            tell(label, WorldCommand::OtherSide { who, does })
-        };
-        let going_out = call.state.is_going_out();
-        if going_out {
-            parts.push(side(format!("{with} answers"), OtherSide::Answers));
-        }
-        parts.push(side(format!("{with} hangs up"), OtherSide::HangsUp));
-        if !going_out && !matches!(call.state, CallState::Ended { .. }) {
-            parts.push(side(format!("Line to {with} lost"), OtherSide::LosesLine));
-        }
+    let mut shown: BTreeMap<CallId, Element<Action>> = BTreeMap::new();
+    for live in &now.calls {
+        let buttons = seen.insert(&live.with);
+        shown.insert(live.call.id, call(now, live, buttons));
     }
-    if !parts.is_empty() {
-        parts.insert(0, heading("Calls"));
+    let mut parts = Vec::new();
+    for (n, id) in controls.places.iter().enumerate() {
+        let call = id.and_then(|id| shown.remove(&id));
+        let call = call.unwrap_or_else(|| column(Vec::new()));
+        parts.push(call.height(Size::Fixed(CALL)).key(format!("place {n}")));
     }
-    parts
+    let tone = if parts.is_empty() {
+        parts.push(text("No calls").color(Tone::Muted));
+        Tone::Line
+    } else {
+        Tone::Accept
+    };
+    place(parts, 0).gap(8).border(1, tone)
+}
+
+/// How high a call is: a line, and buttons below.
+const CALL: u16 = 76;
+
+fn call(now: &Situation, Live { with, call }: &Live, buttons: bool) -> Element<Action> {
+    let state = WorldDone::Call {
+        call: call.id,
+        with: with.clone(),
+        state: call.state,
+    };
+    let state = text(state.to_string()).shorten(1);
+    if !buttons {
+        return column(Vec::from([state]));
+    }
+    let mut people = now.people.iter();
+    let named = people.find(|person| Some(&person.number) == call.number.as_ref());
+    let who = match (named, &call.number) {
+        (Some(person), _) => Who::Name(person.name.clone()),
+        (None, Some(number)) => Who::Number(number.clone()),
+        (None, None) => Who::Hidden,
+    };
+    let side = |label: String, word, does, can| {
+        let who = Some(who.clone());
+        short(label, word, WorldCommand::OtherSide { who, does })
+            .padding(12, 4)
+            .enabled(can)
+    };
+    let going_out = call.state.is_going_out();
+    let over = matches!(call.state, CallState::Ended { .. });
+    let all = [
+        side(
+            format!("{with} answers"),
+            "Answers",
+            OtherSide::Answers,
+            going_out,
+        ),
+        side(
+            format!("{with} hangs up"),
+            "Hangs up",
+            OtherSide::HangsUp,
+            !over,
+        ),
+        side(
+            format!("Line to {with} lost"),
+            "Line lost",
+            OtherSide::LosesLine,
+            !going_out && !over,
+        ),
+    ];
+    column(Vec::from([state, row(all.into()).gap(8)])).gap(4)
 }
 
 fn people(controls: &Controls, now: &Situation) -> Vec<Element<Action>> {
@@ -154,12 +210,8 @@ fn people(controls: &Controls, now: &Situation) -> Vec<Element<Action>> {
     let hidden = WorldCommand::CallFrom { who: Who::Hidden };
     let hidden = tell("A hidden number calls", hidden);
     parts.extend(pairs(buttons.chain([hidden])));
-    if now.texts_waiting > 0 {
-        parts.push(text(format!("Texts on their way: {}", now.texts_waiting)));
-    }
-    if now.phones != 1 {
-        parts.push(text(format!("Phones connected: {}", now.phones)));
-    }
+    parts.push(text(format!("Texts on their way: {}", now.texts_waiting)));
+    parts.push(text(format!("Phones connected: {}", now.phones)));
     parts
 }
 
@@ -247,9 +299,6 @@ fn devices(now: &Situation) -> Vec<Element<Action>> {
 
 fn faults(controls: &Controls, now: &Situation) -> Vec<Element<Action>> {
     let mut parts = Vec::from([heading("Faults")]);
-    let faults = now.faults.iter().map(|fault| text(fault.to_string()));
-    parts.extend(faults);
-    parts.push(tell("No faults", WorldCommand::NoFaults).enabled(!now.faults.is_empty()));
     parts.push(text("What goes wrong from now on:").color(Tone::Muted));
     let kinds = [
         ("Requests fail", FaultKind::Fails),
@@ -263,6 +312,14 @@ fn faults(controls: &Controls, now: &Situation) -> Vec<Element<Action>> {
     parts.extend(kinds);
     let once = Action::Once(!controls.once);
     parts.push(switch("Only once".into(), "Only once", controls.once, once));
+    // Close to the buttons that set them. With `Only once` the phone takes them away again, for example by a call.
+    let set = now.faults.iter().map(|fault| text(fault.to_string()));
+    let mut set: Vec<_> = set.collect();
+    if set.is_empty() {
+        set.push(text("None are set").color(Tone::Muted));
+    }
+    parts.push(place(set, 88));
+    parts.push(tell("No faults", WorldCommand::NoFaults).enabled(!now.faults.is_empty()));
     parts.push(text("For all requests to a device:").color(Tone::Muted));
     let fault = |word: &str, on| half(format!("Fault {word}"), Action::Fault(on));
     let devices = Device::ALL.into_iter();
@@ -272,7 +329,7 @@ fn faults(controls: &Controls, now: &Situation) -> Vec<Element<Action>> {
     parts.push(text("For one kind of request:").color(Tone::Muted));
     let kinds = RequestKind::ALL.into_iter();
     parts.extend(pairs(
-        kinds.map(|kind| fault(request_word(kind), FaultOn::Request(kind))),
+        kinds.map(|kind| fault(kind.name(), FaultOn::Request(kind))),
     ));
     parts
 }

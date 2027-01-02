@@ -21,8 +21,6 @@ required-features = ["std"]
 
 [dependencies]
 device-api.workspace = true
-# How requests are called in commands
-scenario.workspace = true
 screen-program.workspace = true
 sim-api.workspace = true
 ui.workspace = true
@@ -34,6 +32,8 @@ world = { workspace = true, optional = true }
 # Itself, so that its tests can run the fuzz target
 controls = { path = ".", features = ["fuzz"] }
 png = "0.18"
+# To write down what a button does as a scenario says it
+scenario.workspace = true
 wire.workspace = true
 world.workspace = true
 

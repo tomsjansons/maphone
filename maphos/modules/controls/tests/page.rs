@@ -130,8 +130,8 @@ fn each_button_is_a_command() {
         ("Anna calls", "call from Anna"),
         ("112 (made up) calls", "call from \"112 (made up)\""),
         ("A hidden number calls", "call from hidden"),
-        ("+10 s", "# time skips 10s"),
-        ("+1 day", "# time skips 1d"),
+        ("+10 s", "time skip 10s"),
+        ("+1 day", "time skip 1d"),
         ("Battery -10", "battery 70"),
         ("Battery +1", "battery 81"),
         ("Charging", "charging on"),
@@ -148,12 +148,13 @@ fn each_button_is_a_command() {
     assert_eq!(test.tap("Only once"), []);
     test.says("Fault wake-at", "fault wake-at answer-lost");
 
+    test.sees(&["network: 4G, 90%"]);
     test.show(busy());
     test.sees(&[
         "call 1 with Anna: ringing there",
         "Texts on their way: 2",
         "Phones connected: 0",
-        "requests CallStart fail, 1 more times",
+        "requests call-start fail, 1 more times",
     ]);
     for (label, line) in [
         ("Anna answers", "other side of Anna answers"),
@@ -169,9 +170,10 @@ fn each_button_is_a_command() {
         test.says(label, line);
     }
     // A call that wasn't answered has no line yet, and one that comes in can only be answered here.
-    let labels = test.labels();
     for not in ["Line to Anna lost", "a hidden number answers"] {
-        assert!(!labels.iter().any(|label| label == not));
+        let tap = ScreenCommand::Tap(Target::Label(not.into()));
+        let no = test.command(tap).unwrap_err();
+        assert!(matches!(no, ScreenProblem::Disabled { .. }), "{no}");
     }
 }
 
@@ -228,6 +230,135 @@ fn the_clock_is_set_from_what_it_is_now() {
 }
 
 #[test]
+fn two_quick_clicks_on_the_clock_are_two_hours() {
+    let mut test = Test::new(quiet());
+    assert_eq!(test.tap("Clock +1 hour"), [WorldCommand::Situation]);
+    // The world hasn't answered yet, and will once.
+    assert_eq!(test.tap("Clock +1 hour"), []);
+    let (request, answer) = (WorldCommand::Situation, WorldDone::Situation(quiet()));
+    let answer = Ok(answer);
+    let asked = test.0.step(Event::Answered { request, answer });
+    let to = quiet().clock.plus(Millis::secs(7200));
+    assert_eq!(asked, [WorldCommand::SetClock(SetClock::Exactly(to))]);
+    // And then it begins anew.
+    assert_eq!(test.tap("Clock -1 hour"), [WorldCommand::Situation]);
+}
+
+/// Where everything is that can be clicked, now or after scrolling, and that it really can.
+fn places(test: &Test) -> Vec<(String, Rect)> {
+    let tree = test.0.frame().tree(false);
+    let nodes = tree.nodes().into_iter().map(|(_, node)| node);
+    let can = [Role::Button, Role::Switch, Role::TextField];
+    let can = nodes.filter(|node| can.contains(&node.role));
+    can.map(|node| (node.label.clone(), node.rect)).collect()
+}
+
+fn window(width: u32, height: u32) -> Screen {
+    Screen {
+        width,
+        height,
+        scale: 100,
+        ..Screen::A30
+    }
+}
+
+/// Or a second click would hit something else. A double click on "Anna calls" used to hang up at once.
+#[test]
+fn nothing_moves_under_the_mouse() {
+    for screen in [window(440, 900), window(330, 300), Screen::A30] {
+        let mut test = Test::on(screen, quiet());
+        let before = places(&test);
+        let same = |test: &Test, what: &str| {
+            let now = places(test);
+            for one in &before {
+                assert!(now.contains(one), "{what}: {one:?} has moved: {now:#?}");
+            }
+        };
+        test.show(busy());
+        same(&test, "calls, texts and faults");
+        let (request, why) = (WorldCommand::NoFaults, WorldProblem::NoNetwork);
+        let answer = Err(why);
+        test.0.step(Event::Answered { request, answer });
+        same(&test, "a notice");
+        test.show(quiet());
+        same(&test, "no calls any more");
+        // A click as with a mouse, twice at the same place.
+        let (x, y) = {
+            test.tap("Anna calls");
+            let all = places(&test);
+            let (_, at) = all.iter().find(|(label, _)| label == "Anna calls").unwrap();
+            (
+                at.x + at.width.cast_signed() / 2,
+                at.y + at.height.cast_signed() / 2,
+            )
+        };
+        let mut calls = || {
+            test.command(ScreenCommand::Tap(Target::At { x, y }))
+                .unwrap()
+        };
+        let first = calls();
+        assert!(matches!(first[..], [WorldCommand::CallFrom { .. }]));
+        test.show(busy());
+        let again = test.command(ScreenCommand::Tap(Target::At { x, y }));
+        assert_eq!(again.unwrap(), first);
+    }
+}
+
+/// The buttons of a call stay where they are when it is answered, and when another one ends.
+#[test]
+fn a_call_keeps_its_place() {
+    let mut test = Test::on(window(440, 900), busy());
+    let of = |test: &Test, who: &str| -> Vec<(String, Rect)> {
+        let all = places(test).into_iter();
+        let sides = ["answers", "hangs up"].map(|does| format!("{who} {does}"));
+        let line = format!("Line to {who} lost");
+        all.filter(|(label, _)| *label == line || sides.contains(label))
+            .collect()
+    };
+    let (anna, hidden) = (of(&test, "Anna"), of(&test, "a hidden number"));
+    assert_eq!((anna.len(), hidden.len()), (3, 3));
+    let active = CallState::Active { since: Millis(0) };
+    let mut now = busy();
+    now.calls[0].call.state = active;
+    test.show(now.clone());
+    assert_eq!(of(&test, "Anna"), anna);
+    now.calls.remove(0);
+    test.show(now.clone());
+    assert_eq!(of(&test, "a hidden number"), hidden);
+    assert_eq!(of(&test, "Anna"), []);
+    // The next one takes the place that is free.
+    now.calls
+        .push(live(3, "Mum", Some("+99900000002"), CallState::RingingHere));
+    test.show(now);
+    assert_eq!(of(&test, "a hidden number"), hidden);
+    assert_eq!(of(&test, "Mum")[0].1, anna[0].1);
+}
+
+/// Two calls at once can be seen and clicked in the window as it opens, without scrolling.
+#[test]
+fn calls_are_seen_at_once() {
+    let test = Test::on(window(440, 900), busy());
+    let tree = test.0.frame().tree(true);
+    for (_, node) in tree.nodes() {
+        if ["Anna hangs up", "a hidden number hangs up"].contains(&&*node.label) {
+            let seen = node.style.as_ref().and_then(|style| style.visible);
+            assert_eq!(seen, Some(node.rect), "{}", node.label);
+        }
+    }
+}
+
+/// "calls" alone took the modem away, as it is a word inside of "Device calls".
+#[test]
+fn only_a_whole_label_counts() {
+    let mut test = Test::new(quiet());
+    for part in ["calls", "texts", "on", "off", "-10", "None"] {
+        let tap = ScreenCommand::Tap(Target::Label(part.into()));
+        let no = test.command(tap).unwrap_err();
+        assert!(matches!(no, ScreenProblem::NoLabel { .. }), "{part}: {no}");
+    }
+}
+
+#[test]
 fn without_a_world() {
     let mut test = Test::new(quiet());
     assert_eq!(test.0.step(Event::Lost), []);
@@ -240,12 +371,6 @@ fn without_a_world() {
 fn on_every_screen() {
     let folder = std::env::var_os("PICTURES");
     // As the window begins, and one that somebody has made wide or small.
-    let window = |width, height| Screen {
-        width,
-        height,
-        scale: 100,
-        ..Screen::A30
-    };
     for (size, screen) in [
         ("a30", Screen::A30),
         ("modern", Screen::MODERN),

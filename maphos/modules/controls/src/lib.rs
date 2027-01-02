@@ -18,7 +18,7 @@ pub use fuzzing::{fuzz, fuzz_with};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use device_api::{MAX_TEXT, WallTime};
+use device_api::{CallId, MAX_TEXT, WallTime};
 use screen_program::{App, Event, EventOf};
 use sim_api::{
     Fault, FaultKind, FaultOn, SetClock, Situation, WorldCommand, WorldDone, WorldProtocol,
@@ -38,8 +38,10 @@ pub struct Controls {
     /// How requests will go wrong, and whether only once.
     kind: FaultKind,
     once: bool,
-    /// The clock is to be set by so many hours, as soon as the world has said what time it is.
-    set_by: Option<i8>,
+    /// The clock is to be set by so many hours, as soon as the world has said what time it is. Who clicks twice wants two.
+    set_by: Option<i64>,
+    /// Where each call is shown. One that ends leaves its place empty, so that no other moves there.
+    places: Vec<Option<CallId>>,
 }
 
 impl Default for Controls {
@@ -51,6 +53,7 @@ impl Default for Controls {
             kind: FaultKind::Fails,
             once: true,
             set_by: None,
+            places: Vec::new(),
         }
     }
 }
@@ -89,15 +92,16 @@ impl App for Controls {
             Event::Connected => return Vec::from([WorldCommand::Watch]),
             Event::Lost => {
                 self.shown = None;
+                self.places.clear();
                 self.set_by = None;
             }
-            Event::Reported(WorldReport::Situation(now)) => self.shown = Some(now),
+            Event::Reported(WorldReport::Situation(now)) => self.show(now),
             // What came of it is in the situation. This is for those who record.
             Event::Reported(WorldReport::Did { .. }) => {}
             Event::Answered { request, answer } => match answer {
                 Ok(WorldDone::Situation(now)) => {
                     let to = self.set_by.take().and_then(|by| later(now.clock, by));
-                    self.shown = Some(now);
+                    self.show(now);
                     return to.map(WorldCommand::SetClock).into_iter().collect();
                 }
                 Ok(_) => {
@@ -118,6 +122,26 @@ impl App for Controls {
 }
 
 impl Controls {
+    fn show(&mut self, now: Situation) {
+        let calls = || now.calls.iter().map(|live| live.call.id);
+        for place in &mut self.places {
+            *place = place.filter(|id| calls().any(|call| call == *id));
+        }
+        for call in calls() {
+            if self.places.contains(&Some(call)) {
+                continue;
+            }
+            match self.places.iter_mut().find(|place| place.is_none()) {
+                Some(free) => *free = Some(call),
+                None => self.places.push(Some(call)),
+            }
+        }
+        if now.calls.is_empty() {
+            self.places.clear();
+        }
+        self.shown = Some(now);
+    }
+
     fn did(&mut self, action: Action) -> Vec<WorldCommand> {
         let command = match action {
             Action::Tell(command) => command,
@@ -126,9 +150,14 @@ impl Controls {
                 kind: self.kind,
                 times: self.once.then_some(1),
             }),
-            // With the laptop's clock, what is shown may be a minute old.
+            // What is shown may be a minute old, so the world is asked. Once is enough, whatever is added until it answers.
             Action::SetBy(hours) => {
-                self.set_by = Some(hours);
+                let before = self.set_by.unwrap_or(0);
+                let asks = self.set_by.is_none();
+                self.set_by = Some(before.saturating_add(hours.into()));
+                if !asks {
+                    return Vec::new();
+                }
                 WorldCommand::Situation
             }
             Action::Text(text) => {
@@ -150,8 +179,8 @@ impl Controls {
 }
 
 /// `None` if the calendar ends before.
-fn later(clock: WallTime, hours: i8) -> Option<SetClock> {
-    let to = clock.utc_ms() + i64::from(hours) * 3_600_000;
+fn later(clock: WallTime, hours: i64) -> Option<SetClock> {
+    let to = clock.utc_ms().checked_add(hours.checked_mul(3_600_000)?)?;
     let to = WallTime::new(to, clock.offset_minutes()).ok()?;
     Some(SetClock::Exactly(to))
 }

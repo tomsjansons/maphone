@@ -4,8 +4,10 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use device_api::{CallId, CallsRequest, Choose, Millis, PhoneNumber, Request, WallTime};
-use screen_program::{App, Event, Program, Reply};
-use sim_api::{ClockMode, ScreenCommand, Situation, Target, WorldCommand, WorldDone, WorldProblem};
+use screen_program::{Event, EventOf, Program, Reply};
+use sim_api::{
+    ClockMode, Rect, ScreenCommand, Situation, Target, WorldCommand, WorldDone, WorldProblem,
+};
 use ui::{Input, Key, Role, Screen, Theme, Ui};
 use wire::chance::Bytes;
 use world::{Effect, Event as Happens, Start, World};
@@ -17,8 +19,8 @@ const US: u64 = 2;
 /// - no two things that can be tapped have the same label
 /// - what is shown is how the world is
 /// - the world does what is tapped, or has a good reason
-///
-/// And at the end, that no rule for every screen is broken. On a page this long that takes longer than all the rest.
+/// - nothing that can be tapped has moved because of something in the world
+/// - no rule for every screen is broken
 pub fn fuzz(data: &[u8]) {
     fuzz_with(Ui::new(), data);
 }
@@ -55,6 +57,7 @@ pub fn fuzz_with(ui: Ui, data: &[u8]) -> Ui {
         world: World::new(start),
         program: Program::new(ui, Controls::default(), screen.theme(theme)),
         id: 0,
+        connected: false,
     };
     let now = both.world.at();
     both.happens(Happens::PhoneCame { link: PHONE });
@@ -65,6 +68,7 @@ pub fn fuzz_with(ui: Ui, data: &[u8]) -> Ui {
             0 => {
                 both.happens(Happens::ControlLeft { link: US });
                 both.program.step(Event::Lost);
+                both.connected = false;
                 both.check();
                 both.connect();
             }
@@ -122,9 +126,6 @@ pub fn fuzz_with(ui: Ui, data: &[u8]) -> Ui {
         }
         both.check();
     }
-    let broken = both.program.frame().violations();
-    let tree = both.program.frame().tree(false);
-    assert!(broken.is_empty(), "{broken:?}\n{tree}");
     both.program.into_ui()
 }
 
@@ -132,6 +133,7 @@ struct Both {
     world: World,
     program: Program<Controls>,
     id: u64,
+    connected: bool,
 }
 
 impl Both {
@@ -139,6 +141,45 @@ impl Both {
         let asked = self.program.step(Event::Connected);
         assert_eq!(asked, [WorldCommand::Watch]);
         self.tell(asked);
+        self.connected = true;
+    }
+
+    /// The controls hear of something, and nothing moves by that under the mouse.
+    fn hears(&mut self, event: EventOf<Controls>) -> Vec<WorldCommand> {
+        let before = self.connected.then(|| self.places());
+        let asked = self.program.step(event);
+        if let Some(before) = before {
+            let now = self.places();
+            for (label, place) in &before {
+                // The buttons of a call go with it.
+                let there = now.iter().find(|(one, _)| one == label);
+                assert!(there.is_none_or(|(_, now)| now == place), "{label} moved");
+            }
+            for (label, place) in &now {
+                let under = before
+                    .iter()
+                    .find(|(one, old)| one != label && meet(*old, *place).is_some());
+                assert_eq!(under, None, "{label} is there now, without a click between");
+            }
+        }
+        asked
+    }
+
+    /// Where a click hits something. Worked out from the lists around it, as asking for the style of everything takes long.
+    fn places(&self) -> Vec<(String, Rect)> {
+        let tree = self.program.frame().tree(false);
+        let mut found = Vec::new();
+        let mut open = Vec::from([(&tree.root, tree.root.rect)]);
+        while let Some((node, around)) = open.pop() {
+            let Some(seen) = meet(node.rect, around) else {
+                continue;
+            };
+            if BUTTONS.contains(&node.role) {
+                found.push((node.label.clone(), seen));
+            }
+            open.extend(node.children.iter().map(|child| (child, seen)));
+        }
+        found
     }
 
     /// Something happens in the world, and the controls hear of it.
@@ -147,7 +188,7 @@ impl Both {
         for effect in self.world.step(event) {
             match effect {
                 Effect::Show { body, .. } => {
-                    assert_eq!(self.program.step(Event::Reported(body)), []);
+                    assert_eq!(self.hears(Event::Reported(body)), []);
                 }
                 Effect::Reply { body, .. } => replies.push(body),
                 _ => {}
@@ -171,7 +212,7 @@ impl Both {
                 if let Err(why) = &answer {
                     assert!(is_fine(why), "{command:?}: {why}");
                 }
-                commands.extend(self.program.step(Event::Answered {
+                commands.extend(self.hears(Event::Answered {
                     request: command.clone(),
                     answer,
                 }));
@@ -197,8 +238,7 @@ impl Both {
     fn buttons(&self) -> Vec<String> {
         let tree = self.program.frame().tree(false);
         let nodes = tree.nodes().into_iter().map(|(_, node)| node);
-        let can = [Role::Button, Role::TextField, Role::Switch];
-        let can = nodes.filter(|node| can.contains(&node.role) && node.enabled);
+        let can = nodes.filter(|node| BUTTONS.contains(&node.role) && node.enabled);
         can.map(|node| node.label.clone()).collect()
     }
 
@@ -211,12 +251,45 @@ impl Both {
             "two are the same\n{}",
             self.program.frame().tree(false)
         );
-        let app = self.program.app();
-        assert!(app.is_on());
-        if let Some(shown) = &app.shown {
-            assert_eq!(*shown, self.situation());
+        let broken = self.program.frame().violations();
+        assert!(
+            broken.is_empty(),
+            "{broken:?}\n{}",
+            self.program.frame().tree(false)
+        );
+        let shown = self.program.app().shown.clone();
+        assert_eq!(shown.is_some(), self.connected);
+        if let Some(mut shown) = shown {
+            let now = self.situation();
+            if now.mode == ClockMode::Real {
+                // Time alone is told once a minute.
+                let minute = |one: &Situation| one.clock.utc_ms().div_euclid(60_000);
+                assert_eq!(minute(&shown), minute(&now));
+                (shown.at, shown.clock) = (now.at, now.clock);
+            }
+            assert_eq!(shown, now);
         }
     }
+}
+
+const BUTTONS: [Role; 3] = [Role::Button, Role::TextField, Role::Switch];
+
+/// What lies in both.
+fn meet(a: Rect, b: Rect) -> Option<Rect> {
+    let both = |a: i32, long: u32, b: i32, other: u32| {
+        let end = a.saturating_add_unsigned(long);
+        let end = end.min(b.saturating_add_unsigned(other));
+        let length = u32::try_from(end.saturating_sub(a.max(b))).ok()?;
+        (length > 0).then_some((a.max(b), length))
+    };
+    let (x, width) = both(a.x, a.width, b.x, b.width)?;
+    let (y, height) = both(a.y, a.height, b.y, b.height)?;
+    Some(Rect {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 /// All others would mean that a button offers what can't be.
