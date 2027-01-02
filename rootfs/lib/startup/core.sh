@@ -26,6 +26,7 @@ last_start() {
 # $crashes, how many there were in a row soon after a start, and in $unfinished: 1 if the last
 # start ended early without a crash, which is forgiven once.
 decide() {
+	LC_ALL=C
 	storage=yes alpine=yes crashes=0 unfinished=0 because=
 	case $4 in 1 | 2) ended=crashed ;; *) ended=ended ;; esac
 	case $1 in

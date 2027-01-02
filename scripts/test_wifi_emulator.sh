@@ -7,7 +7,8 @@
 # Usage: scripts/test_wifi_emulator.sh [PART...], all of them without a word: join again
 # sleeping awake safe hiding wpathree
 #
-# Before: scripts/build_wpa.sh, scripts/build_image.py, scripts/build_kernel.sh emulator-wifi
+# Before: scripts/build_wpa.sh, scripts/build_image.py, scripts/build_kernel.sh emulator-wifi,
+# and scripts/test_alpine_emulator.py or install_alpine.py, which download Alpine
 set -eu
 cd "$(dirname "$0")/.."
 parts=${*:-join again sleeping awake safe hiding wpathree}
@@ -24,6 +25,7 @@ df1802d48f8a9b2f6169bd820f3e9d6e2cae73e0e81db89f4b66398f72919630 iw-6.17-r0.apk
 END
 rm -rf $work/root/usr/share $work/root/.[A-Z]*
 cp build/wpa/access_point $work/root/test/
+cp "build/$(sed -n 's/^url=.*\///p' rootfs/lib/alpine/release)" $work/root/test/alpine.tar.gz	# from test_alpine_emulator.py
 # The login as /init starts it
 grep -o 'usb_login usb0 [^"]*' rootfs/init >$work/root/test/login
 
@@ -213,8 +215,16 @@ END
 cat >$work/root/test/safe <<'END'
 access_point WPA-PSK 0
 check "join" join "$name" "$password"
-echo "== what listens"; cat /proc/net/tcp /proc/net/udp | awk '$4 == "0A" || $4 == "07"'
+listening() { cat /proc/net/tcp /proc/net/udp | awk '$4 == "0A" || $4 == "07" { print $2 }'; }
+echo "== what listens"; listening
 check "cable: login answers" try_login laptop 10.213.77.1
+# From here on with Alpine, in a disk in memory: the login leads there, and nothing else changes
+mke2fs -q -t ext4 /dev/ram0 && mkdir -p /data && mount -t ext4 /dev/ram0 /data && mkdir /data/home
+check "Alpine: installed and started" sh -c "alpine install /test/alpine.tar.gz && alpine start"
+check "cable: the login is one in Alpine" sh -c "(sleep 2; echo cat /etc/alpine-release; sleep 2) | nsenter -t $(cat /tmp/laptop.pid) -n nc -w 5 10.213.77.1 23 | grep -q ^3[.]"
+check "Alpine: has the name server of the Wi-Fi" alpine run nslookup -type=a test.example
+check "Alpine: download" alpine run wget -q -O /tmp/file http://192.168.77.1/file
+check "nothing listens but the login, on the cable" test "$(listening)" = "014DD50A:0017"
 phone=$(cat /tmp/wifi/address)
 on ap ip route add 10.213.77.1/32 dev wlan1 2>/dev/null
 mac=$(cat /sys/class/net/wlan0/address)

@@ -33,7 +33,7 @@ def long(command, seconds):
     phone(f"rm -f /tmp/done; (({command}) >/tmp/said 2>&1; echo $? >/tmp/done) &")
     if not wait(lambda: phone("cat /tmp/done 2>/dev/null; true", 3).strip(), seconds):
         sys.exit(f"FAIL: no end of {command}")
-    return phone("cat /tmp/done", 3).strip(), phone("cat /tmp/said", 3)
+    return phone("cat /tmp/done", 3).strip(), phone("cat /tmp/said", 3).strip()
 
 
 def main():

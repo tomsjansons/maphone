@@ -253,7 +253,7 @@ def fuzz_records(rng, count):
 def check_decisions(rng):
     """Every possible case, and a few reasons that the bootloader never gives"""
     cases = [(stage, crashes, unfinished, why) for stage in STAGES for crashes in range(10) for unfinished in (0, 1)
-             for why in (b"", b"1", b"2", b"3", b"20", b"12", b"21", b"ffffffff", junk(rng, 9))]
+             for why in (b"", b"1", b"2", b"3", b"20", b"12", b"21", b"ffffffff", b"1\xd4\x05e", junk(rng, 9))]  # one found by fuzzing
     out = run("startup", b"""answer() { decide "$@"; echo "$storage $alpine $crashes $unfinished ${because:+said}"; }\n""" +
               b"".join(b"answer " + quoted(s, b"%d" % c, b"%d" % u, w) + b"\n" for s, c, u, w in cases)).splitlines()
     expect(len(out) == len(cases), "answers", len(out), len(cases))

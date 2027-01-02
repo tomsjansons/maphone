@@ -2,6 +2,8 @@
 """Put an image in the phone's recovery partition, start it, and see what happens.
 
 Usage: tools/venv/bin/python scripts/try_kernel.py IMAGE [SECONDS]
+       tools/venv/bin/python scripts/try_kernel.py IMAGE --leave    start it and don't watch, for
+                                                                    an image that crashes on purpose
 
 Needs no button presses as long as the phone is running our system, is in
 fastboot, or restarts by itself. Ends with one of:
@@ -33,7 +35,10 @@ def present(ident):
 
 
 def port_of(ident):
-    return next((p.device for p in list_ports.comports() if (p.vid, p.pid) == ident), None)
+    try:
+        return next((p.device for p in list_ports.comports() if (p.vid, p.pid) == ident), None)
+    except (TypeError, ValueError, OSError):  # one of them went away while we looked
+        return None
 
 
 def wait(condition, seconds):
@@ -122,12 +127,17 @@ def to_fastboot():
 def main():
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
-    image, seconds = Path(sys.argv[1]), float(sys.argv[2]) if len(sys.argv) == 3 else 90
+    image, seconds = Path(sys.argv[1]), 90
+    leave = sys.argv[2:] == ["--leave"]
+    if len(sys.argv) == 3 and not leave:
+        seconds = float(sys.argv[2])
     if image.stat().st_size > 16 << 20 or image.read_bytes()[:8] != b"ANDROID!":
         sys.exit(f"{image} is not a boot image that fits in recovery")
     to_fastboot()
     fastboot("flash", "recovery", str(image))
     fastboot("oem", "reboot-recovery")
+    if leave:
+        return
     # The restart passes through the preloader once. Let that one go by.
     if not wait(lambda: present(PRELOADER), 30) or not wait(lambda: not present(PRELOADER), 30):
         sys.exit("LOST: the phone did not restart")

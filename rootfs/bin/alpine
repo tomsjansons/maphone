@@ -175,7 +175,7 @@ remove() {
 }
 
 case $1 in
-"") running || die "Alpine doesn't run: $(cat $state 2>/dev/null || echo "not started yet")"; enter /bin/sh -l ;;
+"") running || die "Alpine doesn't run: $(cat $state 2>/dev/null || echo "not started yet")"; enter /bin/sh -c 'cd; exec /bin/sh -l' ;;
 run) shift; running || die "Alpine doesn't run: $(cat $state 2>/dev/null || echo "not started yet")"; enter "$@" ;;
 status)
 	cat $state 2>/dev/null || echo "not started yet"

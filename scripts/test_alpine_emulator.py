@@ -2,6 +2,8 @@
 """Install, start, stop, damage and crash Alpine on our kernel in QEMU.
 
 Usage: test_alpine_emulator.py [TEST...]     all tests if none is named
+       test_alpine_emulator.py --ramdisk     only make build/crash-ramdisk.cpio.gz, for an image that
+                                             crashes each time it mounts userdata, see docs/build.md
 
 Needs what scripts/test_storage_emulator.py needs, as it uses the same card, and build/sandbox_test.
 Downloads Alpine and a few of its packages once. Logs are in build/storage-test.
@@ -74,6 +76,14 @@ def add_tools():
     extra += [("bin/storage.real", program, (0, 0), (ROOT / "rootfs/bin/storage").read_bytes()),
               ("bin/storage", program, (0, 0), CRASHING_STORAGE)]
     (DIR / "alpine-crash.gz").write_bytes(image + gzip.compress(build_image.cpio(extra), 1, mtime=0))
+
+
+def crash_ramdisk():
+    image = (ROOT / "build/maphone-ramdisk.cpio.gz").read_bytes()
+    program = 0o100755
+    extra = [("crash", program, (0, 0), CRASH), ("bin/storage", program, (0, 0), CRASHING_STORAGE),
+             ("bin/storage.real", program, (0, 0), (ROOT / "rootfs/bin/storage").read_bytes())]
+    (ROOT / "build/crash-ramdisk.cpio.gz").write_bytes(image + gzip.compress(build_image.cpio(extra), mtime=0))
 
 
 def start(name, ramdisk="alpine.gz", card=None):
@@ -294,6 +304,8 @@ def test_reset_apk():
 
 
 def main():
+    if sys.argv[1:] == ["--ramdisk"]:
+        return crash_ramdisk()
     tests = {name[5:]: f for name, f in globals().items() if name.startswith("test_") and callable(f)}
     wanted = sys.argv[1:] or list(tests)
     if set(wanted) - set(tests):
