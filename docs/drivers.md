@@ -25,18 +25,21 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 10 | Real screen driver: off, on, sleep | done |
 | 11 | Graphics chip (Mali-400, `lima`) | done |
 | 12 | Sound: speaker, microphone, headset | done, headset needs one to test |
-| 13 | Wi-Fi, then Bluetooth, GPS and FM radio | working: **Wi-Fi works**, the others not yet. See [radio.md](radio.md) |
+| 13 | Wi-Fi | done: 2.4 GHz, WPA2, about 5 s to join. See [radio.md](radio.md) |
 | 14 | USB host, for plugging in devices | hold: needs an adapter, a USB device and hands |
 | 15 | Suspend | done: suspend to idle, by itself after a minute with the screen off and no cable |
 | 16 | Cameras | |
 | 17 | Mobile modem | |
 | 18 | Writing to internal storage, `userdata` only | done. Files in `/root` stay |
-| 19 | Vibrator strength | done: 3.0 V, as in Android |
+| 19 | Vibrator strength | done, 3.0 V like Android |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
 | 21 | A terminal and keyboard on the screen | hold: maphOS would replace it, see [its task 10](../roadmap/10-on-the-a30.md) |
-| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | after 13 |
+| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | next |
 | 23 | No way back into Android by accident: our system in `boot` too | after 22 |
 | 24 | Battery: "full" shows about 84%. Charging ends below 200 mA at 4.18 V, and the scale goes to 4.2 V at rest | small, any time |
+| 25 | Bluetooth, GPS and FM radio, on the same chip as Wi-Fi | next |
+| 26 | No restarting for ever: skip `storage start` when the last start ended in a crash | with 22 |
+| 27 | Our other programs built with Zig: do those that run for long keep growing, as `wpa_supplicant` did? | small, any time |
 
 ## Rules
 On top of those in `CLAUDE.md`:
