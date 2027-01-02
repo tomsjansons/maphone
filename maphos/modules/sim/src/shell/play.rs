@@ -23,7 +23,9 @@ pub fn play(kept: &Path, files: &[String]) -> ExitCode {
             let n = next.fetch_add(1, Ordering::Relaxed);
             files.get(n).zip(names.get(n))
         } {
-            match one(&absolute(file), &kept.join(name)) {
+            let result = one(&absolute(file), &kept.join(name));
+            let file = outside(Path::new(file));
+            match result {
                 Ok(said) => println!("ok      {file}{said}"),
                 Err(why) => {
                     failed.fetch_add(1, Ordering::Relaxed);

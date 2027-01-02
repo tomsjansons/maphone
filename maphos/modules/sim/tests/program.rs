@@ -328,6 +328,14 @@ fn a_scenario_that_fails_keeps_what_is_needed() {
     );
     let (_, said) = run(sim(&folder.0).args(["play", "/no/such.scenario"])).unwrap_err();
     assert!(said.contains("can't read /no/such.scenario"), "{said}");
+    // The laptop has the repository in another place, and its name is the one that helps.
+    let mut play = sim(&folder.0);
+    play.args(["play", "/maphone/no.scenario"]);
+    let (_, said) = run(play.env("MAPHOS_ROOT", "/laptop")).unwrap_err();
+    assert!(
+        said.contains("FAILED  /laptop/no.scenario\n  can't read /laptop/no.scenario"),
+        "{said}"
+    );
 }
 
 /// Everything that is done, by several commands, is the same when it is done again.
