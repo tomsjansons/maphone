@@ -861,3 +861,15 @@ With the user, on the images with suspend:
   second, drew only then, and closed itself. A picture of the X11 window, with a 1080x2400 phone shrunk, looked right.
 - Not tried: a real mouse and keyboard, as that needs a person, and a display with more than 100 %.
 - niri saved no picture of the window when asked to, for an unknown reason. So the Wayland one wasn't looked at.
+
+### maphOS: two windows, and the controls
+- New in `maphos/modules/`: `controls`. `maphos/sim start` opens the phone and its controls, and every command works on them. Only on the laptop.
+- Closing the phone ends everything, closing the controls only them. F12 is the power button. The clock is the laptop's, in its time zone.
+- New in `sim-api` and `world`: `time_skip`. The controls can't know when all is quiet, so they skip time in one go.
+- `sim record` writes clicks in the controls as the commands they cause. Recorded with real windows and played without them.
+- Four new scenarios with taps in the controls, among them both stories of "Done when".
+- Opened three times on niri, the clicks by command. **Idle:** 50 ms of processor time in 30 seconds for all four programs, and none in another 20.
+  **A change** takes about 8 ms at 540x1132, and 30 to 50 at 1080x2400, where shrinking was made twice as fast.
+- The laptop was locked then, and niri closes no windows while it is. So a small relay between the window and niri sent the "close", and ended
+  to see what happens when the desktop goes away: the programs say so.
+- Not tried: a real mouse and keyboard, F12 among them, what it looks like on the desktop, a display with more than 100 %, and X11 with both windows.

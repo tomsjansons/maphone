@@ -78,10 +78,11 @@ an error. It never ends the program.
 
 ### Made-up time
 The world owns it. With the clock `manual`, nothing moves until a command says so. With `real` the shell of
-`world` passes on the laptop's. Without a window `manual` is the default, with one `real`.
+`world` passes on the laptop's, in the zone that `maphos/sim` found there. Without a window `manual` is the default, with one `real`.
 
 "Time + 1 hour" must not jump over what happens in between. So the world goes to the next thing
-that is due and stops there, `sim` waits until all is quiet, and repeats that until the time is reached.
+that is due and stops there, `sim` waits until all is quiet, and repeats that until the time is reached. The controls don't know when it is
+quiet, so there time is skipped in one go, and the phone hears of everything afterwards, as if it had slept.
 
 ### When is it quiet?
 A command may cause messages that cause messages. `sim` must look only when the last one has been
@@ -114,6 +115,7 @@ Every command of `sim` ends when it is quiet, or fails after 5 real seconds and 
 - `tiny-skia` draws into pixels on the processor, `cosmic-text` sets the text. The font is a file in the
   repository with a free licence, with Latvian letters. System fonts are never used, so pictures are the same everywhere.
 - The screen has the same tree with and without a window. A window only shows the picture.
+- `start --headless` runs the controls too, so scenarios can tap in them.
 
 ### Container
 Programs are built and run in Alpine with its own Rust, for musl. Only `maphos/` and `build/maphos/` are visible
@@ -131,7 +133,8 @@ maphos/check fuzz repeat world FILE   # try one input again. A find prints this 
 maphos/check cargo add -p world NAME  # any command of cargo, with the internet and writable source
 
 maphos/sim shell                      # a shell in Alpine
-maphos/sim start --headless --name a  # the container `maphos-a`. Windows come later
+maphos/sim start                      # two windows: the phone and its controls
+maphos/sim start --headless --name a  # without windows, in the container `maphos-a`
 ```
 
 - **Only downloading has the internet.** Building, tests and the simulator run without any. After the first time
@@ -152,13 +155,14 @@ maphos/sim start --headless --name a  # the container `maphos-a`. Windows come l
   repository. Other places can't be seen from inside. `maphos/check cargo` runs in `maphos/`, unless you are deeper in it.
 - **Old images** stay when `Containerfile` changes, at about 740 MB each. `podman images maphos-dev` shows them.
 
-**How `maphos/sim` does it:** it builds our programs, which are all in one file, and starts a container that does nothing but exist. In it
+**How `maphos/sim` does it:** it builds our programs, which are all in one file, and starts a container that only waits for its end. In it
 it runs `sim --instance FOLDER WORDS...`, without `--name`. `sim start` starts the programs, lets go of the terminal, and ends when all is
-quiet. If it fails, the container goes. `sim stop` is asked first, then the container goes too. `play` has a container of its own.
+quiet. If it fails, the container goes. `sim stop` is asked first, then the container goes too. When somebody closes the phone's window, `sim` ends the container from inside. `play` has a container of its own.
 
 ## Trying things, and scenarios
 ```sh
-maphos/sim start --headless           # then: call from mum, tree, tap "Answer", time +10s, screenshot FILE, log, stop
+maphos/sim start                      # two windows. Click "Anna calls". F12 is the power button
+maphos/sim start --headless           # without. Then: call from mum, tree, tap "Answer", time +10s, screenshot FILE, log, stop
 maphos/sim help                       # everything that can be said
 maphos/sim restart phone              # builds first. The quick way to try a change
 maphos/sim reset                      # the phone forgets everything
