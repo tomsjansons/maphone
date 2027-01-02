@@ -913,5 +913,12 @@ First time on the phone, in the user's network with the user's permission. The c
   the kernel's log and in the command lines of all programs. They are only in `/tmp/wifi/config`.
 - `wifi off` no longer leaves small files of `wpa_cli` in `/tmp`.
 - For these tests only: a switch to crash the firmware, one to stop charging, and a line for each beacon. None of it is in the finished image.
-- Seen, not from here: after waking, the eMMC's write guard refuses 12 commands and the kernel says "Enabling HPI failed"
-  and "Cache is supported, but failed to turn on". Files still work.
+- **After a crash of the kernel the phone restarts by itself** (`PANIC_ON_OOPS`, new). Provoked with a lock held: back in our
+  system after 22 seconds, and files written and synced before it were intact.
+- **The refusals of the eMMC's write guard after waking** are the same twelve as at the start, see
+  [device.md](device.md#what-keeps-the-rest-of-the-chip-safe).
+- **The check from the laptop passed:** of 65535 ports on the Wi-Fi only the test's own server answers, and the login doesn't.
+- **Found by random input:** `autosleep` would have stopped at a count like `08`, as the shell takes it for octal. Our count never
+  looks like that. Fixed, and a normal test now.
+- The RAM disk isn't made by `build_kernel.sh`. The first images of the day had an old one, so the measurements ran
+  with the `wifi` command from before the last point about `/tmp`. The finished image was built and checked again after it.

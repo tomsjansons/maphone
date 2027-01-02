@@ -79,6 +79,9 @@ AUTOSLEEP_FIXED = (
     (55, 5, 0, b"60", b"4", b"Discharging", b"", b""),      # no Wi-Fi
     (55, 5, 900, b"60", b"4", b"Discharging", b"", b"3"),   # the counter began again
     (55, 5, 0, b"9" * 30, b"4", b"Discharging", b"", b""),  # no such number
+    (80, 5, 618751, b"0", b"", b"Full", b"", b"07"),        # zeros in front
+    (55, 5, 3, b"60", b"4", b"Discharging", b"", b"08"),
+    (55, 5, 3, b"60", b"4", b"Discharging", b"", b"000"),
 )
 
 

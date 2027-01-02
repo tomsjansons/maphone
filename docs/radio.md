@@ -137,7 +137,8 @@ It should print eleven lines: ten with `ok`, then `OK: nothing but the test's ow
 - **Last two:** of all 65535 ports on the Wi-Fi address only 9999 is open, and every port answered. Silent ports
   can also come from a bad connection, so then run it again.
 
-Tried between two pretend machines on the laptop, set up like the phone.
+**Passed on the phone on 2027-01-02:** all ten, in 26 seconds. Only 9999 was open, and no port was silent. Run it again after
+changes to addresses, routes, the packet rule or the login.
 
 ## What was measured
 On 2027-01-02, on the phone, in a home network with WPA2 on channel 11, about -50 dBm. The cable was in.

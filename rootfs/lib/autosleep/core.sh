@@ -20,8 +20,9 @@ after_pause() {
 	waited=$1 pause=$2 sent=0 action=stay
 	traffic=0
 	if is_number "$8"; then
-		sent=$8
-		[ "$8" -lt "$3" ] || traffic=$(($8 - $3))
+		sent=${8#"${8%%[!0]*}"}		# the shell would take 010 for 8, and 08 for a mistake
+		sent=${sent:-0}
+		[ "$sent" -lt "$3" ] || traffic=$((sent - $3))
 	fi
 	if ! is_number "$4" || [ "$4" -eq 0 ] || [ "$5" = 0 ] || [ "$6" != Discharging ] ||
 	   [ "$7" = active ] || [ $traffic -ge "$2" ]; then

@@ -851,6 +851,9 @@ area is selected and that it counts in sectors.
   packed or queued writes, and any setting that outlives a reset.
 - The chip's own write cache stays off. The block layer learns only once, at the start, whether there is
   a cache to flush, and one that came on later could lose data in a restart. This may cost some speed.
+- After a sleep the kernel sets the chip up again, at the first access, and the same twelve commands are refused as at
+  the start (`CMD6` for bytes 34, 161 and 33), with "Enabling HPI failed" and "Cache is supported, but failed to turn on" in `dmesg`.
+  Measured: clock, width and mode are the same afterwards, and so is reading, 14.1 MB/s.
 - So the preloaders can't be read through our kernel either. Use mtkclient.
 - If resetting the chip after a fault fails, Linux wants to choose its area again, which is
   refused. The storage then stays away until the next restart.

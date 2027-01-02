@@ -29,6 +29,7 @@ one. It starts by itself at power on and runs `src/tap.c`.
 | Clock | Works: sets the system's time at start, keeps time through restarts, no measurable drift in 4 minutes. UTC, same year numbering as Android |
 | Alarm | Works while running. Switching the phone on with it not tried |
 | Coming back after a crash | Works: a watchdog restart returns to our system instead of Android, see [device.md](device.md#getting-into-each-mode) |
+| After a crash of the kernel | Restarts by itself into our system, 22 seconds. Synced files stay |
 | Stopping when too hot | Works: powers off at 100 °C, like Android. With USB plugged in it restarts instead. Real power off without USB not tried |
 | Restart by hardware when too hot | Works: at 117 °C, like Android, also while all four cores hang. On from 0.7 seconds after the kernel starts. Doesn't help if the sensors stand still at a low value. See [device.md](device.md#restart-by-hardware) |
 | Restart when a core is stuck | Works: one core that hangs, with or without interrupts, restarts the phone after 21 to 33 seconds. All four: after 30 |
