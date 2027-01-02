@@ -806,3 +806,10 @@ With the user, on the images with suspend:
   - A tap on something without a label gives a comment in the recording, as the screen didn't say where it was.
   - A test program that ends with 255 no longer stops the tests after it.
   - Each fix was taken out again once, and a test failed each time. Fuzzed for 45 seconds, 188,000 runs. Nothing found.
+
+### maphOS: a window
+- New in `maphos/modules/`: `window`, a thin shell around winit and softbuffer for `test-screen` and `controls`. Only on the laptop.
+- Its example ran from inside the container on niri, with Wayland and through Xwayland: it opened, was woken by another thread once a
+  second, drew only then, and closed itself. A picture of the X11 window, with a 1080x2400 phone shrunk, looked right.
+- Not tried: a real mouse and keyboard, as that needs a person, and a display with more than 100 %.
+- niri saved no picture of the window when asked to, for an unknown reason. So the Wayland one wasn't looked at.
