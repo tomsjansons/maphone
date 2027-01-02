@@ -39,7 +39,8 @@ pub const MAX_CONTACTS: usize = 500;
 pub struct Snapshot {
     /// Whether the phone is on. If it is off, the screen is black, whatever else is in here.
     pub power: Power,
-    /// What the clock shows. `None` if the phone doesn't know.
+    /// What the clock shows, to the minute: `second` is always 0, so that not every second is a change.
+    /// `None` if the phone doesn't know.
     pub clock: Option<DateTime>,
     /// `None` if the phone doesn't know. [`Devices::battery`] says why.
     pub battery: Option<Battery>,

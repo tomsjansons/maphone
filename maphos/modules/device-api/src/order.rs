@@ -218,7 +218,10 @@ impl Order {
     fn woken(&mut self, at: Millis) -> Result<(), Broken> {
         let due = self.alarms.iter().any(|(_, alarm)| *alarm <= at);
         rule!(due, "woken at {at:?}, but asked for {:?}", self.alarms);
-        self.alarms.retain(|(_, alarm)| *alarm > at);
+        // One that the device hasn't answered may have been on its way to it. Then it rings as well.
+        let open = &self.open;
+        self.alarms
+            .retain(|(id, alarm)| *alarm > at || open.contains_key(id));
         Ok(())
     }
 

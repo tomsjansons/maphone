@@ -294,6 +294,22 @@ fn nobody_is_woken_too_early() {
 }
 
 #[test]
+fn an_alarm_on_its_way_rings_after_the_one_before() {
+    let mut order = Order::new();
+    let wake = |at| Request::WakeAt {
+        at: Some(Millis(at)),
+    };
+    order.asked(1, &wake(100)).unwrap();
+    order.answered(1, &ok(0, Answer::Done)).unwrap();
+    order.asked(2, &wake(50)).unwrap();
+    // The device gets the second only after the first has rung.
+    order.reported(&report(100, Report::WakeUp)).unwrap();
+    order.answered(2, &ok(100, Answer::Done)).unwrap();
+    order.reported(&report(100, Report::WakeUp)).unwrap();
+    assert!(order.reported(&report(100, Report::WakeUp)).is_err());
+}
+
+#[test]
 fn the_alarm_is_never_missing() {
     let mut order = Order::new();
     let wake = Request::WakeAt {

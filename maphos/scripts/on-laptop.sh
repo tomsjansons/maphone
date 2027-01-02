@@ -19,7 +19,7 @@ last_box() {
 		--volume "$root/build/maphos:/maphone/build/maphos" \
 		--env CARGO_HOME=/maphone/build/maphos/cargo \
 		--env CARGO_TARGET_DIR=/maphone/build/maphos/target \
-		--env CARGO_BUILD_JOBS=4 --env RUST_TEST_THREADS=4 \
+		--env "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}" --env RUST_TEST_THREADS=4 \
 		"$@"
 }
 

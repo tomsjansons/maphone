@@ -220,6 +220,8 @@ version = "0.0.0"
 dependencies = [
  "device-api",
  "libfuzzer-sys",
+ "phone",
+ "phone-world",
  "serde_json",
  "ui",
  "wire",
@@ -350,6 +352,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "phone"
+version = "0.0.0"
+dependencies = [
+ "device-api",
+ "phone",
+ "phone-api",
+ "serde",
+ "serde_json",
+ "wire",
+]
+
+[[package]]
 name = "phone-api"
 version = "0.0.0"
 dependencies = [
@@ -357,6 +371,20 @@ dependencies = [
  "serde",
  "serde_json",
  "wire",
+]
+
+[[package]]
+name = "phone-world"
+version = "0.0.0"
+dependencies = [
+ "device-api",
+ "phone",
+ "phone-api",
+ "phone-world",
+ "serde_json",
+ "sim-api",
+ "wire",
+ "world",
 ]
 
 [[package]]

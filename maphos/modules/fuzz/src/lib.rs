@@ -36,6 +36,16 @@ pub const TARGETS: &[Target] = &[
         short_runs: 10_000,
     },
     Target {
+        name: "phone",
+        run: phone::fuzz,
+        short_runs: 5_000,
+    },
+    Target {
+        name: "phone-world",
+        run: phone_world::fuzz,
+        short_runs: 1_000,
+    },
+    Target {
         name: "ui",
         run: ui::fuzz,
         short_runs: 300,
