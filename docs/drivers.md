@@ -30,11 +30,11 @@ States: `next`, `working`, `done`, `hold` (waits for the user, see the last sect
 | 15 | Suspend | done: suspend to idle, by itself after a minute with the screen off and no cable |
 | 16 | Cameras | |
 | 17 | Mobile modem | |
-| 18 | Writing to internal storage, `userdata` only | working. Approved |
+| 18 | Writing to internal storage, `userdata` only | done. Files in `/root` stay |
 | 19 | Vibrator strength | working, together with 13. Android's voltage is approved |
 | 20 | Hardware restart at 117 °C, through the thermal controller and watchdog | done |
 | 21 | A terminal and keyboard on the screen | hold: maphOS would replace it, see [its task 10](../roadmap/10-on-the-a30.md) |
-| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | after 18 |
+| 22 | Alpine on `userdata`, started from our RAM disk, with the kernel options that [maphOS](../roadmap/masterplan.md) needs: Landlock, seccomp, control groups | after 13 |
 | 23 | No way back into Android by accident: our system in `boot` too | after 22 |
 | 24 | Battery: "full" shows about 84%. Charging ends below 200 mA at 4.18 V, and the scale goes to 4.2 V at rest | small, any time |
 
@@ -134,6 +134,12 @@ the measured evidence; what is a guess; what needs the user.
 ## Waiting for the user
 Steps that need hands on the phone. Nothing else waits for these.
 
+- **Preloaders, after the first writes to `userdata`:** read `preloader_a` and `preloader_b` once more with
+  mtkclient and compare them with the backup. mtkclient only ends when somebody pulls the cable, see
+  [backup.md](backup.md#ending-a-session). The kernel refuses every switch to those areas, so this
+  is a second proof, not a worry.
+- **Power cut while writing:** only restarts by software and by the watchdog were tried. The battery
+  can't be taken out, so hold Power until the phone restarts while `cp` runs, and look at the files after.
 - **Torch:** open a shell on the phone as above and look at its back.
   - Run `torch 1`, then Ctrl+C; the same with 2 and 3. Each must be brighter than the one
     before, and steady.
