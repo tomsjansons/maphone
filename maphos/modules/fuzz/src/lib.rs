@@ -62,6 +62,11 @@ pub const TARGETS: &[Target] = &[
         short_runs: 150,
     },
     Target {
+        name: "sim",
+        run: sim::fuzz,
+        short_runs: 5_000,
+    },
+    Target {
         name: "test-screen",
         run: test_screen::fuzz,
         short_runs: 150,

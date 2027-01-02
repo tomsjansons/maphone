@@ -28,7 +28,7 @@ handle and who does.
 | `screen-world` | | None. Tests with the programs `world`, `phone` and `test-screen` |
 | `controls` | The same for the controls | The same |
 | `scenario` | Commands as text and back, the next step, comparing, recording | None |
-| `sim` | Words to messages | Terminal, files, starting and stopping the programs |
+| `sim` | Its own words, which programs should run, all logs as one | Terminal, files, starting and stopping the programs, playing, recording |
 | `fuzz` | | Runs the fuzz target of every core |
 | `container-test` | | None. Tests that the container keeps its promises, such as Landlock |
 
@@ -55,7 +55,10 @@ One instance is one folder. Two instances share nothing.
                          phone.sock    phone listens, screens connect
                          screen.sock   test-screen listens, sim connects
                          controls.sock controls listen, sim connects
+                         record.sock   sim record listens, sim connects
+                         programs.json which programs should run, by sim
 <instance>/log/          <program>.jsonl, one line for each thing that happened
+                         <program>.txt, what it printed
 ```
 
 `world`, `phone`, `test-screen` and `controls` are processes of their own, each given the folder with `--instance`.
@@ -87,7 +90,8 @@ handled, and sleeping "long enough" isn't a way to do that.
 Each program counts, for each connection between programs, messages sent and messages **completely** handled, which
 means that everything caused by them has been sent. Asked with `counts`, it tells them. `sim` asks all programs,
 again and again. When two rounds in a row are the same, and everything sent has been handled, it is quiet.
-Connections to `sim` itself aren't counted, so neither is what `sim record` is told after `watch`.
+Connections to `sim` itself aren't counted. `sim record` is the exception: it counts like any program, so that a command ends only after it
+was written down. Otherwise two things from two programs could change their order.
 
 **Only `sim` knows which programs should be running**, and its list is the whole truth:
 - A program on the list that doesn't answer, a missing connection between two of them, or one that only one end knows, is
@@ -98,12 +102,12 @@ Connections to `sim` itself aren't counted, so neither is what `sim record` is t
 **A program names the other end by its socket.** The phone is connected to `device`, and never learns that this is `world`.
 Who listens knows the name from the first line of who connects. `sim` has for each program the sockets it listens on,
 and so finds out who is meant. When a program was stopped, the others may notice it a moment after `sim` finds it quiet:
-wait for what they show then.
+wait for what they show then. `sim kill` does that by itself: it waits until no other program has a connection to it.
 
 **Quiet doesn't know who waits for the laptop's clock.** There is one such case: the phone, while its requests for the alarm
 go wrong. See [phone](modules/phone/README.md#when-something-goes-wrong).
 
-Every command of `sim` ends when it is quiet, or fails after 5 real seconds and says who is busy.
+Every command of `sim` ends when it is quiet, or fails after 5 real seconds and says who is busy. `start` has 20.
 
 ### What draws
 - `winit` for the window and `softbuffer` to show the pixels. Both can stay after the test screen is gone.
@@ -127,7 +131,7 @@ maphos/check fuzz repeat world FILE   # try one input again. A find prints this 
 maphos/check cargo add -p world NAME  # any command of cargo, with the internet and writable source
 
 maphos/sim shell                      # a shell in Alpine
-maphos/sim start --name a             # the container `maphos-a`, with windows. Or --headless
+maphos/sim start --headless --name a  # the container `maphos-a`. Windows come later
 ```
 
 - **Only downloading has the internet.** Building, tests and the simulator run without any. After the first time
@@ -139,7 +143,8 @@ maphos/sim start --name a             # the container `maphos-a`, with windows. 
   socket that another one could use. Of a program that failed everything is shown, of the others one line.
 - **With little memory**, `CARGO_BUILD_JOBS=2 maphos/check` builds with 2 compilers at once and not 4.
 - **New module or crate:** run `maphos/check cargo fetch`, and commit `Cargo.lock`. `check` never changes it by itself.
-- **Everything made is in `build/maphos/`:** `cargo/` downloads, `target/` programs, `fuzz/` finds, `instances/` the phones. Each
+- **Everything made is in `build/maphos/`:** `cargo/` downloads, `target/` programs, `fuzz/` finds, `instances/` the phones,
+  `play/` what is left of scenarios that failed. Each
   copy of the repository has its own. Deleting it costs only time, and the data of the phones.
 - **Two at a time** is fine, in one copy or in several. Names of running phones are shared by all copies, so `sim`
   refuses a name that another copy uses.
@@ -147,7 +152,21 @@ maphos/sim start --name a             # the container `maphos-a`, with windows. 
   repository. Other places can't be seen from inside. `maphos/check cargo` runs in `maphos/`, unless you are deeper in it.
 - **Old images** stay when `Containerfile` changes, at about 740 MB each. `podman images maphos-dev` shows them.
 
-**For whoever writes `sim`:** `maphos/sim` builds our programs, and starts a container that does nothing but exist. In it
-it runs `sim --instance FOLDER WORDS...`, without `--name`. `sim start` must start the other programs, let go of the terminal (they
-write to `log/`, not to its output), and end when they are ready. If it fails, the container goes. `sim stop` is asked first, then the
-container goes too.
+**How `maphos/sim` does it:** it builds our programs, which are all in one file, and starts a container that does nothing but exist. In it
+it runs `sim --instance FOLDER WORDS...`, without `--name`. `sim start` starts the programs, lets go of the terminal, and ends when all is
+quiet. If it fails, the container goes. `sim stop` is asked first, then the container goes too. `play` has a container of its own.
+
+## Trying things, and scenarios
+```sh
+maphos/sim start --headless           # then: call from mum, tree, tap "Answer", time +10s, screenshot FILE, log, stop
+maphos/sim help                       # everything that can be said
+maphos/sim restart phone              # builds first. The quick way to try a change
+maphos/sim reset                      # the phone forgets everything
+maphos/sim record build/maphos/mine.scenario   # writes down what is done from now on. record --stop ends it
+maphos/sim play maphos/scenarios/*.scenario
+```
+
+**A scenario is a file with one command in each line,** and with `expect` it is a test. Those in `scenarios/` are played by `check`. To
+add one, put a file there that begins with a comment about what it shows. Of one that fails, the log, the tree and a picture are kept in
+`build/maphos/play/`, and the error names the folder. [The language](modules/scenario/README.md#the-language),
+[more about sim](modules/sim/README.md).

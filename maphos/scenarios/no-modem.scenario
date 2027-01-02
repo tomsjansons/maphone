@@ -1,0 +1,13 @@
+# A phone without a modem starts, says so, and lets nobody call.
+device calls off
+device texts off
+device network off
+restart phone
+expect "Calls missing"
+expect "Texts missing"
+expect "Network missing"
+expect "Call Anna" disabled
+expect rules
+# The rest works.
+expect "80 %"
+expect "09:00"

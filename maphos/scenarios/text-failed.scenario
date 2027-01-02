@@ -1,0 +1,15 @@
+# A text fails without a network, and arrives when it is sent again.
+network none
+tap "Text Mum"
+tap "Message"
+type "On my way"
+press enter
+expect "On my way"
+expect "Failed"
+expect "Sending the text didn't work: no network"
+network good
+tap "Send again"
+expect "Sent"
+expect not "Failed"
+time +2s
+expect "Delivered"

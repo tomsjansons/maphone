@@ -1,0 +1,18 @@
+# The network is lost during a call. The call ends and says why, and calling says so too, until it is back.
+call from anna
+tap "Answer"
+time +5s
+network none
+expect "Call ended"
+expect "Line lost"
+expect "00:05"
+expect "No network"
+tap "Close"
+tap "Call Anna"
+expect "Call ended"
+expect "Anna"
+tap "Close"
+network good
+tap "Call Anna"
+time +3s
+expect "Active"

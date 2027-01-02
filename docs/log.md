@@ -843,3 +843,14 @@ With the user, on the images with suspend:
 - Fuzzed for 45 seconds each: `screen-program` 3,350 runs, `test-screen` 5,791. Nothing found in these. Before that, it found that a finger
   lifted outside the screen was reported as a tap that can't be repeated.
 - 12 faults put in on purpose, one at a time. A test or the fuzz target caught each. Three were caught by the fuzz target alone.
+
+### maphOS: the command `sim`, and scenarios as tests
+- New in `maphos/modules/`: `sim`. `maphos/sim start --headless` starts the world, the phone and its screen, and everything in the language of
+  scenarios can be said to them. `play` plays files, `record` writes one. No windows yet. Only on the laptop.
+- `maphos/scenarios/` has 9 scenarios, and `maphos/check` plays them. The one from the roadmap with mum, dad and the battery works exactly as it is
+  written there.
+- New in `scenario`: `press`, a tap by role as one message, `kill` and `restart`. A colour that the theme doesn't have is an error. `ui` had
+  a comparison of its own, which is gone.
+- **Different from the design:** `sim record` counts for quiet, or a tap and a call could be written down in the wrong order.
+- The 11 tests with the real programs take 1 to 2 seconds together, all scenarios included. They ran 24 times with others going on, and never failed.
+- Tried from the laptop: two phones at once, mum calls, tree, tap, picture, and recording. A command takes about a quarter of a second.

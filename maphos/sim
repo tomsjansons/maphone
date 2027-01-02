@@ -1,9 +1,10 @@
 #!/bin/sh
 # The phone that doesn't exist, in Alpine. See README.md.
 #
-# maphos/sim start [--name NAME] [--headless]   starts one. Without --headless it shows windows
-# maphos/sim COMMAND... [--name NAME]           tells it something
+# maphos/sim start --headless [--name NAME]     starts one. Without --headless it will show windows
+# maphos/sim COMMAND... [--name NAME]           tells it something. `help` lists everything
 # maphos/sim stop [--name NAME]                 ends it. Its data stays
+# maphos/sim play FILE...                       plays scenarios, each on a new phone. Nothing has to be started
 # maphos/sim shell [--name NAME] [-c COMMAND]   a shell in it. Without a name: in an Alpine of its own
 #
 # The name is `phone` if not said. What follows `--` is passed on as it is.
@@ -30,12 +31,14 @@ while [ "$left" -gt 0 ]; do
 			;;
 		--headless) headless=1 ;;
 		--) plain=1 ;;
+		# The container knows the repository under another name.
+		"$root"/*) word=/maphone${word#"$root"} ;;
 		esac
 	fi
 	set -- "$@" "$word"
 done
 if [ $# = 0 ]; then
-	sed -n '4,9s/^# \{0,1\}//p' "$0" >&2
+	sed -n '4,10s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 fi
 command=$1
@@ -50,6 +53,14 @@ container=maphos-$name
 instance=/maphone/build/maphos/instances/$name
 program=/maphone/build/maphos/target/debug/sim
 
+# Builds our programs, which are all in one file. Quick if nothing has changed.
+build() {
+	prepare
+	fetch
+	box --network=none --workdir /maphone/maphos "$image" cargo build --quiet --locked --offline -p sim ||
+		fail "our programs could not be built, see above"
+}
+
 # Is it running? Fails if the name is taken by something that isn't ours to touch.
 running() {
 	state=$(podman container inspect --format '{{.State.Running}} {{index .Config.Labels "maphos.root"}}' \
@@ -60,7 +71,7 @@ running() {
 }
 
 need_running() {
-	running || fail "$name isn't running. Start it with: maphos/sim start --name $name"
+	running || fail "$name isn't running. Start it with: maphos/sim start --headless --name $name"
 }
 
 # Podman wants to know whether there is a terminal.
@@ -110,15 +121,9 @@ shell)
 	;;
 start)
 	if running; then fail "$name is running already. End it with: maphos/sim stop --name $name"; fi
-	[ -f "$root/maphos/modules/sim/Cargo.toml" ] ||
-		fail "the program \`sim\` isn't written yet, so there is nothing to start. \`maphos/sim shell\` works."
 	window=''
 	[ -n "$headless" ] || find_window
-	prepare
-	fetch
-	box --network=none --workdir /maphone/maphos "$image" \
-		cargo build --quiet --locked --offline --workspace --exclude fuzz --bins ||
-		fail "our programs could not be built, see above"
+	build
 	mkdir -p "$root/build/maphos/instances/$name"
 	# The container does nothing but exist. `sim start` starts the programs in it, and they stay.
 	# shellcheck disable=SC2086 # $window holds several words
@@ -130,6 +135,17 @@ start)
 		echo "sim: $name did not start, and its container is gone. Its logs: build/maphos/instances/$name/log/" >&2
 		exit $status
 	}
+	;;
+play | help)
+	[ -z "$named" ] || fail "$command needs no name. Each scenario gets a phone of its own"
+	build
+	last_box $terminal --network=none "$image" "$program" --instance /maphone/build/maphos/play "$@"
+	;;
+restart)
+	# The place to try a change: the program that is started again is the new one.
+	need_running
+	build
+	exec podman exec $terminal --workdir "$(inside)" "$container" "$program" --instance "$instance" "$@"
 	;;
 stop)
 	need_running

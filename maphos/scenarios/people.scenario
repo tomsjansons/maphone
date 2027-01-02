@@ -1,0 +1,51 @@
+# What happens when you call each of the made-up people.
+
+# Answers after 3 seconds.
+tap "Call Anna"
+expect "Calling"
+time +1s
+expect "Ringing there"
+time +2s
+expect "Active"
+tap "Hang up"
+tap "Close"
+
+# Answers after 8 seconds, and hangs up after 30.
+tap "Call Mum"
+time +7s
+expect "Ringing there"
+time +1s
+expect "Active"
+wait "Hung up there" within 30s
+expect "00:30"
+tap "Close"
+
+# Refuses, and sends a text instead.
+tap "Call Dad"
+wait "Refused" within 5s
+tap "Close"
+wait "1 unread text" within 5s
+
+# Is busy.
+tap "Call Jānis"
+wait "Busy" within 5s
+tap "Close"
+
+# Never answers.
+tap "Call Work"
+wait "No answer"
+tap "Close"
+
+# The emergency number. It says itself that it is made up.
+tap "Call 112 (made up)"
+wait "Active" within 5s
+expect "112 (made up)"
+tap "Hang up"
+tap "Close"
+
+# A number that nobody has.
+tap "Dialer"
+tap "Number"
+type "12345"
+tap "Call"
+expect "Failed"

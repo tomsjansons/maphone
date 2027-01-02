@@ -1,0 +1,15 @@
+# The world is killed during a call, as if all devices went away at once. When it is back, so are they.
+call from mum
+tap "Answer"
+kill world
+expect "Call ended"
+expect "Reason unknown"
+expect "Calls gone"
+expect "Battery gone"
+tap "Close"
+expect "Call Mum" disabled
+restart world
+expect not "Calls gone"
+tap "Call Anna"
+time +4s
+expect "00:01"
