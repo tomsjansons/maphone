@@ -10,7 +10,9 @@ use wire::chance::Bytes;
 /// - never two active calls on the screen, and nothing but black when the phone is off
 /// - a snapshot fits into a line
 /// - each request of a screen gets one answer at most, and all of them when everything is stored
-/// - a text is sent only after it is stored
+/// - a text is sent only when it was stored just now as one to send, and never while the phone is off
+/// - a number always means the same text, whatever was in the data folder
+/// - what the phone can't have written is never shown
 /// - the phone never asks to be woken at a moment that has passed
 pub fn fuzz(data: &[u8]) {
     let mut bytes = Bytes::new(data);
@@ -22,15 +24,19 @@ pub fn fuzz(data: &[u8]) {
             })
             .collect(),
         texts: (0..bytes.below(4))
-            .map(|_| choose_text(&mut bytes))
+            .map(|n| choose_text(&mut bytes, n))
             .collect(),
         last_text: u64::from(bytes.byte()),
     };
+    // Also those that can't be read: their files stay.
+    let mut numbers: BTreeMap<MessageId, (Sender, String)> = BTreeMap::new();
+    for text in &kept.texts {
+        numbers.insert(text.id, (text.with.clone(), text.body.clone()));
+    }
     let (mut phone, mut again) = (Phone::new(kept.clone()), Phone::new(kept));
     // What the phone waits for.
     let (mut asked, mut storing) = (Vec::new(), Vec::new());
     let mut waiting = BTreeSet::new();
-    let mut safe = BTreeSet::new();
     let mut id = 0;
     while !bytes.is_empty() {
         id += 1;
@@ -53,7 +59,7 @@ pub fn fuzz(data: &[u8]) {
             8 | 9 => Event::Stored {
                 id: bytes
                     .pick(&storing)
-                    .map_or(u64::from(bytes.byte()), |(id, _)| *id),
+                    .map_or(u64::from(bytes.byte()), |(id, _): &(u64, Text)| *id),
                 ok: bytes.below(4) > 0,
             },
             10..=12 => Event::Answered {
@@ -67,13 +73,12 @@ pub fn fuzz(data: &[u8]) {
                 body: Reported::choose(&mut bytes),
             },
         };
+        let mut stored = None;
         if let Event::Stored { id, ok } = event
             && let Some(place) = storing.iter().position(|(storing, _)| *storing == id)
         {
             let (_, text) = storing.remove(place);
-            if ok {
-                safe.insert(text);
-            }
+            stored = Some(text).filter(|text| ok && text.state == MessageState::Sending);
         }
         let effects = phone.step(event.clone());
         assert_eq!(
@@ -87,12 +92,20 @@ pub fn fuzz(data: &[u8]) {
                     if let Request::WakeAt { at: Some(at) } = request {
                         assert!(at > phone.now, "{at:?} {:?}", phone.now);
                     }
-                    if let Request::Texts(device_api::TextsRequest::Send { body, .. }) = request {
-                        assert!(safe.contains(&body), "{body} was sent before it was stored");
+                    if let Request::Texts(device_api::TextsRequest::Send { to, body }) = request {
+                        let text = stored.take().map(|text| (text.with, text.body));
+                        assert_eq!(text, Some((Sender::Number(to), body)), "not stored");
+                        assert!(phone.on, "sent while the phone is off");
                     }
                     asked.push(id);
                 }
-                Effect::Store { id, text } => storing.push((id, text.body)),
+                Effect::Store { id, text } => {
+                    assert_eq!(text.check(), Ok(()));
+                    let same = (text.with.clone(), text.body.clone());
+                    let known = numbers.entry(text.id).or_insert_with(|| same.clone());
+                    assert_eq!(*known, same, "two texts are {:?}", text.id);
+                    storing.push((id, text));
+                }
                 Effect::Reply { screen, id, .. } => {
                     assert!(waiting.remove(&(screen, id)), "a second answer");
                 }
@@ -121,10 +134,19 @@ fn check(snapshot: &Snapshot) {
     if snapshot.power == Power::Off {
         assert!(snapshot.calls.is_empty() && snapshot.threads.is_empty());
     }
+    for thread in &snapshot.threads {
+        for message in &thread.messages {
+            let long = message.body.chars().nth(device_api::MAX_TEXT).is_some();
+            let to_a_name =
+                matches!(thread.with, Sender::Name(_)) && message.state != MessageState::Received;
+            assert!(!long && !to_a_name, "{message:?}");
+        }
+    }
     assert!(wire::encode(snapshot).is_ok(), "a snapshot is too long");
 }
 
-fn choose_text(bytes: &mut Bytes<'_>) -> Text {
+/// One from the data folder, perhaps one that no phone wrote. `n` makes them different from each other.
+fn choose_text(bytes: &mut Bytes<'_>, n: u8) -> Text {
     let text = IncomingText::choose(bytes);
     let states = [
         MessageState::Received,
@@ -133,9 +155,16 @@ fn choose_text(bytes: &mut Bytes<'_>) -> Text {
         MessageState::Failed,
     ];
     Text {
-        id: MessageId(u64::from(bytes.below(8))),
+        id: MessageId(match bytes.below(8) {
+            0 => u64::MAX - u64::from(n),
+            1 => texts::HIGHEST - u64::from(n),
+            few => u64::from(few) * 4 + u64::from(n),
+        }),
         with: text.from,
-        body: text.body,
+        body: match bytes.below(32) {
+            0 => "\u{1}".repeat(200_000),
+            _ => alloc::format!("{n} {}", text.body),
+        },
         time: bytes.yes().then_some(text.sent),
         state: *bytes.pick(&states).unwrap_or(&MessageState::Unknown),
         read: bytes.yes(),
@@ -146,9 +175,10 @@ fn choose_text(bytes: &mut Bytes<'_>) -> Text {
     }
 }
 
-/// Something that a user does, mostly with what the phone shows now.
+/// Something that a user does, mostly with what the phone shows now. Each new text is another one.
 pub fn choose_ask(bytes: &mut Bytes<'_>, phone: &Phone) -> Ask {
     let shown = phone.snapshot();
+    let new = phone.texts.next_number();
     let calls: Vec<CallId> = shown.calls.iter().map(|call| call.id).collect();
     let call = match bytes.pick(&calls) {
         Some(call) if bytes.below(8) > 0 => *call,
@@ -170,8 +200,11 @@ pub fn choose_ask(bytes: &mut Bytes<'_>, phone: &Phone) -> Ask {
             to: PhoneNumber::choose(bytes),
             body: match bytes.below(8) {
                 0 => String::new(),
-                1 => "a".repeat(device_api::MAX_TEXT + usize::from(bytes.yes())),
-                n => alloc::format!("{n}"),
+                1 => {
+                    let length = device_api::MAX_TEXT + usize::from(bytes.yes());
+                    alloc::format!("{new:a>length$}")
+                }
+                _ => alloc::format!("no {new}"),
             },
         },
         16 | 17 => {

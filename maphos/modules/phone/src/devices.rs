@@ -49,6 +49,9 @@ pub(crate) struct Line {
     connected: bool,
     /// Requests without an answer.
     open: BTreeMap<u64, Open>,
+    /// Texts whose answer didn't come in time, by the number of the request. It may still come, and says what the device
+    /// calls them.
+    late: BTreeMap<u64, MessageId>,
     pub devices: Devices,
     /// Those that worked before, so that they count as gone and not as missing.
     were_here: BTreeSet<Device>,
@@ -75,6 +78,7 @@ impl Default for Line {
         Self {
             connected: false,
             open: BTreeMap::new(),
+            late: BTreeMap::new(),
             devices: Devices::all(Presence::Asking),
             were_here: BTreeSet::new(),
             absent: BTreeSet::new(),
@@ -104,6 +108,15 @@ impl Line {
         self.misses.remove(&device);
         self.absent.remove(&device);
         self.were_here.insert(device);
+    }
+
+    fn lost(&mut self, device: Device) {
+        let presence = if self.were_here.contains(&device) {
+            Presence::Gone
+        } else {
+            Presence::Missing
+        };
+        self.devices.set(device, presence);
     }
 }
 
@@ -159,6 +172,7 @@ impl Phone {
         self.forget_call_numbers();
         self.line.again.clear();
         self.line.misses.clear();
+        self.line.late.clear();
         self.line.alarm = Alarm::default();
         for (_, open) in core::mem::take(&mut self.line.open) {
             self.failed(open.what, Why::Gone, false);
@@ -178,13 +192,7 @@ impl Phone {
 
     /// The device says itself that it isn't there.
     fn absent(&mut self, device: Device) {
-        let was_here = self.line.were_here.contains(&device);
-        let presence = if was_here {
-            Presence::Gone
-        } else {
-            Presence::Missing
-        };
-        self.line.devices.set(device, presence);
+        self.line.lost(device);
         self.line.absent.insert(device);
         self.line.again.remove(&device);
         self.line.misses.remove(&device);
@@ -195,14 +203,14 @@ impl Phone {
     }
 
     pub(crate) fn answered(&mut self, id: u64, result: Result<Answer, Error>) {
+        if let Some(message) = self.line.late.remove(&id) {
+            return self.text_answered_late(message, result);
+        }
         let Some(Open { what, .. }) = self.line.open.remove(&id) else {
             return self.ignore("nobody waits for this answer any more");
         };
         match (what, result) {
             (What::Alarm, result) => {
-                // Older ones are replaced by this one, and may never be answered.
-                let old = |id_: &u64, open: &Open| open.what == What::Alarm && *id_ < id;
-                self.line.open.retain(|id, open| !old(id, open));
                 if self.line.alarm.id == id {
                     self.line.alarm.sure = result == Ok(Answer::Done);
                 }
@@ -269,9 +277,16 @@ impl Phone {
             What::State(device) => {
                 let misses = self.line.misses.entry(device).or_default();
                 *misses = misses.saturating_add(1);
-                if *misses >= MISSES && self.line.is_here(device) {
-                    self.line.devices.set(device, Presence::Gone);
-                    self.forget(device);
+                let hopes = matches!(
+                    self.line.devices.get(device),
+                    Presence::Here | Presence::Asking
+                );
+                if *misses >= MISSES && hopes {
+                    self.line.lost(device);
+                    // It didn't say that it went. So its numbers for texts are still good, for answers that come late.
+                    if device != Device::Texts {
+                        self.forget(device);
+                    }
                 }
             }
             What::Dial(number) => {
@@ -360,6 +375,11 @@ impl Phone {
         }
     }
 
+    /// It is sent once more, so what became of it the first time doesn't matter any longer.
+    pub(crate) fn forget_late(&mut self, message: MessageId) {
+        self.line.late.retain(|_, late| *late != message);
+    }
+
     /// Everything whose time has come.
     pub(crate) fn run_due(&mut self) {
         let now = self.now;
@@ -373,6 +393,9 @@ impl Phone {
             .collect();
         for id in late {
             if let Some(open) = self.line.open.remove(&id) {
+                if let What::Send(message) = open.what {
+                    self.line.late.insert(id, message);
+                }
                 self.failed(open.what, Why::NoAnswer, false);
             }
         }
@@ -406,6 +429,8 @@ impl Phone {
     pub(crate) fn set_alarm(&mut self) {
         let at = self.next_due();
         if self.line.connected && at != self.line.alarm.at {
+            // It replaces older ones, which may never be answered.
+            self.line.open.retain(|_, open| open.what != What::Alarm);
             self.ask(Request::WakeAt { at }, What::Alarm);
             self.line.alarm = Alarm {
                 at,

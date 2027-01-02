@@ -49,7 +49,7 @@ const MAX_PROBLEMS: usize = 20;
 pub struct Kept {
     /// Whom it knows.
     pub contacts: Vec<Contact>,
-    /// The texts.
+    /// The texts. What the phone can't have written is left out: too long, or sent to a name.
     pub texts: Vec<Text>,
     /// The highest number that any text ever had, also one that can't be read.
     pub last_text: u64,
@@ -101,7 +101,7 @@ pub enum Event {
         /// Whether it is safe now.
         ok: bool,
     },
-    /// Nothing happened for about a second of the laptop's clock. Only needed while [`Phone::wants_nudge`].
+    /// [`Phone::wants_nudge`] has been true for about a second of the laptop's clock.
     Nudge,
 }
 

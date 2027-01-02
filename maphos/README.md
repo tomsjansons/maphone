@@ -98,6 +98,9 @@ Who listens knows the name from the first line of who connects. `sim` has for ea
 and so finds out who is meant. When a program was stopped, the others may notice it a moment after `sim` finds it quiet:
 wait for what they show then.
 
+**Quiet doesn't know who waits for the laptop's clock.** There is one such case: the phone, while its requests for the alarm
+go wrong. See [phone](modules/phone/README.md#when-something-goes-wrong).
+
 Every command of `sim` ends when it is quiet, or fails after 5 real seconds and says who is busy.
 
 ### What draws

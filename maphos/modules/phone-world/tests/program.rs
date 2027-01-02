@@ -12,7 +12,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wire::shell::{Caller, Instance, Quiet};
 use wire::{LogLine, Running};
 
@@ -445,6 +445,37 @@ fn a_call_comes_in_while_another_is_started() {
 }
 
 #[test]
+fn the_network_is_lost_during_an_answered_call() {
+    let all = All::start();
+    all.dial(ANNA);
+    all.secs(8);
+    all.call_from("mum");
+    all.answer();
+    all.secs(2);
+    assert_eq!(
+        all.calls(),
+        ["Anna: OnHold { seconds: 7 }", "Mum: Active { seconds: 2 }"]
+    );
+    all.tell(WorldCommand::Network(Coverage::None));
+    let seen = all.seen();
+    assert_eq!((seen.calls, seen.network), (vec![], Some(Network::None)));
+    assert_eq!(seen.last_ended.unwrap().reason, Some(EndReason::LineLost));
+
+    // And with a single one, also its length.
+    all.tell(WorldCommand::Network(Coverage::Good));
+    all.call_from("mum");
+    all.answer();
+    all.secs(4);
+    all.tell(WorldCommand::Network(Coverage::None));
+    all.ended_by("Mum", EndReason::LineLost, Some(4));
+    assert_eq!(all.problems(), []);
+    all.tell(WorldCommand::Network(Coverage::Good));
+    all.dial(ANNA);
+    all.secs(4);
+    assert_eq!(all.calls(), ["Anna: Active { seconds: 1 }"]);
+}
+
+#[test]
 fn a_killed_phone_finds_its_call_again() {
     let mut all = All::start();
     all.dial(ANNA);
@@ -600,11 +631,18 @@ fn the_phone_gets_over_a_lost_alarm() {
     all.fault(RequestKind::WakeAt, FaultKind::Ignored, None);
     all.call_from("mum");
     all.answer();
-    // The phone hears nothing of this, and only the laptop's clock can help: after a second it sets its alarm again.
+    // The phone hears nothing of this, and only the laptop's clock can help: after a second it sets its alarm again. This is the one
+    // test that needs a real second. Somebody asks the phone something all the time, and that must not put it off.
     all.tell(WorldCommand::NoFaults);
     all.tell(WorldCommand::TimeBy { by: Millis(3_500) });
-    let counts = |seen: &Snapshot| seen.calls[0].state != ShownState::Active { seconds: 0 };
-    all.until(counts);
+    let start = Instant::now();
+    let mut screen = all.screen();
+    while all.seen().calls[0].state == (ShownState::Active { seconds: 0 }) {
+        assert!(start.elapsed() < LIMIT, "it never sets its alarm again");
+        let call = CallId(99);
+        let no = screen.ask::<PhoneProtocol>(Ask::DismissEnded { call }, LIMIT);
+        assert_eq!(no.unwrap(), Err(Refused::Unknown));
+    }
 }
 
 #[test]
@@ -746,6 +784,76 @@ fn a_new_phone_after_its_data_is_deleted_and_broken_files_do_no_harm() {
     for line in log.lines() {
         let _: LogLine = serde_json::from_str(line).unwrap();
     }
+}
+
+#[test]
+fn strange_files_stop_nothing_and_stay() {
+    let mut all = All::start();
+    all.text_from("dad", "1");
+    all.phone = None;
+    let texts = all.instance.data().join("texts");
+    let good = fs::read_to_string(texts.join("1.json")).unwrap();
+    let text = |id: u64, body: &str, change: fn(&mut phone::Text)| {
+        let mut text: phone::Text = serde_json::from_str(&good).unwrap();
+        (text.id, text.body) = (MessageId(id), body.into());
+        change(&mut text);
+        serde_json::to_string(&text).unwrap()
+    };
+    let bank = |text: &mut phone::Text| {
+        text.with = Sender::Name("Bank".into());
+        text.state = MessageState::Failed;
+    };
+    let max = u64::MAX;
+    let files = [
+        ("2.json".into(), text(2, &"\u{1}".repeat(200_000), |_| {})),
+        (format!("{max}.json"), text(max, "high", |_| {})),
+        (format!("{max}.new"), "{ half".into()),
+        ("3.json".into(), text(3, "to a name", bank)),
+        ("04.json".into(), text(4, "another name for 4", |_| {})),
+        ("5.txt".into(), text(5, "no text", |_| {})),
+    ];
+    for (name, content) in &files {
+        fs::write(texts.join(name), content).unwrap();
+    }
+    fs::create_dir(texts.join("8.new")).unwrap();
+    fs::create_dir(texts.join("7.json")).unwrap();
+    all.start_phone();
+    all.quiet();
+    let came = |body: &str| (body.to_string(), MessageState::Received);
+    assert_eq!(all.texts(DAD), [came("1")]);
+    assert_eq!(all.seen().threads.len(), 1);
+
+    all.text_from("dad", "2");
+    all.text_from("dad", "3");
+    all.phone = None;
+    all.start_phone();
+    all.quiet();
+    assert_eq!(all.texts(DAD), [came("1"), came("2"), came("3")]);
+    assert_eq!(all.seen().threads[0].messages[1].id, MessageId(9));
+    for (name, content) in &files {
+        assert_eq!(fs::read_to_string(texts.join(name)).unwrap(), *content);
+    }
+    assert!(texts.join("8.new").is_dir() && texts.join("7.json").is_dir());
+    let log = fs::read_to_string(all.instance.log("phone")).unwrap();
+    let noted = log.matches("unreadable_data").count();
+    assert_eq!(noted, 2 * (files.len() + 2), "twice, as it started twice");
+}
+
+#[test]
+fn a_text_that_cannot_be_stored_is_refused() {
+    let all = All::start();
+    // The name it would be written under is taken by a folder.
+    let texts = all.instance.data().join("texts");
+    fs::create_dir(texts.join("1.new")).unwrap();
+    let send = || Ask::SendText {
+        to: number(ANNA),
+        body: "a".into(),
+    };
+    assert_eq!(all.ask(send()), Err(Refused::NotStored));
+    assert_eq!(all.seen().threads, []);
+    assert!(!texts.join("1.json").exists());
+    all.ask(send()).unwrap();
+    assert_eq!(all.texts(ANNA), [("a".into(), MessageState::Sent)]);
 }
 
 #[test]

@@ -3,16 +3,21 @@
 //! A text is stored before anything else is done with it: before it is sent, before a screen is told that it is being sent, and
 //! before the device is told that it may forget it.
 use crate::devices::What;
+use crate::show::short;
 use crate::{Effect, PAUSE, Phone, Screen};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use device_api::{
-    Device, IncomingText, MAX_TEXT, Millis, PhoneNumber, Request, Sender, SentState, TextId,
-    TextsRequest, TextsState, WallTime,
+    Answer, Device, Error, IncomingText, MAX_TEXT, Millis, PhoneNumber, Request, Sender, SentState,
+    TextId, TextsRequest, TextsState, WallTime,
 };
 use phone_api::{Action, MessageId, MessageState, Refused, Why};
 use serde::{Deserialize, Serialize};
+
+/// No text has a higher number. One that came every second would get there after 30 million years. So whatever has a higher one
+/// isn't from the phone, and the numbers after it must not be used up.
+pub(crate) const HIGHEST: u64 = 1_000_000_000_000_000;
 
 /// A text, as it is kept in the data folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +38,24 @@ pub struct Text {
     pub device: Option<DeviceText>,
 }
 
+impl Text {
+    /// Whether the phone can have written it. Others would do harm: they don't fit into a snapshot, or could be sent again to
+    /// nobody.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        if self.id.0 > HIGHEST {
+            return Err("its number is too high");
+        }
+        if self.body.chars().nth(MAX_TEXT).is_some() {
+            return Err("it is too long");
+        }
+        match &self.with {
+            Sender::Name(name) if *name != short(name) => Err("the name is too long"),
+            Sender::Name(_) if !came_in(self) => Err("nobody can send to a name"),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// The number of a text with the device. Both parts are needed, as a device that starts anew counts anew.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DeviceText {
@@ -49,8 +72,21 @@ type Asker = (Screen, u64);
 #[derive(Clone, Debug)]
 struct Then {
     message: MessageId,
-    send: bool,
+    next: Next,
     reply: Option<Asker>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Next {
+    Nothing,
+    /// Send it. If it can't be stored, forget it.
+    Send,
+    /// Send it. If it can't be stored, it is again as it was.
+    SendAgain {
+        state: MessageState,
+        time: Option<WallTime>,
+        device: Option<DeviceText>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -87,11 +123,17 @@ impl Texts {
             retry: None,
         };
         for mut text in kept {
+            if text.id.0 <= HIGHEST {
+                texts.last = texts.last.max(text.id.0);
+            }
+            if text.check().is_err() {
+                // The shell has left it out already, and noted it.
+                continue;
+            }
             if text.state == MessageState::Sending {
                 // The phone was stopped in the middle of it.
                 text.state = MessageState::Unknown;
             }
-            texts.last = texts.last.max(text.id.0);
             if let Some(device) = text.device {
                 texts.by_device.insert((came_in(&text), device), text.id);
             }
@@ -113,14 +155,22 @@ impl Texts {
         self.started.map(|started| DeviceText { started, id })
     }
 
-    fn new_id(&mut self) -> MessageId {
-        self.last = self.last.saturating_add(1);
-        MessageId(self.last)
+    /// The one that the next new text gets.
+    #[cfg(feature = "fuzz")]
+    pub fn next_number(&self) -> u64 {
+        self.last.saturating_add(1)
+    }
+
+    /// `None` if there are no more. Giving one twice would lose a text.
+    fn new_id(&mut self) -> Option<MessageId> {
+        let id = self.last.checked_add(1).filter(|id| *id <= HIGHEST)?;
+        self.last = id;
+        Some(MessageId(id))
     }
 }
 
 impl Phone {
-    fn store(&mut self, message: MessageId, send: bool, reply: Option<Asker>) {
+    fn store(&mut self, message: MessageId, next: Next, reply: Option<Asker>) {
         let Some(text) = self.texts.all.get(&message).cloned() else {
             return;
         };
@@ -128,7 +178,7 @@ impl Phone {
         self.texts.unsafe_yet.insert(message, id);
         let then = Then {
             message,
-            send,
+            next,
             reply,
         };
         self.texts.storing.insert(id, then);
@@ -136,37 +186,72 @@ impl Phone {
     }
 
     pub(crate) fn stored(&mut self, id: u64, ok: bool) {
-        let Some(then) = self.texts.storing.remove(&id) else {
+        let Some(Then {
+            message,
+            next,
+            reply,
+        }) = self.texts.storing.remove(&id)
+        else {
             return self.ignore("nobody waits for this to be stored");
         };
-        if let Some((screen, id)) = then.reply {
-            let body = Ok(());
+        let sends = !matches!(next, Next::Nothing);
+        if let Some((screen, id)) = reply {
+            let body = if ok || !sends {
+                Ok(())
+            } else {
+                Err(Refused::NotStored)
+            };
             self.out.push(Effect::Reply { screen, id, body });
         }
+        let newest = self.texts.unsafe_yet.get(&message) == Some(&id);
         if ok {
-            if self.texts.unsafe_yet.get(&then.message) == Some(&id) {
-                self.texts.unsafe_yet.remove(&then.message);
+            if newest {
+                self.texts.unsafe_yet.remove(&message);
             }
-            self.take(then.message);
-            if then.send {
-                self.send(then.message);
+            self.take(message);
+            if sends {
+                self.send(message);
             }
-        } else {
-            self.problem(Action::Store, Why::Disk);
-            self.texts.retry.get_or_insert(self.now.plus(PAUSE));
-            if then.send
-                && let Some(text) = self.texts.all.get_mut(&then.message)
-            {
-                // If it can't be kept, it isn't sent: after a restart nobody would know of it.
-                text.state = MessageState::Failed;
+            return;
+        }
+        match next {
+            Next::Nothing => self.problem(Action::Store, Why::Disk),
+            Next::Send => {
+                self.texts.all.remove(&message);
+                self.texts.unsafe_yet.remove(&message);
+                return;
+            }
+            Next::SendAgain {
+                state,
+                time,
+                device,
+            } => {
+                if let Some(text) = self.texts.all.get_mut(&message)
+                    && text.state == MessageState::Sending
+                {
+                    (text.state, text.time, text.device) = (state, time, device);
+                    if let Some(device) = device {
+                        self.texts.by_device.insert((false, device), message);
+                    }
+                }
+                if !newest {
+                    // What is being stored now still says that it is being sent.
+                    return self.store(message, Next::Nothing, None);
+                }
             }
         }
+        // Nobody knows how far the disk came. So what there is now is stored again in any case.
+        self.texts.retry.get_or_insert(self.now.plus(PAUSE));
     }
 
     pub(crate) fn store_again(&mut self) {
         self.texts.retry = None;
-        for message in self.texts.unsafe_yet.keys().copied().collect::<Vec<_>>() {
-            self.store(message, false, None);
+        let storing = &self.texts.storing;
+        let left = self.texts.unsafe_yet.iter();
+        // The disk may still be busy with some.
+        let left = left.filter(|(_, id)| !storing.contains_key(id));
+        for message in left.map(|(message, _)| *message).collect::<Vec<_>>() {
+            self.store(message, Next::Nothing, None);
         }
     }
 
@@ -186,7 +271,7 @@ impl Phone {
             return Err(Refused::BadText);
         }
         self.can_send()?;
-        let id = self.texts.new_id();
+        let id = self.texts.new_id().ok_or(Refused::NotStored)?;
         let text = Text {
             id,
             with: Sender::Number(to),
@@ -197,7 +282,7 @@ impl Phone {
             device: None,
         };
         self.texts.all.insert(id, text);
-        self.store(id, true, Some(asker));
+        self.store(id, Next::Send, Some(asker));
         Ok(())
     }
 
@@ -210,12 +295,17 @@ impl Phone {
         if !self.line.is_here(Device::Texts) {
             return Err(Refused::NoDevice(Device::Texts));
         }
+        let next = Next::SendAgain {
+            state: text.state,
+            time: text.time,
+            device: text.device,
+        };
         text.state = MessageState::Sending;
         text.time = time;
         if let Some(old) = text.device.take() {
             self.texts.by_device.remove(&(false, old));
         }
-        self.store(id, true, Some(asker));
+        self.store(id, next, Some(asker));
         Ok(())
     }
 
@@ -237,15 +327,18 @@ impl Phone {
         let Some(Text {
             with: Sender::Number(to),
             body,
+            // Otherwise the device has said in the meantime that it was sent the first time.
+            state: MessageState::Sending,
             ..
         }) = self.texts.all.get(&id).cloned()
         else {
             return;
         };
-        if self.can_send().is_err() {
+        if !self.on || self.can_send().is_err() {
             self.problem(Action::SendText, Why::Gone);
             return self.text_is(id, MessageState::Failed);
         }
+        self.forget_late(id);
         let request = TextsRequest::Send { to, body };
         self.ask(Request::Texts(request), What::Send(id));
     }
@@ -256,7 +349,20 @@ impl Phone {
             && text.state != state
         {
             text.state = state;
-            self.store(id, false, None);
+            self.store(id, Next::Nothing, None);
+        }
+    }
+
+    /// The phone had given up waiting for this answer.
+    pub(crate) fn text_answered_late(&mut self, id: MessageId, result: Result<Answer, Error>) {
+        let unknown = |text: &Text| text.state == MessageState::Unknown;
+        match result {
+            Ok(Answer::TextSent { text }) => self.text_sent(id, text),
+            // Now it is sure that it wasn't sent.
+            Err(_) if self.texts.all.get(&id).is_some_and(unknown) => {
+                self.text_is(id, MessageState::Failed);
+            }
+            _ => self.ignore("this late answer says nothing new"),
         }
     }
 
@@ -306,7 +412,10 @@ impl Phone {
             return self.ignore("the text comes again with the whole state");
         };
         let known = self.texts.by_device.get(&(true, device)).copied();
-        let message = known.unwrap_or_else(|| self.texts.new_id());
+        let Some(message) = known.or_else(|| self.texts.new_id()) else {
+            self.problem(Action::Store, Why::Disk);
+            return self.ignore("no number is left for it: the text stays with the device");
+        };
         self.texts.to_take.insert(message, text.id);
         if known.is_some() {
             return self.take(message);
@@ -314,7 +423,7 @@ impl Phone {
         let new = Text {
             id: message,
             with: match text.from {
-                Sender::Name(name) => Sender::Name(crate::show::short(&name)),
+                Sender::Name(name) => Sender::Name(short(&name)),
                 number => number,
             },
             // A device that keeps to the rules sends no longer ones.
@@ -326,7 +435,7 @@ impl Phone {
         };
         self.texts.by_device.insert((true, device), message);
         self.texts.all.insert(message, new);
-        self.store(message, false, None);
+        self.store(message, Next::Nothing, None);
     }
 
     /// Lets the device forget it, if it is safe here.
@@ -361,9 +470,9 @@ impl Phone {
             return Ok(true);
         };
         for message in unread {
-            self.store(message, false, None);
+            self.store(message, Next::Nothing, None);
         }
-        self.store(last, false, Some(asker));
+        self.store(last, Next::Nothing, Some(asker));
         Ok(false)
     }
 }

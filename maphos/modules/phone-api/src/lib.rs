@@ -405,6 +405,8 @@ pub enum Refused {
     NotNow,
     /// The text is empty or too long.
     BadText,
+    /// It can't be written to the data folder. So a new text is gone, and one to send again is as it was before.
+    NotStored,
 }
 
 impl fmt::Display for Refused {
@@ -415,6 +417,7 @@ impl fmt::Display for Refused {
             Self::Unknown => f.write_str("there is no such thing any more"),
             Self::NotNow => f.write_str("that isn't possible now"),
             Self::BadText => f.write_str("the text is empty or too long"),
+            Self::NotStored => f.write_str("the phone can't store it"),
         }
     }
 }

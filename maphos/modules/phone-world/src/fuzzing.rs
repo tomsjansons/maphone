@@ -4,10 +4,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use device_api::{
     Answer, CallId, CallState, Choose, Device, Millis, Order, Percent, PhoneNumber, Request,
-    SentState, TextsRequest, WallTime,
+    Sender, SentState, TextsRequest, WallTime,
 };
 use phone::{Effect, Event, Kept, Phone, Text, choose_ask};
-use phone_api::{Ask, MessageId, MessageState, Power, Presence, ShownState, Snapshot};
+use phone_api::{Ask, MessageId, MessageState, Power, Presence, Refused, ShownState, Snapshot};
 use sim_api::{ClockMode, Coverage, Fault, FaultKind, FaultOn, Situation, WorldCommand, WorldDone};
 use wire::chance::Bytes;
 use world::{Start, World};
@@ -20,7 +20,9 @@ const SIM: u64 = 1_000_000;
 /// killed and started again. Asserted all the time:
 /// - each side keeps to [`Order`], so never two active calls, and the phone shows at most one
 /// - the same input gives the same output
-/// - a text is sent once for each time the user wanted it, and only when it is stored
+/// - a text is sent only right after the phone said `Ok` to the user who wanted it, once for each time, and only when it is
+///   stored. Never while the phone is off
+/// - a new text that was confirmed is stored, and one that was refused is nowhere
 /// - the device is told to forget a text only when it is stored, and a screen that a text is being sent too
 ///
 /// And when the faults are gone and it is quiet:
@@ -65,11 +67,11 @@ struct All {
     seen: Snapshot,
     last_ask: u64,
     /// Requests to send a text that wait for an answer.
-    sending: BTreeSet<u64>,
+    sending: BTreeMap<u64, Ask>,
     /// Calls that the user has hung up. Their numbers mean something only as long as the device and the connection are there.
     hung_up: BTreeSet<CallId>,
-    wanted_to_send: u32,
-    sent: u32,
+    /// What was confirmed to the user in this step, so the phone may send it now.
+    may_send: Option<(Sender, String)>,
     /// Texts that somebody sent, and that the phone must have in the end.
     coming: BTreeSet<String>,
 }
@@ -93,10 +95,9 @@ impl All {
             disk_works: true,
             seen: Snapshot::starting(),
             last_ask: 0,
-            sending: BTreeSet::new(),
+            sending: BTreeMap::new(),
             hung_up: BTreeSet::new(),
-            wanted_to_send: 0,
-            sent: 0,
+            may_send: None,
             coming: BTreeSet::new(),
         };
         all.phone(Event::ScreenCame { screen: SCREEN });
@@ -153,6 +154,7 @@ impl All {
         let effects = self.phone.step(event.clone());
         let same = self.again.step(event);
         assert_eq!(effects, same, "the same input gives the same output");
+        self.may_send = None;
         for effect in effects {
             match effect {
                 Effect::Ask { id, request } => self.asks(id, request),
@@ -169,12 +171,35 @@ impl All {
                     self.seen = snapshot;
                 }
                 Effect::Reply { id, body, .. } => {
-                    if self.sending.remove(&id) && body.is_ok() {
-                        self.wanted_to_send += 1;
+                    if let Some(ask) = self.sending.remove(&id) {
+                        self.was_told(ask, body);
                     }
                 }
                 Effect::Ignored { .. } => {}
             }
+        }
+    }
+
+    /// The answer to somebody who wants to send a text.
+    fn was_told(&mut self, ask: Ask, answer: Result<(), Refused>) {
+        match (ask, answer) {
+            (Ask::SendText { to, body }, Ok(())) => {
+                let stored = self.disk.values().any(|text| text.body == body);
+                assert!(stored, "{body} was confirmed, but isn't stored");
+                self.may_send = Some((Sender::Number(to), body));
+            }
+            (Ask::SendAgain { message }, Ok(())) => {
+                let text = self.disk.get(&message).expect("it is stored");
+                self.may_send = Some((text.with.clone(), text.body.clone()));
+            }
+            (Ask::SendText { body, .. }, Err(Refused::NotStored)) => {
+                let shown = self.phone.snapshot().threads;
+                let mut shown = shown.iter().flat_map(|thread| &thread.messages);
+                let there = self.disk.values().any(|text| text.body == body)
+                    || shown.any(|message| message.body == body);
+                assert!(!there, "{body} was refused, but is there");
+            }
+            _ => {}
         }
     }
 
@@ -183,15 +208,11 @@ impl All {
         assert_eq!(self.order.asked(id, &request), Ok(()));
         match &request {
             Request::Texts(TextsRequest::Send { to, body }) => {
-                self.sent += 1;
-                let same = |text: &&Text| {
-                    text.with == device_api::Sender::Number(to.clone()) && text.body == *body
-                };
-                assert!(self.disk.values().any(|text| same(&text)), "not stored");
-                assert!(
-                    self.sent <= self.wanted_to_send,
-                    "sent more often than wanted"
-                );
+                let text = (Sender::Number(to.clone()), body.clone());
+                let same = |kept: &Text| kept.with == text.0 && kept.body == text.1;
+                assert!(self.disk.values().any(same), "not stored");
+                assert_eq!(self.may_send.take(), Some(text), "nobody wanted it");
+                assert_eq!(self.phone.snapshot().power, Power::On, "it is off");
             }
             Request::Texts(TextsRequest::Taken { text }) => {
                 let device = phone::DeviceText {
@@ -211,7 +232,7 @@ impl All {
     fn ask(&mut self, ask: Ask) {
         self.last_ask += 1;
         if matches!(ask, Ask::SendText { .. } | Ask::SendAgain { .. }) {
-            self.sending.insert(self.last_ask);
+            self.sending.insert(self.last_ask, ask.clone());
         }
         if let Ask::HangUp { call } = ask
             && self.seen.calls.iter().any(|shown| shown.id == call)
@@ -447,8 +468,17 @@ impl All {
         let shown = phone.calls.iter().cloned();
         let shown = shown.map(|call| (call.id, call.direction, call.who.number, call.state));
         assert_eq!(shown.collect::<Vec<_>>(), real.collect::<Vec<_>>());
+        self.hung_up_is_over(&world);
         if there(Device::Texts) {
             self.texts_agree(world.texts_waiting);
+        }
+    }
+
+    /// The user pressed once, and the phone had time enough to try again.
+    fn hung_up_is_over(&self, world: &Situation) {
+        for live in &world.calls {
+            let id = live.call.id;
+            assert!(!self.hung_up.contains(&id), "{id} was hung up, and goes on");
         }
     }
 

@@ -31,7 +31,7 @@ fn call(id: u64, state: CallState) -> Call {
 
 const ACTIVE: CallState = CallState::Active { since: Millis(0) };
 
-fn text(id: u64, body: &str) -> IncomingText {
+fn text_in(id: u64, body: &str) -> IncomingText {
     IncomingText {
         id: TextId(id),
         from: Sender::Number(number("1")),
@@ -222,11 +222,7 @@ fn a_phone_without_a_device_layer_starts_and_says_what_is_missing() {
     }
     assert_eq!(rig.seen().devices, Devices::all(Presence::Missing));
     assert_eq!(rig.ask(dial), no(Device::Calls));
-    let send = Ask::SendText {
-        to: number("1"),
-        body: "a".into(),
-    };
-    assert_eq!(rig.ask(send), no(Device::Texts));
+    assert_eq!(rig.ask(send("a")), no(Device::Texts));
     // Nothing is left to wait for.
     assert_eq!(rig.alarm(), None);
 
@@ -406,7 +402,7 @@ fn what_cannot_be_is_not_believed() {
 fn a_text_is_taken_only_when_it_is_stored() {
     let mut rig = Rig::new();
     rig.disk_works = false;
-    rig.report(Report::Texts(TextsReport::Received(text(1, "hello"))));
+    rig.report(Report::Texts(TextsReport::Received(text_in(1, "hello"))));
     assert_eq!(rig.seen().threads[0].messages[0].body, "hello");
     assert_eq!(rig.problems(), [(Action::Store, Why::Disk)]);
     assert_eq!(rig.find(&taken(1)), None);
@@ -418,7 +414,7 @@ fn a_text_is_taken_only_when_it_is_stored() {
     // The device didn't do it. So it is told again, and the text isn't there twice.
     rig.answer(id, Err(Error::Failed));
     rig.wake_at(Millis::secs(15));
-    rig.answer_states(vec![], vec![text(1, "hello")]);
+    rig.answer_states(vec![], vec![text_in(1, "hello")]);
     rig.asked(taken(1));
     assert_eq!(rig.seen().threads[0].messages.len(), 1);
     assert_eq!(rig.disk.len(), 1);
@@ -427,34 +423,57 @@ fn a_text_is_taken_only_when_it_is_stored() {
 #[test]
 fn a_text_that_comes_before_the_state_is_known_is_not_lost() {
     let mut rig = Rig::silent(Kept::default());
-    rig.report(Report::Texts(TextsReport::Received(text(1, "a"))));
-    rig.answer_states(vec![], vec![text(1, "a")]);
+    rig.report(Report::Texts(TextsReport::Received(text_in(1, "a"))));
+    rig.answer_states(vec![], vec![text_in(1, "a")]);
     rig.asked(taken(1));
     assert_eq!(rig.seen().threads[0].messages.len(), 1);
 }
 
+fn send(body: &str) -> Ask {
+    Ask::SendText {
+        to: number("1"),
+        body: body.into(),
+    }
+}
+
+fn sending(body: &str) -> Request {
+    Request::Texts(TextsRequest::Send {
+        to: number("1"),
+        body: body.into(),
+    })
+}
+
+/// The state of the newest text.
+fn state(rig: &Rig) -> MessageState {
+    rig.seen().threads[0].messages.last().unwrap().state
+}
+
 #[test]
-fn a_text_that_cannot_be_stored_is_not_sent() {
+fn a_text_that_cannot_be_stored_is_refused_and_forgotten() {
     let mut rig = Rig::new();
     rig.disk_works = false;
-    let send = Ask::SendText {
-        to: number("1"),
-        body: "a".into(),
-    };
-    rig.ask(send).unwrap();
-    let message = rig.seen().threads[0].messages[0].clone();
-    assert_eq!(message.state, MessageState::Failed);
-    let request = TextsRequest::Send {
-        to: number("1"),
-        body: "a".into(),
-    };
-    assert_eq!(rig.find(&Request::Texts(request.clone())), None);
+    assert_eq!(rig.ask(send("a")), Err(Refused::NotStored));
+    assert_eq!(rig.seen().threads, []);
     rig.disk_works = true;
-    rig.ask(Ask::SendAgain {
-        message: message.id,
-    })
-    .unwrap();
-    rig.asked(Request::Texts(request));
+    rig.wake_at(Millis::secs(5));
+    assert_eq!((rig.find(&sending("a")), rig.disk.len()), (None, 0));
+
+    // One that failed stays as it was when it can't be stored that it is sent again.
+    rig.ask(send("b")).unwrap();
+    let id = rig.asked(sending("b"));
+    rig.answer(id, Err(Error::NoNetwork));
+    let before = rig.seen().threads;
+    let message = before[0].messages[0].id;
+    assert_eq!(state(&rig), MessageState::Failed);
+    rig.at = Millis::secs(9);
+    rig.disk_works = false;
+    let again = Ask::SendAgain { message };
+    assert_eq!(rig.ask(again.clone()), Err(Refused::NotStored));
+    assert_eq!(rig.seen().threads, before);
+    assert_eq!(rig.find(&sending("b")), None);
+    rig.disk_works = true;
+    rig.ask(again).unwrap();
+    rig.asked(sending("b"));
     assert_eq!(rig.disk[0].state, MessageState::Sending);
     // A phone that is stopped now doesn't know what became of it.
     let kept = Kept {
@@ -465,18 +484,166 @@ fn a_text_that_cannot_be_stored_is_not_sent() {
     assert_eq!(state, MessageState::Unknown);
 }
 
+/// Turned off while the disk was still busy with the text.
+#[test]
+fn no_text_is_sent_while_the_phone_is_off() {
+    let mut rig = Rig::new();
+    let asked = |id, ask| Event::Asked {
+        screen: SCREEN,
+        id,
+        ask,
+    };
+    let effects = rig.phone.step(asked(101, send("a")));
+    let store = effects.iter().find_map(|effect| match effect {
+        Effect::Store { id, .. } => Some(*id),
+        _ => None,
+    });
+    rig.phone.step(asked(102, Ask::TurnOff));
+    let id = store.unwrap();
+    rig.step(Event::Stored { id, ok: true });
+    assert_eq!(rig.find(&sending("a")), None);
+    rig.ask(Ask::TurnOn).unwrap();
+    assert_eq!(rig.find(&sending("a")), None);
+    assert_eq!(state(&rig), MessageState::Failed);
+}
+
+#[test]
+fn a_late_answer_still_says_which_text_it_was() {
+    let mut rig = Rig::new();
+    rig.ask(send("a")).unwrap();
+    let id = rig.asked(sending("a"));
+    // The device is silent for so long that it counts as gone.
+    for secs in [30, 35, 40] {
+        rig.wake_at(Millis::secs(secs));
+    }
+    assert_eq!(rig.seen().devices.texts, Presence::Gone);
+    assert_eq!(state(&rig), MessageState::Unknown);
+    rig.answer(id, Ok(Answer::TextSent { text: TextId(3) }));
+    assert_eq!(state(&rig), MessageState::Sent);
+    rig.report(Report::Texts(TextsReport::Delivered { text: TextId(3) }));
+    assert_eq!(state(&rig), MessageState::Delivered);
+
+    // It can also be a no. Then it is safe to send it again, and the old answer means nothing any more.
+    let mut rig = Rig::new();
+    rig.ask(send("a")).unwrap();
+    let id = rig.asked(sending("a"));
+    rig.wake_at(Millis::secs(30));
+    rig.answer(id, Err(Error::Failed));
+    assert_eq!(state(&rig), MessageState::Failed);
+
+    let mut rig = Rig::new();
+    rig.ask(send("a")).unwrap();
+    let first = rig.asked(sending("a"));
+    rig.wake_at(Millis::secs(30));
+    let message = rig.seen().threads[0].messages[0].id;
+    rig.ask(Ask::SendAgain { message }).unwrap();
+    let second = rig.asked(sending("a"));
+    rig.answer(first, Err(Error::Failed));
+    assert_eq!(state(&rig), MessageState::Sending);
+    rig.answer(second, Ok(Answer::TextSent { text: TextId(4) }));
+    assert_eq!(state(&rig), MessageState::Sent);
+}
+
+#[test]
+fn what_no_phone_wrote_is_left_out_and_numbers_never_repeat() {
+    let text = |id: u64, with: Sender, body: &str, state| Text {
+        id: MessageId(id),
+        with,
+        body: body.into(),
+        time: None,
+        state,
+        read: true,
+        device: None,
+    };
+    let one = || Sender::Number(number("1"));
+    let came = MessageState::Received;
+    let long = "\u{1}".repeat(200_000);
+    let phone = Phone::new(Kept {
+        texts: vec![
+            text(1, one(), "good", came),
+            text(2, one(), &long, came),
+            text(3, Sender::Name("Bank".into()), "a", MessageState::Failed),
+            text(4, Sender::Name("B".repeat(200_000)), "a", came),
+            text(u64::MAX, one(), "a", came),
+        ],
+        ..Kept::default()
+    });
+    let seen = phone.snapshot();
+    wire::encode(&seen).unwrap();
+    let bodies: Vec<_> = seen.threads.iter().flat_map(|t| &t.messages).collect();
+    assert_eq!(bodies.len(), 1);
+
+    // The next ones get the numbers after the highest good one.
+    let mut rig = Rig::new();
+    rig.phone = phone;
+    rig.step(Event::ScreenCame { screen: SCREEN });
+    rig.step(Event::DevicesCame);
+    rig.answer_states(vec![], vec![text_in(1, "b"), text_in(2, "c")]);
+    let ids: Vec<u64> = rig.disk.iter().map(|text| text.id.0).collect();
+    assert_eq!(ids, [5, 6]);
+
+    // When there are no more, a text stays with the device, and none replaces another.
+    let highest = 1_000_000_000_000_000;
+    let mut rig = Rig::silent(Kept {
+        last_text: highest - 1,
+        ..Kept::default()
+    });
+    rig.answer_states(vec![], vec![text_in(1, "b"), text_in(2, "c")]);
+    assert_eq!(rig.disk.len(), 1);
+    rig.asked(taken(1));
+    assert_eq!(rig.find(&taken(2)), None);
+    assert_eq!(rig.problems(), [(Action::Store, Why::Disk)]);
+    assert_eq!(rig.ask(send("a")), Err(Refused::NotStored));
+}
+
+#[test]
+fn a_device_that_never_answers_does_not_keep_the_user_waiting() {
+    let mut rig = Rig::silent(Kept::default());
+    rig.wake_at(Millis::secs(5));
+    assert_eq!(rig.seen().devices, Devices::all(Presence::Asking));
+    rig.wake_at(Millis::secs(10));
+    assert_eq!(rig.seen().devices, Devices::all(Presence::Missing));
+    // It is asked all the same. And when it was here once, it is gone.
+    rig.out.retain(|e| !matches!(e, Effect::Ask { .. }));
+    rig.wake_at(Millis::secs(15));
+    rig.answer_states(vec![], vec![]);
+    assert_eq!(rig.seen().devices, Devices::all(Presence::Here));
+    rig.step(Event::DevicesLeft);
+    rig.step(Event::DevicesCame);
+    for secs in [20, 25] {
+        assert_eq!(rig.seen().devices, Devices::all(Presence::Asking));
+        rig.wake_at(Millis::secs(secs));
+    }
+    assert_eq!(rig.seen().devices, Devices::all(Presence::Gone));
+}
+
+#[test]
+fn alarms_without_an_answer_do_not_pile_up() {
+    let mut rig = Rig::new();
+    for _ in 0..50 {
+        rig.step(Event::Nudge);
+    }
+    let asked = rig.out.iter().filter(|effect| {
+        matches!(
+            effect,
+            Effect::Ask {
+                request: Request::WakeAt { .. },
+                ..
+            }
+        )
+    });
+    assert!(asked.count() >= 50);
+    // What it remembers can't be seen in another way.
+    assert_eq!(format!("{:?}", rig.phone).matches("what: Alarm").count(), 1);
+}
+
 #[test]
 fn a_text_is_given_more_time_and_then_nobody_knows() {
     let mut rig = Rig::new();
-    let send = |body: &str| Ask::SendText {
-        to: number("1"),
-        body: body.into(),
-    };
     assert_eq!(rig.ask(send("")), Err(Refused::BadText));
     let long = "š".repeat(MAX_TEXT + 1);
     assert_eq!(rig.ask(send(&long)), Err(Refused::BadText));
     rig.ask(send(&long[2..])).unwrap();
-    let state = |rig: &Rig| rig.seen().threads[0].messages[0].state;
     rig.wake_at(Millis::secs(29));
     assert_eq!(state(&rig), MessageState::Sending);
     rig.wake_at(Millis::secs(30));
@@ -539,7 +706,7 @@ fn an_empty_battery_turns_it_off() {
     // Whoever calls now is not let in, a text stays with the device, and nothing ticks.
     rig.report(Report::Call(call(2, CallState::RingingHere)));
     rig.asked(hang_up(2));
-    rig.report(Report::Texts(TextsReport::Received(text(1, "a"))));
+    rig.report(Report::Texts(TextsReport::Received(text_in(1, "a"))));
     assert_eq!(rig.find(&taken(1)), None);
     assert_eq!(rig.ask(Ask::TurnOff), Err(Refused::Off));
     assert_eq!(rig.ask(Ask::TurnOn), Err(Refused::Off));
@@ -553,7 +720,7 @@ fn an_empty_battery_turns_it_off() {
     rig.ask(Ask::TurnOn).unwrap();
     assert_eq!(rig.seen().power, Power::On);
     assert_eq!(rig.ask(Ask::TurnOn), Err(Refused::NotNow));
-    rig.answer_states(vec![], vec![text(1, "a")]);
+    rig.answer_states(vec![], vec![text_in(1, "a")]);
     assert_eq!(rig.seen().threads[0].unread, 1);
 }
 
@@ -561,7 +728,7 @@ fn an_empty_battery_turns_it_off() {
 fn the_most_a_phone_can_show_fits_into_a_line() {
     let texts = (0..2000).map(|n| Text {
         id: MessageId(n),
-        with: Sender::Name(format!("\u{1}{}", n % 70).repeat(60)),
+        with: Sender::Name(format!("{:\u{1}>60}", n % 70)),
         body: "\u{1}".repeat(MAX_TEXT),
         time: None,
         state: MessageState::Received,

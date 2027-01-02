@@ -13,13 +13,16 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::string::{String, ToString};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{eprintln, format, io};
 use wire::shell::{Event as HubEvent, Hub, Instance, LinkId, Log, NotSent, Port, What};
 use wire::{Message, MessageOf};
 
 /// See [`Event::Nudge`].
 const NUDGE: Duration = Duration::from_secs(1);
+/// So many requests without an answer are remembered. More come together only if a device never answers, and then the phone
+/// has given up the oldest long ago.
+const MOST_ASKED: usize = 10_000;
 
 /// Reads the command line, and runs until it is killed.
 pub fn main() -> ExitCode {
@@ -88,11 +91,22 @@ fn run(instance: PathBuf) -> io::Result<()> {
         eprintln!("phone: {why}");
         shell.note("unreadable_data", &why);
     }
+    // A moment, and not a wait after each event: somebody who asks something all the time would put that off for ever.
+    let mut nudge: Option<Instant> = None;
     loop {
-        let wait = shell.phone.wants_nudge().then_some(NUDGE);
-        match shell.hub.next(wait) {
-            Some(event) => shell.take(event),
-            None => shell.step(Event::Nudge),
+        nudge = match nudge {
+            _ if !shell.phone.wants_nudge() => None,
+            None => Some(Instant::now() + NUDGE),
+            Some(at) if at <= Instant::now() => {
+                shell.step(Event::Nudge);
+                nudge = None;
+                continue;
+            }
+            known => known,
+        };
+        let wait = nudge.map(|at| at.saturating_duration_since(Instant::now()));
+        if let Some(event) = shell.hub.next(wait) {
+            shell.take(event);
         }
     }
 }
@@ -155,10 +169,12 @@ impl Shell {
         let sent = match effect {
             Effect::Ask { id, request } => match self.device {
                 None => Err(NotSent::Gone),
-                Some(link) => self
-                    .hub
-                    .request(self.devices, link, request)
-                    .map(|number| _ = self.asked.insert(number, id)),
+                Some(link) => self.hub.request(self.devices, link, request).map(|number| {
+                    self.asked.insert(number, id);
+                    if self.asked.len() > MOST_ASKED {
+                        self.asked.pop_first();
+                    }
+                }),
             },
             Effect::Reply { screen, id, body } => {
                 self.hub.answer(self.screens, LinkId(screen), id, body)
