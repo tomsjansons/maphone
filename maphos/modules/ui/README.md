@@ -19,7 +19,7 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
 - **Layout** in whole pixels for any size and scale. Lengths are for 100 %. The A30 has 150 %, 1080x2400 has 300 %.
 - **Themes:** colours by what they are for, such as `accept` and `danger`. Light and dark.
 - **Input:** finger, wheel, text, keys. At most one action of the owner comes out of each.
-- **Tap by label:** scrolls there first, also out from under something that floats over the list. Or says why not, and changes nothing: nothing
+- **Tap by label,** if needed with a role: scrolls there first, also out from under something that floats over the list. Or says why not, and changes nothing: nothing
   or several with this label, only text, disabled, covered, off the screen.
 - **Finding** an element to look at, by label and if needed by role.
 - **Description** of the tree in the types of [sim-api](../sim-api/README.md), and **comparing** an element with what is expected.
@@ -45,7 +45,7 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
   and a tap on another field do. What is only scrolled away still takes keys.
 - **Label twice:** `find` and `tap` first take those that a finger can get at, maybe after scrolling. Text inside a button means the button.
   If several are left, both say so. For a tap only what can be tapped counts, even if it is covered and text with the same label isn't. So a screen that
-  reports taps asks `find_to_tap` whether the label is enough. With a role, `find` can also mean the text inside a button.
+  reports taps asks `would_tap` what a finger will tap, and `find_to_tap` whether the label is enough. With a role, `find` can also mean the text inside a button.
 - **Tapping text that is no button** is an error by label. By position it isn't: the answer has the label `None`, and callers
   should look at it.
 - **Text is at most 2000 pixels high.** Larger sizes are taken as that.

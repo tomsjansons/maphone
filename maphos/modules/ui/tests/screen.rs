@@ -203,6 +203,50 @@ fn a_label_twice_means_the_button() {
 }
 
 #[test]
+fn tapping_by_label_and_role() {
+    let mut ui = Ui::new();
+    let root = || {
+        column(vec![
+            heading("Mum"),
+            one("Mum").key("first"),
+            one("Mum").role(Role::Switch).key("second"),
+        ])
+    };
+    let mut frame = ui.show(&PLAIN, root());
+    assert!(ui.tap(&mut frame, &label("Mum")).is_err());
+    let mut tap = |role| {
+        let label = "Mum".into();
+        let tapped = ui.tap(&mut frame, &Target::WithRole { role, label });
+        tapped.map(|tapped| tapped.y)
+    };
+    let (button, switch) = (tap(Role::Button).unwrap(), tap(Role::Switch).unwrap());
+    assert!(button < switch);
+    assert_eq!(
+        tap(Role::Heading),
+        Err(ScreenProblem::NotTappable {
+            label: "Mum".into()
+        })
+    );
+    assert!(matches!(tap(Role::List), Err(ScreenProblem::NoRole { .. })));
+}
+
+#[test]
+fn what_a_finger_would_tap() {
+    let mut ui = Ui::new();
+    let mut frame = ui.show(&Screen::A30, texts(""));
+    let (x, y) = node(&frame, "Text 3").rect.middle();
+    assert_eq!(ui.would_tap(&frame, x, y), None);
+    ui.input(&mut frame, Input::Down { x, y });
+    let id = frame.find_to_tap("Text 3").unwrap();
+    assert_eq!(ui.would_tap(&frame, x, y), Some(Some(id)));
+    ui.input(&mut frame, Input::Move { x, y: y - 100 });
+    assert_eq!(ui.would_tap(&frame, x, y - 100), None);
+    ui.input(&mut frame, Input::Up { x, y: y - 100 });
+    ui.input(&mut frame, Input::Down { x: 1, y: 1 });
+    assert_eq!(ui.would_tap(&frame, 1, 1), Some(None));
+}
+
+#[test]
 fn tapping_scrolls_there_first() {
     let mut ui = Ui::new();
     let mut frame = ui.show(&Screen::A30, texts(""));

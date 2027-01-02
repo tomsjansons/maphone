@@ -1,13 +1,13 @@
 //! Fingers and keys: what they do to the screen, and what the owner of the tree hears of it.
 use crate::draw::{Picture, draw};
 use crate::element::Element;
-use crate::frame::{Frame, Screen, whole};
+use crate::frame::{Frame, Screen, number, whole};
 use crate::layout::{Id, Reacts, layout};
 use crate::text::Fonts;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use sim_api::{ScreenProblem, Target};
+use sim_api::{NodeId, ScreenProblem, Target};
 
 /// A finger that moves further than this scrolls, and doesn't tap.
 const SLOP: u16 = 8;
@@ -228,8 +228,12 @@ impl Ui {
         target: &Target,
     ) -> Result<Tapped<A>, ScreenProblem> {
         let (x, y) = match target {
-            Target::Label(label) => {
-                let index = frame.search_to_tap(label)?;
+            Target::Label(label) | Target::WithRole { label, .. } => {
+                let role = match target {
+                    Target::WithRole { role, .. } => Some(*role),
+                    _ => None,
+                };
+                let index = frame.search_to_tap(label, role)?;
                 if frame.items.get(index).is_some_and(|item| !item.enabled) {
                     return Err(ScreenProblem::Disabled {
                         label: label.clone(),
@@ -258,6 +262,23 @@ impl Ui {
             y,
             action,
         })
+    }
+
+    /// What is tapped if the finger that is down goes up here. `None` if that is no tap, as it scrolled, or no finger is
+    /// down. `Some(None)` is a tap on nothing. For whoever tells others of each tap: ask before [`Input::Up`].
+    pub fn would_tap<A>(&self, frame: &Frame<A>, x: i32, y: i32) -> Option<Option<NodeId>> {
+        let press = self.memory.press.as_ref()?;
+        if press.list.is_some() {
+            return None;
+        }
+        if press.beside {
+            return Some(None);
+        }
+        let id = press
+            .on
+            .filter(|id| self.target(frame, x, y) == Some(*id))?;
+        let index = frame.items.iter().position(|item| item.id == id)?;
+        Some(Some(number(index)))
     }
 
     /// Types into the field that is ready for it. While something lies on top of it, it takes nothing, but keeps the
