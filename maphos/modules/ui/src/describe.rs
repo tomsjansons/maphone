@@ -6,6 +6,8 @@ use crate::layout::Item;
 use crate::reach::View;
 use crate::text::FONT;
 use crate::theme::Tone;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 use sim_api::{Border, Color, Node, Paint, Style, Tree};
 
@@ -39,8 +41,14 @@ impl<A> Frame<A> {
             height: self.screen.high().unsigned_abs(),
             scale: self.screen.percent(),
             on: self.screen.on,
+            theme: if style { self.theme() } else { BTreeMap::new() },
             root,
         }
+    }
+
+    fn theme(&self) -> BTreeMap<String, Color> {
+        let named = |tone: Tone| (tone.name().into(), self.screen.theme.color(tone));
+        Tone::ALL.into_iter().map(named).collect()
     }
 
     fn paint(&self, tone: Tone) -> Paint {

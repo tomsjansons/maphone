@@ -102,6 +102,7 @@ fn a_tree_can_be_read_and_searched() {
         height: 1132,
         scale: 150,
         on: true,
+        theme: Default::default(),
         root,
     };
     let text = tree.to_string();
@@ -129,6 +130,7 @@ fn the_deepest_tree_fits_through_the_wire() {
         height: 1,
         scale: 100,
         on: true,
+        theme: Default::default(),
         root,
     };
     assert_eq!(tree.nodes().last().unwrap().0 + 1, Tree::MAX_DEPTH);
@@ -236,4 +238,58 @@ fn broken_rules_say_who_and_why() {
         serde_json::to_string(&ScreenCommand::Rules).unwrap(),
         r#""rules""#
     );
+}
+
+#[test]
+fn keys_and_roles() {
+    for key in Key::ALL {
+        let command = ScreenCommand::from(ScreenReport::Pressed(key));
+        let json = serde_json::to_string(&command).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ScreenCommand>(&json).unwrap(),
+            command
+        );
+    }
+    let power = serde_json::to_string(&ScreenCommand::Press(Key::Power)).unwrap();
+    assert_eq!(power, r#"{"press":"power"}"#);
+    let pressed = |key, on: Option<&str>| {
+        let on = on.map(Into::into);
+        ScreenDone::Pressed { key, on }.to_string()
+    };
+    assert_eq!(pressed(Key::Power, None), "pressed power");
+    assert_eq!(
+        pressed(Key::Enter, Some("Send")),
+        "pressed enter on \"Send\""
+    );
+    assert_eq!(
+        pressed(Key::Tab, None),
+        "pressed tab, and nothing has the focus"
+    );
+
+    let target = Target::WithRole {
+        role: Role::Button,
+        label: "Answer".into(),
+    };
+    let json = serde_json::to_string(&ScreenCommand::Tap(target)).unwrap();
+    assert_eq!(
+        json,
+        r#"{"tap":{"with_role":{"role":"button","label":"Answer"}}}"#
+    );
+}
+
+#[test]
+fn a_theme_has_names() {
+    let root = node(0, "Answer", vec![]);
+    let theme = [("accept".to_string(), Color::rgb(0x1a, 0x7f, 0x37))].into();
+    let tree = Tree {
+        width: 1,
+        height: 1,
+        scale: 100,
+        on: true,
+        theme,
+        root,
+    };
+    let json = serde_json::to_string(&tree).unwrap();
+    assert!(json.contains(r##""theme":{"accept":"#1a7f37"}"##), "{json}");
+    assert_eq!(serde_json::from_str::<Tree>(&json).unwrap(), tree);
 }

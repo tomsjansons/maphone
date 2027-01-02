@@ -346,11 +346,25 @@ fn give(ui: &mut Ui, frame: &mut Frame<Action>, input: Input, beside: bool) {
         let free = middle.is_some_and(|(x, y)| hit(&tree, x, y) == Some(index));
         assert!(!free || ready == before, "free, and not ready");
     }
+    let would = match input {
+        Input::Up { x, y } => ui.would_tap(frame, x, y),
+        _ => None,
+    };
     let action = ui.input(frame, input.clone());
     let after = frame.focus();
     match input {
         Input::Up { x, y } => {
             let on = tapped_at(frame, &tree, x, y);
+            match would {
+                None => assert!(action.is_none() && after == before, "that was no tap"),
+                Some(would) => {
+                    let would = would.and_then(|id| usize::try_from(id.0).ok());
+                    assert!(would.is_none() || would == on, "it would tap this");
+                    let reacts = would.and_then(|index| action_of(frame, index));
+                    let reacts = reacts.filter(|_| !is_field(frame, would.unwrap_or(0)));
+                    assert_eq!(action.as_ref(), reacts, "as it said before");
+                }
+            }
             if action.is_some() {
                 let on = on.expect("something was tapped");
                 assert_eq!(action.as_ref(), action_of(frame, on), "the one on top");
@@ -427,7 +441,7 @@ fn tap_at(ui: &mut Ui, frame: &mut Frame<Action>, bytes: &mut Bytes<'_>) {
 
 fn tap(ui: &mut Ui, frame: &mut Frame<Action>, bytes: &mut Bytes<'_>) {
     let label = choose_text(bytes);
-    let found = frame.search_to_tap(&label);
+    let found = frame.search_to_tap(&label, None);
     let before = frame.tree(true);
     let result = ui.tap(frame, &Target::Label(label.clone()));
     if result.is_err() {

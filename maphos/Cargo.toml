@@ -29,8 +29,10 @@ phone = { path = "modules/phone", default-features = false }
 phone-api = { path = "modules/phone-api" }
 scenario = { path = "modules/scenario" }
 sim-api = { path = "modules/sim-api" }
-wire = { path = "modules/wire" }
+screen-program = { path = "modules/screen-program", default-features = false }
+test-screen = { path = "modules/test-screen", default-features = false }
 ui = { path = "modules/ui" }
+wire = { path = "modules/wire" }
 world = { path = "modules/world", default-features = false }
 
 [workspace.lints.rust]

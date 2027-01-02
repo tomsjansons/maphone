@@ -56,6 +56,16 @@ pub const TARGETS: &[Target] = &[
         run: scenario::fuzz,
         short_runs: 5_000,
     },
+    Target {
+        name: "screen-program",
+        run: screen_program::fuzz,
+        short_runs: 150,
+    },
+    Target {
+        name: "test-screen",
+        run: test_screen::fuzz,
+        short_runs: 150,
+    },
 ];
 
 /// The engine for the examples has no cores in it.

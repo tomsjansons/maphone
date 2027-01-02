@@ -1,0 +1,56 @@
+# screen-program
+
+What every program with a screen has in common, so that `test-screen` and `controls` differ only in what they show. A program is an
+`App`: what it knows, how that looks, and what it asks of the program it is connected to.
+
+```rust
+impl App for TestScreen {
+    type Action = Action;            // what can be tapped
+    type Protocol = PhoneProtocol;   // what is spoken with the other program
+    fn view(&self) -> Element<Action> { … }
+    fn step(&mut self, event: EventOf<Self>) -> Vec<Ask> { … }
+}
+
+fn main() -> ExitCode {
+    let names = Names { program: "test-screen", other: "phone", own: "screen" };
+    screen_program::shell::main(names, TestScreen::default())
+}
+```
+
+## Handles
+- **Core:** `Program<A>`, an app with its screen. Takes what the other program says, commands of [sim-api](../sim-api/README.md), and mouse
+  and keys of a window. Gives requests for the other program, replies, and reports for who watches.
+- All commands for a screen: tree, rules, screenshot, tap, type, press, watch.
+- The command line: `--instance FOLDER`, `--size a30`, `modern` or `540x1132@150`, `--theme light` or `dark`. Without a scale the screen counts
+  as 360 wide at 100 %, like most phones.
+- **Shell**, behind the feature `std`: both sockets, the files of pictures, `log/<program>.jsonl`.
+
+## Does not handle
+- What is on the screen, and what it means: the app.
+- Layout, drawing, finding: [ui](../ui/README.md).
+- A window: `window`. It is one more source of input, and one more that wants pictures. See below.
+
+## Adding a window
+`shell::Running` is everything but the loop. A window has a loop of its own:
+
+1. `Running::start(names, &options, app)`, then `on_event` with what wakes the loop.
+2. Woken, or at the start: `while running.next(Some(Duration::ZERO)) {}`. Until `next` has said `false`, the last message doesn't count as
+   handled, and nothing gets quiet.
+3. Mouse, wheel, text and keys: `running.input(…)`. The power button: `running.command(ScreenCommand::Press(Key::Power))`.
+4. After that, if `running.program().revision()` has grown: `running.program().picture()`. A picture is never drawn otherwise.
+
+## Good to know
+- **The app hears each answer together with its request**, so it needs no numbers. What isn't answered when the connection is lost never will
+  be: `Event::Lost`.
+- **`Connected` is the moment to ask for something**, such as `watch` of the world. The phone shows itself without.
+- **Watching:** each tap, text and key is told, by hand or by command. A tap by hand is told by its label if that is enough to find the
+  button again, or else by position. Nobody is told of scrolling by hand, and a tap by label scrolls as far as it needs. So
+  a position can mean something else when it is done again in a list. Give everything that can be tapped its own label, and it never comes to that.
+- A finger that goes down or up outside the screen taps nothing.
+- The log has commands, replies, requests and answers. Trees aren't in it, nor what the other program reports, which has a log too.
+- A relative file name for a screenshot is relative to where the program was started.
+
+## Tests
+`cargo test -p screen-program`. The fuzz target does the same on two screens, once by hand and once from what was reported, and both must show
+the same. With a real app and real sockets it is tested in [test-screen](../test-screen/README.md) and
+[screen-world](../screen-world/README.md).

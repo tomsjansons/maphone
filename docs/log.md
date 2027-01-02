@@ -807,6 +807,7 @@ With the user, on the images with suspend:
   - A test program that ends with 255 no longer stops the tests after it.
   - Each fix was taken out again once, and a test failed each time. Fuzzed for 45 seconds, 188,000 runs. Nothing found.
 
+
 ### maphOS: the phone service
 - New in `maphos/modules/`: `phone`, and `phone-world` with everything that needs the phone and the made-up world together. Calls, texts,
   missing devices, faults, restarts, and turning off at 0 % work by command. No screen yet. Only on the laptop.
@@ -831,3 +832,14 @@ With the user, on the images with suspend:
 - **Why the engine missed what the seeded test found:** its inputs had at most 14 bytes, even after 20,000 of them. Now they are long from the start,
   for all modules. The short round reaches about twice as much of both, see [fuzz](../maphos/modules/fuzz/README.md).
 - Each fix was taken out again once, and a test failed each time.
+
+### maphOS: the test screen
+- New in `maphos/modules/`: `test-screen`, `screen-program` with what every program with a screen shares, and `screen-world`, which tests
+  the real world, phone and test screen together. No window yet, only commands and pictures. Only on the laptop.
+- New in `sim-api` and `ui`: pressing keys and the power button, a tap by role and label, the theme's colours by name, and
+  asking a screen which rules it breaks.
+- Each page keeps all rules of `ui` at the A30's size and at 1080x2400, light and dark. Looked at the pictures too, and corrected a few pages.
+- 10 tests with the real programs take about a second together. They never sleep, and each has its own folder.
+- Fuzzed for 45 seconds each: `screen-program` 3,350 runs, `test-screen` 5,791. Nothing found in these. Before that, it found that a finger
+  lifted outside the screen was reported as a tap that can't be repeated.
+- 12 faults put in on purpose, one at a time. A test or the fuzz target caught each. Three were caught by the fuzz target alone.
