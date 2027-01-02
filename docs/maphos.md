@@ -14,7 +14,8 @@ and ARM.
 - **The internet the first time**, and a few minutes for it. It gets Alpine, Rust and the crates. After that all works offline.
 - **For the windows** a desktop with Wayland or X11. Everything else works without.
 
-All commands work from any folder. Here they are run from the top of the repository.
+All commands work from any folder. File names count from there too, and need the whole path if you are outside `maphos/`, `build/maphos/` and
+the top of the repository. Here everything is run from the top.
 
 ## The first start
 ```
@@ -183,6 +184,9 @@ Then add the `expect` lines. Begin right after `start`, as calls that are going 
 - **`time +1h` or `time skip 1h`?** With `+` the phone can do something at each moment in between. With `skip` it hears of everything
   afterwards, as if it had slept. Take `+` if you aren't sure.
 - **Each command ends when all is quiet,** so the next one sees what came of it. There is no need to wait or to look twice.
+- **A tap in the controls says only that the button was pressed.** If the world refuses what it does, such as a second caller while one rings, that is in the
+  notice at the bottom: `controls expect "Nothing went wrong"`. A command such as `call from mum` fails by itself, and says why.
+- **`expect` sees only what is on the screen.** What is scrolled away fails, and the page of the controls is long. `tap` scrolls there by itself.
 - **Labels are whole,** and large and small letters count. `tap "Hang"` finds nothing. The error names what is there:
   `nothing is called "Hang", only "Hang up", "Hold", "Keys"`.
 - **The end of a command:** 0 it worked, 1 it didn't or isn't so, 2 the words are wrong.
