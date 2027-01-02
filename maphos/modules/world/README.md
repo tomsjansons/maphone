@@ -9,6 +9,7 @@ one does.
 - Calls with every state and reason, texts in both directions, faults, devices that go missing.
 - Watchers: after `watch`, a connection is told of every command that was carried out, whoever sent it, and of every change.
 - Both clocks: the time since the start, and the time of day.
+- `time_skip`: time passes at once, each thing in it at its own moment. Also with the laptop's clock, which then goes on from there.
 - **Program:** `device.sock` for the phone, `world.sock` for `sim` and the controls, the laptop's clock, `log/world.jsonl`.
 
 ## Does not handle

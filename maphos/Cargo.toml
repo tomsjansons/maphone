@@ -30,6 +30,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 
 # Our own modules. Whoever needs a shell turns on `std`.
+controls = { path = "modules/controls", default-features = false }
 device-api = { path = "modules/device-api" }
 phone = { path = "modules/phone", default-features = false }
 phone-api = { path = "modules/phone-api" }

@@ -8,7 +8,7 @@ mod record;
 
 use crate::{Request, help, read};
 use live::Live;
-use scenario::Line;
+use scenario::{Line, Program};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::string::{String, ToString};
@@ -48,8 +48,13 @@ pub fn main() -> ExitCode {
         Request::Play(files) => return play::play(&folder, &files),
         Request::Start(options) => Live::open(folder).and_then(|mut live| {
             live.start(&options)?;
-            let tree = live.how("tree");
-            println!("world, phone and screen run, and all is quiet. Look at it with {tree}");
+            let (tree, stop) = (live.how("tree"), live.how("stop"));
+            println!("world, phone, screen and controls run, and all is quiet. Look at it with {tree}");
+            if !options.headless {
+                println!(
+                    "In the phone's window, F12 is the power button. Close it to end everything, or use {stop}"
+                );
+            }
             Ok(())
         }),
         Request::Stop => Live::open(folder).and_then(|mut live| live.stop()),
@@ -65,6 +70,26 @@ pub fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("sim: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A program with a window has ended, with this. If the window was closed, that is what somebody wanted, and no crash.
+pub fn closed(program: Program, ended: ExitCode) -> ExitCode {
+    if ended != ExitCode::SUCCESS {
+        return ended;
+    }
+    let mut words = env::args_os().skip_while(|word| word != "--instance");
+    let done = match words.nth(1) {
+        Some(folder) => Live::open(absolute(&folder.to_string_lossy()))
+            .and_then(|mut live| live.closed(program)),
+        None => Ok(()),
+    };
+    match done {
+        Ok(()) => ended,
+        Err(why) => {
+            eprintln!("{}: the window was closed, but {why}", program.word());
             ExitCode::FAILURE
         }
     }

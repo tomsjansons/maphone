@@ -134,13 +134,13 @@ pub const GUIDE: &[Usage] = &[
     ),
     usage(
         "kill",
-        "kill world|phone|screen",
+        "kill world|phone|screen|controls",
         "kill phone",
         "Ends a program at once, and waits until the others have noticed",
     ),
     usage(
         "restart",
-        "restart world|phone|screen",
+        "restart world|phone|screen|controls",
         "restart phone",
         "Starts a program again, and kills it first if it still runs. The world begins anew",
     ),

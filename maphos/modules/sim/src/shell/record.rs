@@ -8,7 +8,7 @@ use device_api::Millis;
 use scenario::{Program, Recorder};
 use sim_api::{
     ClockMode, ScreenCommand, ScreenDone, ScreenProtocol, Situation, WorldCommand, WorldDone,
-    WorldProtocol,
+    WorldProtocol, WorldReport,
 };
 use std::path::{Path, PathBuf};
 use std::string::{String, ToString};
@@ -169,6 +169,10 @@ impl Recording {
                 }
             }
             (What::Message(Any::World(Message::Report { body })), Some(recorder)) => {
+                // Somebody may have skipped time. And then whoever taps next must not be before that.
+                if at.is_some_and(|at| at < time_of(&body)) {
+                    self.began = before(time_of(&body));
+                }
                 recorder.world(&body)
             }
             (What::Message(Any::Screen(Message::Report { body })), Some(recorder)) => {
@@ -197,8 +201,25 @@ impl Recording {
 
 fn began(now: &Situation) -> Option<Instant> {
     match now.mode {
-        ClockMode::Real => Instant::now().checked_sub(Duration::from_millis(now.at.0)),
+        ClockMode::Real => before(now.at),
         ClockMode::Manual => None,
+    }
+}
+
+/// So long ago.
+fn before(at: Millis) -> Option<Instant> {
+    Instant::now().checked_sub(Duration::from_millis(at.0))
+}
+
+/// What time it is in the world after this.
+fn time_of(report: &WorldReport) -> Millis {
+    match report {
+        WorldReport::Did {
+            done: WorldDone::Time { at, .. },
+            ..
+        }
+        | WorldReport::Did { at, .. } => *at,
+        WorldReport::Situation(now) => now.at,
     }
 }
 

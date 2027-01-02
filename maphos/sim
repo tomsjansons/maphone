@@ -1,7 +1,7 @@
 #!/bin/sh
 # The phone that doesn't exist, in Alpine. See README.md.
 #
-# maphos/sim start --headless [--name NAME]     starts one. Without --headless it will show windows
+# maphos/sim start [--headless] [--name NAME]   starts one, in two windows or without any
 # maphos/sim COMMAND... [--name NAME]           tells it something. `help` lists everything
 # maphos/sim stop [--name NAME]                 ends it. Its data stays
 # maphos/sim play FILE...                       plays scenarios, each on a new phone. Nothing has to be started
@@ -127,10 +127,17 @@ start)
 	[ -n "$headless" ] || find_window
 	build
 	mkdir -p "$root/build/maphos/instances/$name"
-	# The container does nothing but exist. `sim start` starts the programs in it, and they stay.
+	# The world can't know the time zone of the laptop.
+	zone=$(date +%z)
+	sign=${zone%????} hours=${zone#?} minutes=${zone#???}
+	hours=${hours%??}
+	shift
+	set -- start --utc-offset "$sign$((${hours#0} * 60 + ${minutes#0}))" "$@"
+	# The container does nothing but wait for a line. `sim start` starts the programs in it, and they stay. When the phone's window is
+	# closed, the line comes.
 	# shellcheck disable=SC2086 # $window holds several words
 	box --detach --name "$container" --label "maphos.root=$root" --network=none $window "$image" \
-		tail -f /dev/null >/dev/null || fail "the container could not be started, see above"
+		sh -c 'mkfifo /tmp/end && read -r line </tmp/end' >/dev/null || fail "the container could not be started, see above"
 	podman exec $terminal --workdir "$(inside)" "$container" "$program" --instance "$instance" "$@" || {
 		status=$?
 		podman stop --time 2 "$container" >/dev/null

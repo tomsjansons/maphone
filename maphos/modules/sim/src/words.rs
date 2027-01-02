@@ -37,6 +37,8 @@ pub struct Options {
     pub theme: Option<String>,
     /// Whether the time follows the laptop's clock. `None` if nothing was said.
     pub real_clock: Option<bool>,
+    /// How many minutes the laptop's clock is ahead of UTC. Only for a clock that follows it.
+    pub utc_offset: Option<i16>,
 }
 
 impl Options {
@@ -49,13 +51,21 @@ impl Options {
                 // In a window somebody watches, and wants to see the seconds pass.
                 let real = self.real_clock.unwrap_or(!self.headless);
                 add("--clock", if real { "real" } else { "manual" });
+                if let Some(minutes) = self.utc_offset.filter(|_| real) {
+                    add("--utc-offset", &minutes.to_string());
+                }
             }
             Program::Phone => {}
-            Program::Screen => {
-                for (option, value) in [("--size", &self.size), ("--theme", &self.theme)] {
+            Program::Screen | Program::Controls => {
+                // The size is that of the phone.
+                let size = self.size.as_ref().filter(|_| program == Program::Screen);
+                for (option, value) in [("--size", size), ("--theme", self.theme.as_ref())] {
                     if let Some(value) = value {
                         add(option, value);
                     }
+                }
+                if !self.headless {
+                    words.push("--window".into());
                 }
             }
         }
@@ -67,9 +77,9 @@ impl Options {
 const OWN: [Usage; 6] = [
     Usage {
         begins: "start",
-        how: "start --headless [--size a30|modern|WIDTHxHEIGHT[@PERCENT]] [--theme light|dark] [--clock manual|real]",
+        how: "start [--headless] [--size a30|modern|WIDTHxHEIGHT[@PERCENT]] [--theme light|dark] [--clock manual|real] [--utc-offset MINUTES]",
         example: "start --headless",
-        does: "Starts the world, the phone and its screen. With the clock `manual`, time passes only by command",
+        does: "Starts the world, the phone, its screen and the controls, in two windows or without any. With the clock `manual`, which it is without windows, time passes only by command",
     },
     Usage {
         begins: "stop",
@@ -178,7 +188,10 @@ fn options(words: &[String]) -> Result<Options, String> {
             options.headless = true;
             continue;
         }
-        if !matches!(option.as_str(), "--size" | "--theme" | "--clock") {
+        if !matches!(
+            option.as_str(),
+            "--size" | "--theme" | "--clock" | "--utc-offset"
+        ) {
             return Err(format!("{option} is not an option"));
         }
         let value = words
@@ -188,6 +201,12 @@ fn options(words: &[String]) -> Result<Options, String> {
             ("--clock", "manual") => options.real_clock = Some(false),
             ("--clock", "real") => options.real_clock = Some(true),
             ("--clock", other) => return Err(format!("the clock is manual or real, not {other}")),
+            ("--utc-offset", minutes) => {
+                let minutes = minutes.parse::<i16>().ok();
+                let minutes = minutes.filter(|n| (-14 * 60..=14 * 60).contains(n));
+                let wrong = "--utc-offset is a number of minutes, at most 14 hours";
+                options.utc_offset = Some(minutes.ok_or(wrong)?);
+            }
             // The screen would refuse it too, but after everything was started.
             (option, value) => {
                 let words = ["--instance", "x", option, value].map(ToString::to_string);

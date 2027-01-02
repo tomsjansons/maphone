@@ -1,0 +1,14 @@
+# What the other side of a call can do, by taps in the controls.
+tap "Call Anna"
+time +2s
+expect "Ringing there"
+controls tap "Anna answers"
+expect "Active"
+controls tap "Anna hangs up"
+expect "Hung up there"
+tap "Close"
+controls tap "A hidden number calls"
+tap "Answer"
+controls expect "call 2 with a hidden number: active"
+controls tap "Line to a hidden number lost"
+expect "Line lost"

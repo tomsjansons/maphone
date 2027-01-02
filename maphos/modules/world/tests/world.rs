@@ -1187,3 +1187,62 @@ fn what_was_recorded_plays_the_same_again() {
     let situation = |play: &mut Play| play.command(WorldCommand::Situation);
     assert_eq!(situation(&mut first), situation(&mut second));
 }
+
+#[test]
+fn skipped_time_with_both_clocks() {
+    for mode in [ClockMode::Manual, ClockMode::Real] {
+        let clock = WallTime::new(1_799_046_000_000, 120).unwrap();
+        let mut world = World::new(Start {
+            mode,
+            clock,
+            started: 1,
+        });
+        world.step(Event::PhoneCame { link: PHONE });
+        let skip = |world: &mut World, by| {
+            let command = WorldCommand::TimeSkip { by };
+            let (link, id) = (SIM, 1);
+            world.step(Event::Command { link, id, command })
+        };
+        world.step(Event::Command {
+            link: SIM,
+            id: 1,
+            command: WorldCommand::CallFrom {
+                who: Who::from_word("mum"),
+            },
+        });
+        let effects = skip(&mut world, Millis::secs(60));
+        // She has given up after 45 seconds, and the phone is told so.
+        let Effect::Report { body, .. } = &effects[0] else {
+            panic!("{effects:?}");
+        };
+        assert_eq!(body.at, Millis::secs(45));
+        let Some(Effect::Reply { body: Ok(done), .. }) = effects.last() else {
+            panic!("{effects:?}");
+        };
+        let at = Millis::secs(60);
+        let clock = clock.plus(at);
+        let target = at;
+        assert_eq!(*done, WorldDone::Time { at, target, clock });
+        assert!(matches!(
+            skip(&mut world, Millis(u64::MAX))[..],
+            [Effect::Reply {
+                body: Err(WorldProblem::NoSuchTime),
+                ..
+            }]
+        ));
+        if mode == ClockMode::Real {
+            // The laptop's clock goes on from there, and knows nothing of it.
+            let request = Request::WakeAt {
+                at: Some(Millis::secs(70)),
+            };
+            let (link, id) = (PHONE, 2);
+            world.step(Event::Asked { link, id, request });
+            assert_eq!(world.next_due(), Some(Millis::secs(10)));
+            let effects = world.step(Event::Tick {
+                at: Millis::secs(10),
+            });
+            assert_eq!(effects.len(), 1);
+            assert_eq!(world.at(), Millis::secs(70));
+        }
+    }
+}

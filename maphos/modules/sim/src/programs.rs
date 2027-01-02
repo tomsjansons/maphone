@@ -14,6 +14,7 @@ pub fn name(program: Program) -> &'static str {
         Program::World => "world",
         Program::Phone => "phone",
         Program::Screen => "test-screen",
+        Program::Controls => "controls",
     }
 }
 
@@ -23,6 +24,7 @@ pub fn sockets(program: Program) -> &'static [&'static str] {
         Program::World => &["device", "world"],
         Program::Phone => &["phone"],
         Program::Screen => &["screen"],
+        Program::Controls => &["controls"],
     }
 }
 

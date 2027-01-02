@@ -108,7 +108,7 @@ impl Drop for Phone {
 #[test]
 fn it_starts_answers_and_leaves_nothing_behind() {
     let phone = Phone::start();
-    assert_eq!(phone.processes().len(), 3);
+    assert_eq!(phone.processes().len(), 4);
     assert_eq!(
         phone.does("call from mum"),
         "call from mum -> call 1 from Mum: ringing here\n"
@@ -165,7 +165,6 @@ fn wrong_words_do_nothing() {
     assert_eq!(code, 2);
     assert!(said.contains("\"sotp\" is no command"), "{said}");
     assert!(said.contains("possible: start, stop"), "{said}");
-    assert!(phone.fails("start").contains("there is no window yet"));
     assert!(phone.does("help").contains("call from WHO"));
     assert_eq!(phone.processes(), [""; 0]);
 }
@@ -190,6 +189,20 @@ fn a_program_that_died_is_named() {
     phone.crash("world");
     let said = phone.does("stop");
     assert!(said.contains("world has ended by itself."), "{said}");
+    assert_eq!(phone.processes(), [""; 0]);
+}
+
+/// Nobody has a display here, or it isn't told.
+#[test]
+fn no_windows_without_a_display() {
+    let phone = Phone::nothing();
+    let mut start = sim(&phone.0);
+    start.arg("start");
+    for name in ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"] {
+        start.env_remove(name);
+    }
+    let (_, said) = run(&mut start).unwrap_err();
+    assert!(said.contains("no display to show a window on"), "{said}");
     assert_eq!(phone.processes(), [""; 0]);
 }
 
@@ -218,7 +231,9 @@ fn killed_on_purpose_and_back() {
     phone.does("kill world");
     let said = phone.fails("battery 3");
     assert!(
-        said.contains("world was killed before. Start it again with maphos/sim restart world"),
+        said.contains(
+            "world was killed or closed before. Start it again with maphos/sim restart world"
+        ),
         "{said}"
     );
     phone.does("restart phone");
@@ -302,7 +317,9 @@ fn a_scenario_that_fails_keeps_what_is_needed() {
     // A screen that isn't there leaves the rest.
     let (_, said) = play(&folder.0, "kill screen\nexpect \"Contacts\"").unwrap_err();
     assert!(
-        said.contains("screen was killed before. Start it again with the line: restart screen"),
+        said.contains(
+            "screen was killed or closed before. Start it again with the line: restart screen"
+        ),
         "{said}"
     );
     assert!(said.contains("one: log.txt\n"), "{said}");
@@ -431,6 +448,66 @@ fn recording_with_the_real_clock() {
     assert!(!after.contains("kill"), "{recorded}");
 }
 
+/// As with two windows, but by command. What is clicked in the controls is written down as what it did.
+#[test]
+fn clicks_on_both_screens_give_the_same_again() {
+    let phone = Phone::nothing();
+    phone.does("start --headless --clock real --utc-offset 180");
+    let file = phone.0.join("mine.scenario");
+    let name = file.to_str().unwrap();
+    let recorder = sim(&phone.0)
+        .args(["record", name])
+        .stdout(Stdio::piped())
+        .spawn();
+    let mut recorder = recorder.unwrap();
+    let mut said = BufReader::new(recorder.stdout.take().unwrap()).lines();
+    assert!(said.next().unwrap().unwrap().starts_with("recording into "));
+    for line in [
+        // It goes on by itself, and would be another one a moment later.
+        "controls tap \"Device time\"",
+        "controls tap \"Anna calls\"",
+        "tap \"Answer\"",
+        "controls tap \"+1 min\"",
+        "controls tap \"Battery -10\"",
+        "tap \"Hang up\"",
+        "expect \"Call ended\"",
+        "tap \"Close\"",
+        "controls tap \"Text\"",
+        "controls type \"Kad būsi mājās?\"",
+        "controls tap \"Dad texts\"",
+        "controls tap \"Fault call-start\"",
+        "controls tap \"Anna calls\"",
+    ] {
+        phone.does(line);
+    }
+    phone.does("record --stop");
+    assert!(recorder.wait().unwrap().success());
+    let recorded = fs::read_to_string(&file).unwrap();
+    assert!(!recorded.contains("controls"), "{recorded}");
+    assert!(recorded.contains("\ncall from Anna\n"), "{recorded}");
+    assert!(recorded.contains(" +03:00\n"), "{recorded}");
+    // A minute was skipped, and the clock of the recorder with it.
+    let minutes = recorded.matches("time +1m").count();
+    assert_eq!(minutes, 1, "{recorded}");
+
+    let again = Phone::start();
+    for line in recorded.lines().filter(|line| !line.starts_with('#')) {
+        assert!(again.tell(&[line]).is_ok(), "{line}");
+    }
+    assert_eq!(
+        again.does("tree --style"),
+        phone.does("tree --style"),
+        "{recorded}"
+    );
+    // All but the first line, which has the time.
+    let situation = |phone: &Phone| {
+        let said = phone.does("situation");
+        let (_, rest) = said.split_once("battery: ").unwrap();
+        rest.to_owned()
+    };
+    assert_eq!(situation(&again), situation(&phone), "{recorded}");
+}
+
 /// The scenarios of maphOS. They are kept as tests, and as examples of how to write one.
 #[test]
 fn the_scenarios_pass() {
@@ -440,7 +517,7 @@ fn the_scenarios_pass() {
         .map(|file| file.unwrap().path());
     let mut files: Vec<PathBuf> = files.collect();
     files.sort();
-    assert!(files.len() >= 9);
+    assert!(files.len() >= 12);
     for file in &files {
         let text = fs::read_to_string(file).unwrap();
         assert!(

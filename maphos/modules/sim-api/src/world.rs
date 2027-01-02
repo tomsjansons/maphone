@@ -56,6 +56,12 @@ pub enum WorldCommand {
         /// Which moment. Not one that has passed.
         at: Millis,
     },
+    /// Lets time pass at once, with both clocks. Everything that is due until then happens, each at its own moment, but the phone hears of
+    /// all of it only afterwards, as if it had slept. For whoever can't know when all is quiet, such as the controls.
+    TimeSkip {
+        /// How much.
+        by: Millis,
+    },
     /// Sets the time of day. No time passes by that. Works in both modes.
     SetClock(SetClock),
     /// Takes a device away, or gives it back. With `calls` off it is as if the phone had no modem.

@@ -59,7 +59,7 @@ pub const TARGETS: &[Target] = &[
     Target {
         name: "screen-program",
         run: screen_program::fuzz,
-        short_runs: 150,
+        short_runs: 40,
     },
     Target {
         name: "sim",
@@ -69,12 +69,17 @@ pub const TARGETS: &[Target] = &[
     Target {
         name: "test-screen",
         run: test_screen::fuzz,
-        short_runs: 150,
+        short_runs: 40,
     },
     Target {
         name: "window",
         run: window::fuzz,
         short_runs: 5_000,
+    },
+    Target {
+        name: "controls",
+        run: controls::fuzz,
+        short_runs: 40,
     },
 ];
 

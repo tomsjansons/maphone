@@ -28,12 +28,13 @@ fn wrong_words_say_what_is_possible() {
         ("start --size big", "a size is a30, modern or for example"),
         (
             "start --clock",
-            "--clock needs a value\n  possible: start --headless",
+            "--clock needs a value\n  possible: start [--headless]",
         ),
         (
             "start --clock fast",
             "the clock is manual or real, not fast",
         ),
+        ("start --utc-offset 900", "at most 14 hours"),
         ("start --theme blue", "the theme is light or dark, not blue"),
         ("start --headles", "--headles is not an option"),
         ("stop now", "now is too much"),
@@ -45,7 +46,7 @@ fn wrong_words_say_what_is_possible() {
         ),
         (
             "kill everything",
-            "everything is no program\n  possible: world, phone, screen",
+            "everything is no program\n  possible: world, phone, screen, controls",
         ),
     ] {
         let said = wrong(line);
@@ -85,6 +86,19 @@ fn options_become_words_of_the_programs() {
         Options::default().words(Program::World),
         words("--clock real")
     );
+    assert_eq!(options.words(Program::Controls), words("--theme dark"));
+    let Ok(Request::Start(options)) = read(&words("start --size modern --utc-offset -210")) else {
+        panic!();
+    };
+    let both = [Program::Screen, Program::Controls].map(|program| options.words(program));
+    assert_eq!(both, [words("--size modern --window"), words("--window")]);
+    let real = words("--clock real --utc-offset -210");
+    assert_eq!(options.words(Program::World), real);
+    // The made-up clock begins at the same time everywhere.
+    let Ok(Request::Start(options)) = read(&words("start --headless --utc-offset 60")) else {
+        panic!();
+    };
+    assert_eq!(options.words(Program::World), words("--clock manual"));
 }
 
 #[test]

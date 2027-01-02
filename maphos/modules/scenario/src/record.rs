@@ -95,7 +95,7 @@ impl Recorder {
         self.at = self.at.max(*at);
         if let WorldDone::Time { at, target, .. } = done {
             self.at = self.at.max(*at);
-            // Several moves with the same target are one wait. If something else comes in between, the wait is cut there.
+            // It may be by the laptop's clock, or a part that somebody has skipped. Several moves with the same target are one wait. If something else comes in between, the wait is cut there.
             if at == target {
                 self.write_time(&mut lines);
             }

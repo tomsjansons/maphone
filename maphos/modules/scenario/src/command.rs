@@ -13,8 +13,8 @@ use sim_api::{Coverage, FaultKind, FaultOn, Key, OtherSide, Target, Who, WorldCo
 pub enum Command {
     /// Something happens in the made-up world.
     ///
-    /// Two of these have no words, and no text gives them: [`WorldCommand::TimeTo`] and [`WorldCommand::Watch`]. They belong to
-    /// those who play and record. Their text is a comment.
+    /// Three of these have no words, and no text gives them: [`WorldCommand::TimeTo`], [`WorldCommand::TimeSkip`] and
+    /// [`WorldCommand::Watch`]. They belong to those who play and record, and to the controls. Their text is a comment.
     World(WorldCommand),
     /// Something with a screen.
     Screen(Window, Act),
@@ -42,11 +42,13 @@ pub enum Program {
     Phone,
     /// What draws the phone's screen.
     Screen,
+    /// The controls of the world.
+    Controls,
 }
 
 impl Program {
     /// All there are.
-    pub const ALL: [Self; 3] = [Self::World, Self::Phone, Self::Screen];
+    pub const ALL: [Self; 4] = [Self::World, Self::Phone, Self::Screen, Self::Controls];
 
     /// Its word in a command.
     pub fn word(self) -> &'static str {
@@ -137,10 +139,11 @@ pub(crate) const REQUESTS: [(&str, RequestKind); 14] = [
     ("wake-at", RequestKind::WakeAt),
 ];
 
-pub(crate) const PROGRAMS: [(&str, Program); 3] = [
+pub(crate) const PROGRAMS: [(&str, Program); 4] = [
     ("world", Program::World),
     ("phone", Program::Phone),
     ("screen", Program::Screen),
+    ("controls", Program::Controls),
 ];
 
 /// How keys are called. In one word each, as a command has no quotes for them.
@@ -170,6 +173,11 @@ pub(crate) const KINDS: [(&str, NetworkKind); 4] = [
 pub(crate) fn word_for<T: PartialEq>(table: &[(&'static str, T)], value: &T) -> &'static str {
     let found = table.iter().find(|(_, one)| one == value);
     found.map_or("", |(word, _)| word)
+}
+
+/// What a kind of request is called in `fault`.
+pub fn request_word(kind: RequestKind) -> &'static str {
+    word_for(&REQUESTS, &kind)
 }
 
 pub(crate) fn on_off(on: bool) -> &'static str {
@@ -238,7 +246,7 @@ fn world(f: &mut fmt::Formatter<'_>, command: &WorldCommand) -> fmt::Result {
         WorldCommand::Fault(fault) => {
             let on = match &fault.on {
                 FaultOn::Device(device) => device.name(),
-                FaultOn::Request(kind) => word_for(&REQUESTS, kind),
+                FaultOn::Request(kind) => request_word(*kind),
             };
             write!(f, "fault {on} {}", word_for(&FAULTS, &fault.kind))?;
             fault
@@ -248,6 +256,7 @@ fn world(f: &mut fmt::Formatter<'_>, command: &WorldCommand) -> fmt::Result {
         WorldCommand::NoFaults => f.write_str("no faults"),
         WorldCommand::Situation => f.write_str("situation"),
         WorldCommand::TimeTo { at } => write!(f, "# time to {} after the start", Span(*at)),
+        WorldCommand::TimeSkip { by } => write!(f, "# time skips {}", Span(*by)),
         WorldCommand::Watch => f.write_str("# watch"),
     }
 }

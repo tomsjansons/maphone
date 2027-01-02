@@ -1,8 +1,9 @@
 //! The sockets, the pictures in files, and the log. It decides nothing.
 //!
-//! [`main`] is a whole program without a window. A window has a loop of its own, and uses [`Running`]: it is woken through
-//! [`Running::on_event`], calls [`Running::next`] with no time until that is `false`, hands in the mouse with
+//! [`main`] is a whole program, with or without a window. The window is in `window.rs`, has a loop of its own, and uses [`Running`]: it is
+//! woken through [`Running::on_event`], calls [`Running::next`] with no time until that is `false`, hands in the mouse with
 //! [`Running::input`], and draws when [`Program::revision`] has grown.
+use crate::window;
 use crate::{App, Event, Options, Outcome, Program, Reply, RequestOf};
 use serde::Serialize;
 use sim_api::{ScreenCommand, ScreenDone, ScreenProblem, ScreenProtocol, ScreenReport};
@@ -25,9 +26,30 @@ pub struct Names {
     pub other: &'static str,
     /// The socket it listens on for `sim`, such as `screen`.
     pub own: &'static str,
+    /// Its window, if it has one.
+    pub look: Look,
 }
 
-/// Reads the command line, and runs without a window until it is killed.
+/// How a program looks in a window.
+#[derive(Clone, Copy, Debug)]
+pub enum Look {
+    /// Like a device: the screen has its size, and the window is made around it.
+    Device {
+        /// What the desktop calls it.
+        title: &'static str,
+    },
+    /// Like any program of a desktop: the screen is as large as the window.
+    Filled {
+        /// What the desktop calls it.
+        title: &'static str,
+        /// At the beginning, for a display with 100 %.
+        width: u32,
+        /// The same.
+        height: u32,
+    },
+}
+
+/// Reads the command line, and runs until it is killed. With a window, also until that is closed: then it is a success.
 pub fn main<A: App>(names: Names, app: A) -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let options = match Options::read(&words) {
@@ -37,11 +59,16 @@ pub fn main<A: App>(names: Names, app: A) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match Running::start(names, &options, app) {
-        Ok(mut running) => {
-            while running.next(None) {}
-            ExitCode::SUCCESS
+    let result = Running::start(names, &options, app).map_err(|why| why.to_string());
+    let result = result.and_then(|mut running| {
+        if options.window {
+            return window::show(running, &options.screen).map_err(|why| why.to_string());
         }
+        while running.next(None) {}
+        Ok(())
+    });
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("{}: {why}", names.program);
             ExitCode::FAILURE
@@ -57,7 +84,7 @@ enum Any<P: Protocol> {
 
 /// A program with its connections.
 pub struct Running<A: App> {
-    names: Names,
+    pub(crate) names: Names,
     program: Program<A>,
     hub: Hub<Any<A::Protocol>>,
     other: Port<A::Protocol>,

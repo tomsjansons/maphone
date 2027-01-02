@@ -10,19 +10,25 @@ pub struct Options {
     pub instance: String,
     /// Size, scale and colours.
     pub screen: Screen,
+    /// Whether to show it in a window.
+    pub window: bool,
 }
 
 impl Options {
     /// The words that are understood.
-    pub const USAGE: &str =
-        "--instance FOLDER [--size a30|modern|WIDTHxHEIGHT[@PERCENT]] [--theme light|dark]";
+    pub const USAGE: &str = "--instance FOLDER [--size a30|modern|WIDTHxHEIGHT[@PERCENT]] [--theme light|dark] [--window]";
 
     /// Reads the words behind the name of the program. The error says what is wrong with them.
     pub fn read(words: &[String]) -> Result<Self, String> {
         let mut instance = None;
         let (mut size, mut theme) = (Screen::A30, Theme::LIGHT);
+        let mut window = false;
         let mut words = words.iter();
         while let Some(option) = words.next() {
+            if option == "--window" {
+                window = true;
+                continue;
+            }
             let value = words
                 .next()
                 .ok_or_else(|| format!("{option} needs a value"));
@@ -43,6 +49,7 @@ impl Options {
         Ok(Self {
             instance,
             screen: size.theme(theme),
+            window,
         })
     }
 }

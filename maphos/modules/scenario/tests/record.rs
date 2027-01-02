@@ -93,6 +93,20 @@ fn call(who: &str) -> WorldCommand {
 }
 
 #[test]
+fn skipped_time_is_time_that_passes() {
+    for mode in [ClockMode::Manual, ClockMode::Real] {
+        let mut outside = Outside::with(mode);
+        let (mut recorder, _) = Recorder::new(&outside.watch());
+        let by = Millis::secs(60);
+        outside.tell(WorldCommand::TimeSkip { by }).unwrap();
+        outside.tell(call("mum")).unwrap();
+        let told = std::mem::take(&mut outside.told);
+        let lines: Vec<_> = told.iter().flat_map(|one| recorder.world(one)).collect();
+        assert_eq!(lines, ["time +1m", "call from mum"]);
+    }
+}
+
+#[test]
 fn with_the_real_clock_time_becomes_lines() {
     let mut outside = Outside::with(ClockMode::Real);
     outside.event(Event::Tick { at: Millis(700) });

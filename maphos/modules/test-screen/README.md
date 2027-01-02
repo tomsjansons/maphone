@@ -4,7 +4,7 @@ A plain screen for the phone service, so that calls and texts can be seen and te
 [01](../../../roadmap/01-interface.md). What stays is around it: [screen-program](../screen-program/README.md) and [ui](../ui/README.md).
 
 ```sh
-test-screen --instance FOLDER [--size a30|modern|540x1132@150] [--theme light|dark]
+test-screen --instance FOLDER [--size a30|modern|540x1132@150] [--theme light|dark] [--window]
 ```
 
 ## Handles

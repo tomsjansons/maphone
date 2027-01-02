@@ -44,8 +44,8 @@ Empty lines do nothing.
 | `press KEY` | `press power` | `power`, `enter`, `backspace`, `tab`, `back-tab` or `escape`. Power turns the phone on and off |
 | `expect WHAT` | `expect "Answer" height >= 48` | Fails if it isn't so now |
 | `wait WHAT [within LENGTH]` | `wait "Call ended" within 30s` | Lets time pass until it is so, for 1 minute at most if not said |
-| `kill world`, `phone` or `screen` | `kill phone` | Ends a program at once. The others have noticed it afterwards |
-| `restart world`, `phone` or `screen` | `restart phone` | Starts it again, and kills it first if it still runs. The world begins anew |
+| `kill world`, `phone`, `screen` or `controls` | `kill phone` | Ends a program at once. The others have noticed it afterwards |
+| `restart world`, `phone`, `screen` or `controls` | `restart phone` | Starts it again, and kills it first if it still runs. The world begins anew |
 | `log` | `log` | |
 | `controls ...` | `controls tap "Anna calls"` | `tree`, `screenshot`, `tap`, `type`, `press`, `expect`, `wait` in the window with the controls |
 
@@ -143,6 +143,7 @@ Send `watch` to the world and to the phone's screen. The answer of the world goe
   came before it.
 - **A tap on something without a label** has to be reported with its position. With an empty label nobody knows where it was, so the recorder
   writes only a comment.
+- **Time that was skipped** in the controls becomes `time +`, like any other.
 - **Programs that are killed and started again** become lines too: `gone` and `screen_back` or `world_back`. The world tells of the phone.
 - Letters that come one after the other become one `type`. The time between them is lost.
 

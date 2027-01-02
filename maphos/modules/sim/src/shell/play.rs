@@ -2,7 +2,7 @@
 use super::live::Live;
 use super::{absolute, outside};
 use crate::{Options, unique_names};
-use scenario::read;
+use scenario::{Window, read};
 use sim_api::{ScreenCommand, ScreenDone};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::vec::Vec;
 use std::{env, format, fs, println, thread};
 
-/// Each has three programs, and the laptop has other things to do too.
+/// Each has four programs, and the laptop has other things to do too.
 const AT_ONCE: usize = 4;
 
 /// `kept` is the folder for what has failed, and for pictures.
@@ -107,14 +107,16 @@ fn keep(live: &mut Live, kept: &Path) -> String {
         }
     };
     write("log.txt", live.log());
-    if let Ok(Ok(ScreenDone::Tree(tree))) = live.screen(ScreenCommand::Tree { style: true }) {
+    if let Ok(Ok(ScreenDone::Tree(tree))) =
+        live.screen(Window::Phone, ScreenCommand::Tree { style: true })
+    {
         write("tree.txt", format!("{tree}\n"));
         if let Ok(json) = serde_json::to_string_pretty(&tree) {
             write("tree.json", json);
         }
     }
     let file = PathBuf::from("screen.png").display().to_string();
-    if let Ok(Ok(_)) = live.screen(ScreenCommand::Screenshot { file }) {
+    if let Ok(Ok(_)) = live.screen(Window::Phone, ScreenCommand::Screenshot { file }) {
         names.push("screen.png");
     }
     format!("kept in {}: {}", outside(kept), names.join(", "))

@@ -7,6 +7,7 @@ use sim_api::{
     ScreenCommand, ScreenDone, ScreenProblem, ScreenProtocol, Screenshot, WorldProtocol,
 };
 use std::collections::BTreeMap;
+use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::string::{String, ToString};
 use std::time::{Duration, Instant};
@@ -21,6 +22,9 @@ const LIMIT: Duration = Duration::from_secs(5);
 const START: Duration = Duration::from_secs(20);
 /// Whoever records is one more program that must have handled everything, or it could write things down in the wrong order.
 pub const RECORD: &str = "record";
+
+/// Where the container of this phone waits for its end.
+const END: &str = "/tmp/end";
 
 pub struct Live {
     pub instance: Instance,
@@ -86,9 +90,6 @@ impl Live {
     }
 
     pub fn start(&mut self, options: &Options) -> Result<(), String> {
-        if !options.headless {
-            return windows();
-        }
         if self
             .list
             .programs()
@@ -133,11 +134,25 @@ impl Live {
         Ok(())
     }
 
-    /// Ends everything that belongs to this instance.
+    /// Somebody has closed the window of this program, which is the one that runs this. Without its screen the phone is of no use, so
+    /// everything ends. Without the controls it goes on, as if they had been killed by command.
+    pub fn closed(&mut self, program: Program) -> Result<(), String> {
+        println!("the window was closed");
+        if program == Program::Screen {
+            self.end()?;
+            return end_container();
+        }
+        self.list.set(program, None);
+        process::write_list(&self.instance, Some(&self.list))
+    }
+
+    /// Ends everything that belongs to this instance, but not whoever does this.
     pub fn end(&mut self) -> Result<(), String> {
         super::record::end(&self.instance)?;
         let all = self.list.programs().into_iter();
-        process::kill(all.map(|(_, process)| process).collect::<Vec<_>>())?;
+        let all = all.map(|(_, process)| process);
+        let others = all.filter(|process| process.pid != std::process::id());
+        process::kill(others.collect::<Vec<_>>())?;
         self.list = List::default();
         self.forget();
         process::write_list(&self.instance, None)
@@ -302,7 +317,7 @@ impl Live {
         if !self.list.running.contains_key(name(program)) {
             let again = self.how(&format!("restart {word}"));
             return Err(format!(
-                "{word} was killed before. Start it again with {again}"
+                "{word} was killed or closed before. Start it again with {again}"
             ));
         }
         let asked = match self.callers.remove(&program) {
@@ -323,18 +338,22 @@ impl Live {
     /// The tree or the picture go to whoever asked, and files have names there too.
     pub fn screen(
         &mut self,
+        window: Window,
         command: ScreenCommand,
     ) -> Result<Result<ScreenDone, ScreenProblem>, String> {
+        let program = match window {
+            Window::Phone => Program::Screen,
+            Window::Controls => Program::Controls,
+        };
         let ScreenCommand::Screenshot { file } = command else {
-            return self.ask::<ScreenProtocol>(Program::Screen, command);
+            return self.ask::<ScreenProtocol>(program, command);
         };
         let path = self.pictures.join(file);
         if path.starts_with(&self.pictures) {
             let _ = fs::create_dir_all(&self.pictures);
         }
         let file = path.display().to_string();
-        let done =
-            self.ask::<ScreenProtocol>(Program::Screen, ScreenCommand::Screenshot { file })?;
+        let done = self.ask::<ScreenProtocol>(program, ScreenCommand::Screenshot { file })?;
         match done {
             Ok(ScreenDone::Screenshot(done)) => Ok(Ok(ScreenDone::Screenshot(Screenshot {
                 file: outside(&path),
@@ -382,10 +401,7 @@ impl Live {
                 Next::World(command) => self
                     .ask::<WorldProtocol>(Program::World, command)
                     .map(Event::World),
-                Next::Screen(Window::Phone, command) => self.screen(command).map(Event::Screen),
-                Next::Screen(Window::Controls, _) => Err(
-                    "there is no window with the controls yet. Say it to the world instead, such as: call from mum".into(),
-                ),
+                Next::Screen(window, command) => self.screen(window, command).map(Event::Screen),
                 Next::Log => {
                     say(self.log().trim_end().into());
                     Ok(Event::Logged)
@@ -420,8 +436,11 @@ fn counts(path: &Path, caller: &mut Option<Caller>) -> Option<Counts> {
     counts
 }
 
-/// The place for the windows: the phone's, and the one with the controls. They are started like the other programs, and instead of
-/// `test-screen` without a window.
-fn windows() -> Result<(), String> {
-    Err("there is no window yet. Start it without one: maphos/sim start --headless".into())
+/// In its container, `maphos/sim` waits for a line from here, and then the container ends. Elsewhere there is nothing to end.
+fn end_container() -> Result<(), String> {
+    let waits = fs::metadata(END).is_ok_and(|end| end.file_type().is_fifo());
+    if !waits {
+        return Ok(());
+    }
+    fs::write(END, "\n").map_err(|why| unwritable(Path::new(END), &why.to_string()))
 }

@@ -20,6 +20,8 @@ Messages that control the simulator. `sim` and the controls send the same ones, 
 ## Good to know
 - **Letting time pass takes several commands.** `time_by` goes to the next thing that is due, and the reply has `at` and `target`. As long as
   they differ: wait for quiet, then send `time_to` with the `target`.
+- **`time_skip` does it in one command**, for the controls, which can't know when it is quiet. The phone hears of everything only at the end.
+  It works with both clocks.
 - `time_*` moves the time since the start. `set_clock` changes what the clock shows, and no time passes.
 - **Recording:** `WorldReport::Did` has the command itself, and `ScreenReport` can be turned into a `ScreenCommand`. Sent again in the
   same order, they do the same. The world tells only commands that were carried out, and none that only ask. With `time_*`,

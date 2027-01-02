@@ -472,7 +472,9 @@ fn fits_to(command: &Command, done: &Done) -> bool {
                 matches!(done, WorldDone::Battery(_))
             }
             WorldCommand::Network(_) => matches!(done, WorldDone::Network(_)),
-            WorldCommand::TimeBy { .. } | WorldCommand::TimeTo { .. } => {
+            WorldCommand::TimeBy { .. }
+            | WorldCommand::TimeTo { .. }
+            | WorldCommand::TimeSkip { .. } => {
                 matches!(done, WorldDone::Time { .. })
             }
             WorldCommand::SetClock(_) => matches!(done, WorldDone::Clock(_)),

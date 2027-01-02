@@ -87,6 +87,15 @@ impl<A: App> Program<A> {
         self.ui
     }
 
+    /// The window has another size now, and the app fills it.
+    pub fn resize(&mut self, width: u32, height: u32, scale: u32) {
+        let sides = |n: u32| n.clamp(1, Screen::LARGEST);
+        self.screen.width = sides(width);
+        self.screen.height = sides(height);
+        self.screen.scale = scale.clamp(25, 1000);
+        self.show();
+    }
+
     /// Something happened elsewhere.
     pub fn step(&mut self, event: EventOf<A>) -> Vec<RequestOf<A>> {
         let requests = self.app.step(event);

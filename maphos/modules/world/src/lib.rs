@@ -141,6 +141,8 @@ pub struct World {
     mode: ClockMode,
     started: u64,
     at: Millis,
+    /// How much further that is than the laptop's clock, as somebody was in a hurry.
+    skipped: Millis,
     /// The time of day when `at` was `set_at`.
     clock: WallTime,
     set_at: Millis,
@@ -164,6 +166,7 @@ impl World {
             mode: start.mode,
             started: start.started,
             at: Millis(0),
+            skipped: Millis(0),
             clock: start.clock,
             set_at: Millis(0),
             battery: Battery {
@@ -186,8 +189,12 @@ impl World {
         self.at
     }
 
-    /// When the next thing happens by itself. With [`ClockMode::Real`] the shell sends a [`Event::Tick`] then.
+    /// When the next thing happens by itself, by the same clock as [`Event::Tick`]. With [`ClockMode::Real`] the shell sends one then.
     pub fn next_due(&self) -> Option<Millis> {
+        self.due().map(|due| due.since(self.skipped))
+    }
+
+    fn due(&self) -> Option<Millis> {
         let wakes = self.phones.values().flatten().copied();
         wakes
             .chain(self.calls.next_due())
@@ -276,14 +283,18 @@ impl World {
         }
     }
 
-    /// The laptop's time: everything due until then happens, each at its own moment.
+    /// The laptop's time.
     fn tick(&mut self, at: Millis) {
         if self.mode == ClockMode::Manual {
             self.ignore("the time is moved by hand");
             return;
         }
-        let at = at.min(commands::END);
-        while let Some(due) = self.next_due().filter(|due| *due <= at) {
+        self.pass(at.plus(self.skipped).min(commands::END));
+    }
+
+    /// Everything due until then happens, each at its own moment.
+    fn pass(&mut self, at: Millis) {
+        while let Some(due) = self.due().filter(|due| *due <= at) {
             self.at = self.at.max(due);
             self.run_due();
         }
@@ -293,7 +304,7 @@ impl World {
     /// Goes to the next thing that is due, at most to `target`.
     fn go_on(&mut self, target: Millis) {
         self.at = self
-            .next_due()
+            .due()
             .map_or(target, |due| due.min(target))
             .max(self.at);
         self.run_due();

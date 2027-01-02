@@ -18,6 +18,8 @@ mod options;
 mod program;
 #[cfg(feature = "std")]
 pub mod shell;
+#[cfg(feature = "std")]
+mod window;
 
 #[cfg(feature = "fuzz")]
 pub use fuzzing::fuzz;

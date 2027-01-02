@@ -12,7 +12,8 @@ impl App for TestScreen {
 }
 
 fn main() -> ExitCode {
-    let names = Names { program: "test-screen", other: "phone", own: "screen" };
+    let look = Look::Device { title: "maphOS phone" };
+    let names = Names { program: "test-screen", other: "phone", own: "screen", look };
     screen_program::shell::main(names, TestScreen::default())
 }
 ```
@@ -23,23 +24,19 @@ fn main() -> ExitCode {
 - All commands for a screen: tree, rules, screenshot, tap, type, press, watch.
 - The command line: `--instance FOLDER`, `--size a30`, `modern` or `540x1132@150`, `--theme light` or `dark`. Without a scale the screen counts
   as 360 wide at 100 %, like most phones.
+- **`--window`:** the same program with a window around it, in `src/window.rs`. `Look::Device` keeps the size of its screen whatever the window
+  does, as a phone. `Look::Filled` is laid out anew for each size of the window, as the controls.
 - **Shell**, behind the feature `std`: both sockets, the files of pictures, `log/<program>.jsonl`.
 
 ## Does not handle
 - What is on the screen, and what it means: the app.
 - Layout, drawing, finding: [ui](../ui/README.md).
-- A window: `window`. It is one more source of input, and one more that wants pictures. See below.
-
-## Adding a window
-`shell::Running` is everything but the loop. A window has a loop of its own:
-
-1. `Running::start(names, &options, app)`, then `on_event` with what wakes the loop.
-2. Woken, or at the start: `while running.next(Some(Duration::ZERO)) {}`. Until `next` has said `false`, the last message doesn't count as
-   handled, and nothing gets quiet.
-3. Mouse, wheel, text and keys: `running.input(…)`. The power button: `running.command(ScreenCommand::Press(Key::Power))`.
-4. After that, if `running.program().revision()` has grown: `running.program().picture()`. A picture is never drawn otherwise.
+- Showing pixels, and what mouse and keys of the desktop mean: [window](../window/README.md).
+- What a closed window means for the others. The program ends with 0, and `sim` decides.
 
 ## Good to know
+- **A picture is drawn only if `Program::revision` has grown**, so a window in which nothing happens costs nothing.
+- F12 is `press power` for an app that has such a button.
 - **The app hears each answer together with its request**, so it needs no numbers. What isn't answered when the connection is lost never will
   be: `Event::Lost`.
 - **`Connected` is the moment to ask for something**, such as `watch` of the world. The phone shows itself without.

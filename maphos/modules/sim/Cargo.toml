@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 default = ["std"]
 # The program. Without it only the core is built
-std = ["dep:phone", "dep:test-screen", "phone/std", "screen-program/std", "test-screen/std", "wire/std", "world/std"]
+std = ["dep:controls", "controls/std", "dep:phone", "dep:test-screen", "phone/std", "screen-program/std", "test-screen/std", "wire/std", "world/std"]
 # The fuzz target, `fuzz(data)`
 fuzz = []
 
@@ -31,6 +31,7 @@ wire.workspace = true
 # Its people are the contacts of the phone
 world.workspace = true
 # The other programs. They are in this one, see README.md
+controls = { workspace = true, optional = true }
 phone = { workspace = true, optional = true }
 test-screen = { workspace = true, optional = true }
 
