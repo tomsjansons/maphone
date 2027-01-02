@@ -209,3 +209,26 @@ fn what_the_world_reports_can_be_read_back() {
     assert_eq!(serde_json::to_string(&report).unwrap(), json);
     assert_eq!(serde_json::from_str::<WorldReport>(json).unwrap(), report);
 }
+
+#[test]
+fn broken_rules_say_who_and_why() {
+    let broken = BrokenRule {
+        rule: "finger".into(),
+        who: "Answer".into(),
+        what: "is too small for a finger: 30x30, needs 72x72".into(),
+    };
+    let done = ScreenDone::Rules(vec![broken.clone(), broken]);
+    let json = serde_json::to_string(&done).unwrap();
+    assert!(
+        json.starts_with(r#"{"rules":[{"rule":"finger","who":"Answer","what":"is "#),
+        "{json}"
+    );
+    assert_eq!(serde_json::from_str::<ScreenDone>(&json).unwrap(), done);
+    let line = "finger: \"Answer\" is too small for a finger: 30x30, needs 72x72";
+    assert_eq!(done.to_string(), format!("{line}\n{line}"));
+    assert_eq!(ScreenDone::Rules(vec![]).to_string(), "no rule is broken");
+    assert_eq!(
+        serde_json::to_string(&ScreenCommand::Rules).unwrap(),
+        r#""rules""#
+    );
+}
