@@ -1,4 +1,4 @@
-//! Layout, finding, tapping, typing, comparing and the rules.
+//! Layout, finding, tapping, typing and the rules.
 mod common;
 use common::*;
 use sim_api::{Node, Role, ScreenProblem, Target};
@@ -340,36 +340,6 @@ fn what_is_described() {
 }
 
 #[test]
-fn comparing() {
-    let mut ui = Ui::new();
-    let frame = ui.show(&Screen::A30, call());
-    let (tree, answer) = (frame.tree(true), node(&frame, "Answer"));
-    let color = |tone| compare(&tree, &answer, &Expect::Color(Part::Whole, tone));
-    assert_eq!(color(Tone::Accept), Ok(()));
-    assert_eq!(
-        color(Tone::Danger).unwrap_err(),
-        "\"Answer\" has the colour accept (#1a7f37), not danger"
-    );
-    assert_eq!(compare(&tree, &answer, &Expect::Enabled(true)), Ok(()));
-    assert_eq!(
-        compare(&tree, &answer, &Expect::Enabled(false)).unwrap_err(),
-        "\"Answer\" is enabled"
-    );
-    let height = |comparison, n| {
-        let expect = Expect::Length(Length::Height, comparison, n);
-        compare(&tree, &answer, &expect)
-    };
-    assert_eq!(height(Comparison::AtLeast, 48), Ok(()));
-    assert_eq!(
-        height(Comparison::AtLeast, 49).unwrap_err(),
-        "\"Answer\" has the height 48 (72 pixels), not at least 49"
-    );
-    let plain = frame.tree(false);
-    let node = plain.labelled("Answer")[0];
-    assert!(compare(&plain, node, &Expect::Color(Part::Text, Tone::Accept)).is_err());
-}
-
-#[test]
 fn names_of_colours() {
     for tone in Tone::ALL {
         assert_eq!(Tone::from_name(tone.name()), Some(tone));
@@ -546,6 +516,15 @@ fn huge_text_is_drawn() {
     ui.draw(&frame);
 }
 
+/// Whether a scenario that expects this would go on.
+fn is_so(tree: &sim_api::Tree, what: &str) -> bool {
+    use scenario::{Act, Command};
+    match Command::from_line(&format!("expect {what}")) {
+        Ok(Some(Command::Screen(_, Act::Expect(what)))) => what.judge(tree).is_ok(),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn lengths_mean_the_same_on_every_screen() {
     let mut ui = Ui::new();
@@ -555,19 +534,12 @@ fn lengths_mean_the_same_on_every_screen() {
             one("x").height(Size::Fixed(21)).width(Size::Fixed(27)),
         ]);
         let frame = ui.show(&screen, root.align(Align::Start));
-        let (tree, x) = (frame.tree(true), node(&frame, "x"));
+        let tree = frame.tree(true);
         assert_eq!(u32::from(tree.scale), scale);
-        for (length, n) in [
-            (Length::Height, 21),
-            (Length::Width, 27),
-            (Length::FontSize, 16),
-        ] {
-            let expect = |comparison, n| compare(&tree, &x, &Expect::Length(length, comparison, n));
-            for comparison in [Comparison::Equal, Comparison::AtLeast, Comparison::AtMost] {
-                assert_eq!(expect(comparison, n), Ok(()), "{scale} %");
-            }
-            assert!(expect(Comparison::AtLeast, n + 4).is_err(), "{scale} %");
-            assert!(expect(Comparison::AtMost, n - 4).is_err(), "{scale} %");
+        for (length, n) in [("height", 21), ("width", 27), ("font_size", 16)] {
+            let is = |sign: &str, n: u32| is_so(&tree, &format!("\"x\" {length} {sign} {n}"));
+            assert!(is("=", n) && is(">=", n) && is("<=", n), "{scale} %");
+            assert!(!is(">=", n + 4) && !is("<=", n - 4), "{scale} %");
         }
     }
 }

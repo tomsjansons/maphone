@@ -22,7 +22,7 @@ mod run;
 mod times;
 mod words;
 
-pub use command::{Act, Aim, Command, DEFAULT_WAIT, Line, Window};
+pub use command::{Act, Command, DEFAULT_WAIT, Line, Window};
 pub use expect::{Check, Comparison, Expect, Length, Mismatch, Paints, Shade, Words};
 pub use find::Named;
 #[cfg(feature = "fuzz")]

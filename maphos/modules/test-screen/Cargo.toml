@@ -32,6 +32,7 @@ sim-api = { workspace = true, optional = true }
 [dev-dependencies]
 # Itself, so that its tests can run the fuzz target
 test-screen = { path = ".", features = ["fuzz"] }
+scenario.workspace = true
 sim-api.workspace = true
 png = "0.18"
 

@@ -1,6 +1,6 @@
 //! Text to commands. Errors are meant for somebody who can't ask back, such as a coding agent.
 use crate::closest::meant;
-use crate::command::{Act, Aim, Command, DEFAULT_WAIT, FAULTS, KINDS, Line, REQUESTS, Window};
+use crate::command::{Act, Command, DEFAULT_WAIT, FAULTS, KEYS, KINDS, Line, REQUESTS, Window};
 use crate::expect::{COMPARISONS, Check, Comparison, Expect, LENGTHS, PAINTS, Shade, WORDS};
 use crate::find::Named;
 use crate::guide::{FIELDS, GUIDE, Usage, WHAT};
@@ -11,7 +11,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use device_api::{Device, MAX_TEXT, Network, Percent};
-use sim_api::{Color, Coverage, Fault, FaultOn, OtherSide, Role, SetClock, Who, WorldCommand};
+use sim_api::{
+    Color, Coverage, Fault, FaultOn, OtherSide, Role, SetClock, Target, Who, WorldCommand,
+};
 
 /// Something that can't be understood.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,7 +264,15 @@ fn command(words: &[Word], shell: bool) -> Result<Command, Problem> {
 }
 
 /// The commands for a screen, and so for both of them.
-const SCREEN: [&str; 6] = ["tree", "screenshot", "tap", "type", "expect", "wait"];
+const SCREEN: [&str; 7] = [
+    "tree",
+    "screenshot",
+    "tap",
+    "type",
+    "press",
+    "expect",
+    "wait",
+];
 
 const ON_OFF: [(&str, bool); 2] = [("on", true), ("off", false)];
 
@@ -484,14 +494,16 @@ fn act(begins: &str, rest: &mut Rest<'_>) -> Result<Act, Wrong> {
                 )
                 .into());
             }
-            Act::Tap(Aim::At(Named {
-                role,
-                label: word.into(),
-            }))
+            let label = word.into();
+            Act::Tap(match role {
+                Some(role) => Target::WithRole { role, label },
+                None => Target::Label(label),
+            })
         }
         "type" => Act::Type {
             text: rest.text("the text")?.into(),
         },
+        "press" => Act::Press(rest.one_of("the key", &KEYS)?),
         "expect" => Act::Expect(expect(rest, false)?),
         _ => {
             let what = expect(rest, true)?;
@@ -505,9 +517,9 @@ fn act(begins: &str, rest: &mut Rest<'_>) -> Result<Act, Wrong> {
     })
 }
 
-fn position(word: &Word) -> Option<Aim> {
+fn position(word: &Word) -> Option<Target> {
     let (x, y) = word.text.split_once(',').filter(|_| !word.quoted)?;
-    Some(Aim::Position {
+    Some(Target::At {
         x: x.parse().ok()?,
         y: y.parse().ok()?,
     })

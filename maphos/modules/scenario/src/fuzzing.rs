@@ -8,9 +8,10 @@ use device_api::{
     WallTime,
 };
 use sim_api::{
-    Border, BrokenRule, Color, Coverage, Fault, FaultKind, FaultOn, Node, NodeId, OtherSide, Paint,
-    Rect, Role, ScreenCommand, ScreenDone, ScreenProblem, ScreenReport, Screenshot, SetClock,
-    Situation, Style, Target, Tree, Who, WorldCommand, WorldDone, WorldProblem, WorldReport,
+    Border, BrokenRule, Color, Coverage, Fault, FaultKind, FaultOn, Key, Node, NodeId, OtherSide,
+    Paint, Rect, Role, ScreenCommand, ScreenDone, ScreenProblem, ScreenReport, Screenshot,
+    SetClock, Situation, Style, Target, Tree, Who, WorldCommand, WorldDone, WorldProblem,
+    WorldReport,
 };
 use wire::chance::Bytes;
 
@@ -239,11 +240,8 @@ fn choose_command(bytes: &mut Bytes<'_>) -> Command {
                     0 => Act::Type {
                         text: some_text(bytes),
                     },
-                    1 => Act::Tap(Aim::Position {
-                        x: some_i32(bytes),
-                        y: some_i32(bytes),
-                    }),
-                    _ => Act::Tap(Aim::At(some_name(bytes))),
+                    1 => Act::Press(some_key(bytes)),
+                    _ => Act::Tap(some_target(bytes)),
                 },
                 16 => Act::Expect(some_expect(bytes)),
                 _ => Act::Wait {
@@ -278,6 +276,24 @@ fn some_name(bytes: &mut Bytes<'_>) -> Named {
             .map(|(_, role)| *role),
         label: some_text(bytes),
     }
+}
+
+fn some_target(bytes: &mut Bytes<'_>) -> Target {
+    if bytes.yes() {
+        return Target::At {
+            x: some_i32(bytes),
+            y: some_i32(bytes),
+        };
+    }
+    let Named { role, label } = some_name(bytes);
+    match role {
+        Some(role) => Target::WithRole { role, label },
+        None => Target::Label(label),
+    }
+}
+
+fn some_key(bytes: &mut Bytes<'_>) -> Key {
+    bytes.pick(&Key::ALL).copied().unwrap_or(Key::Power)
 }
 
 fn some_expect(bytes: &mut Bytes<'_>) -> Expect {
@@ -319,6 +335,7 @@ fn some_check(bytes: &mut Bytes<'_>) -> Check {
             same,
             shade: match bytes.pick(&COLORS) {
                 Some(color) if bytes.yes() => Shade::Exactly(*color),
+                _ if bytes.below(8) == 0 => Shade::Theme("acept".into()),
                 _ => Shade::Theme("accept".into()),
             },
         },
@@ -403,6 +420,7 @@ fn some_tree(bytes: &mut Bytes<'_>, style: bool) -> Tree {
         height: 1132,
         scale: 100,
         on: bytes.below(8) > 0,
+        theme: [("accept".into(), COLORS[1])].into(),
         root,
     }
 }
@@ -501,8 +519,13 @@ fn judge(bytes: &mut Bytes<'_>) {
     assert!(!(is && isnt), "so and not so");
     match how_many {
         0 => assert!(!is && !isnt),
-        // Neither, if it has no such colour or text.
-        1 => assert!(is || isnt || why.is_some_and(|why| why == "it has none")),
+        // Neither, if it has no such colour or text, or if the theme hasn't.
+        1 => assert!(
+            is || isnt
+                || why.is_some_and(|why| {
+                    why == "it has none" || why.starts_with("the theme has no colour acept")
+                })
+        ),
         // They can differ, and then it isn't clear which one is meant.
         _ => {}
     }
@@ -627,7 +650,7 @@ fn reply(
             })),
             ScreenCommand::Tap(target) => Ok(ScreenDone::Tapped {
                 label: bytes.yes().then(|| match target {
-                    Target::Label(label) => label,
+                    Target::Label(label) | Target::WithRole { label, .. } => label,
                     Target::At { .. } => "x".into(),
                 }),
                 x: 0,
@@ -642,6 +665,7 @@ fn reply(
                 into: "x".into(),
                 value: text,
             }),
+            ScreenCommand::Press(key) => Ok(ScreenDone::Pressed { key, on: None }),
             ScreenCommand::Watch => Ok(ScreenDone::Watching),
         }),
         Next::End(_) => Event::Quiet,
@@ -722,7 +746,7 @@ fn record(bytes: &mut Bytes<'_>) {
     let mut expected = 0;
     while !bytes.is_empty() {
         at = at.plus(Millis(bytes.byte().into()));
-        lines.extend(match bytes.below(4) {
+        lines.extend(match bytes.below(5) {
             0 => {
                 let text = some_text(bytes);
                 typed.push_str(&text);
@@ -740,6 +764,10 @@ fn record(bytes: &mut Bytes<'_>) {
                 recorder.screen(&ScreenReport::Tapped(target), Some(at))
             }
             2 => {
+                expected += 1;
+                recorder.screen(&ScreenReport::Pressed(some_key(bytes)), Some(at))
+            }
+            3 => {
                 let came = at;
                 at = at.plus(Millis(bytes.byte().into()));
                 let target = at.plus(Millis(bytes.below(3).into()));
@@ -772,7 +800,8 @@ fn record(bytes: &mut Bytes<'_>) {
         match line.command {
             Command::World(WorldCommand::TimeBy { by }) => time = time.plus(by),
             Command::Screen(_, Act::Type { text }) => again.push_str(&text),
-            Command::Screen(_, Act::Tap(_)) | Command::World(WorldCommand::CallFrom { .. }) => {
+            Command::Screen(_, Act::Tap(_) | Act::Press(_))
+            | Command::World(WorldCommand::CallFrom { .. }) => {
                 others += 1;
             }
             _ => {}

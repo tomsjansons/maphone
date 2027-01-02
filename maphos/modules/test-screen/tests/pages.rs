@@ -4,9 +4,10 @@ mod common;
 use common::*;
 use device_api::*;
 use phone_api::*;
+use scenario::{Act, Command};
 use screen_program::{App, Event};
 use sim_api::{ScreenCommand, ScreenDone};
-use ui::{Comparison, Expect, Length, Part, Role, Screen, Theme, Tone, compare};
+use ui::{Role, Screen, Theme};
 
 const MUM_CALL: CallId = CallId(1);
 
@@ -410,20 +411,20 @@ fn colours_and_sizes() {
         for screen in [Screen::A30, Screen::MODERN] {
             let test = Test::on(screen.theme(theme), two_calls());
             let tree = test.0.frame().tree(true);
-            let is = |label: &str, expect: Expect| {
-                compare(&tree, &test.node(label, Role::Button), &expect).unwrap();
-            };
-            is("Answer", Expect::Color(Part::Whole, Tone::Accept));
-            is("Refuse", Expect::Color(Part::Whole, Tone::Danger));
-            is("Hang up", Expect::Color(Part::Whole, Tone::Danger));
-            is("Hold", Expect::Color(Part::Whole, Tone::Disabled));
-            is(
-                "Answer",
-                Expect::Length(Length::Height, Comparison::AtLeast, 48),
-            );
-            let mum = test.node("Mum", Role::Heading);
-            let large = Expect::Length(Length::FontSize, Comparison::AtLeast, 24);
-            compare(&tree, &mum, &large).unwrap();
+            for what in [
+                "button \"Answer\" color = theme.accept",
+                "button \"Refuse\" color = theme.danger",
+                "button \"Hang up\" color = theme.danger",
+                "button \"Hold\" color = theme.disabled",
+                "button \"Answer\" height >= 48",
+                "heading \"Mum\" font_size >= 24",
+            ] {
+                let command = Command::from_line(&format!("expect {what}")).unwrap();
+                let Some(Command::Screen(_, Act::Expect(what))) = command else {
+                    panic!("{what}");
+                };
+                what.judge(&tree).unwrap_or_else(|why| panic!("{why}"));
+            }
         }
     }
 }

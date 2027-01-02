@@ -22,14 +22,14 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
 - **Tap by label,** if needed with a role: scrolls there first, also out from under something that floats over the list. Or says why not, and changes nothing: nothing
   or several with this label, only text, disabled, covered, off the screen.
 - **Finding** an element to look at, by label and if needed by role.
-- **Description** of the tree in the types of [sim-api](../sim-api/README.md), and **comparing** an element with what is expected.
+- **Description** of the tree in the types of [sim-api](../sim-api/README.md).
 - **Rules** for every screen, see below.
 - **Drawing:** a list of things to draw, pixels, and PNG as bytes.
 
 ## Does not handle
 - Showing the pixels, and the mouse and keys of the laptop: `window`.
 - Sockets, files, and the commands of `sim-api`: the shells of `test-screen` and `controls`.
-- Words such as `height >= 48`: `scenario`. It makes an `Expect` of them and calls `compare`.
+- Comparing an element with what is expected, such as `height >= 48`: [scenario](../scenario/README.md).
 - Not yet: moving the cursor in a field (it is always at the end), fields with several lines, lists that go on rolling, long presses,
   two fingers, animation, pictures, sliders. A switch is a button with a role and a value.
 - Letters that the font doesn't have, such as emoji. They are drawn as a box.
@@ -51,9 +51,7 @@ ui.tap(&mut frame, &Target::Label("Answer".into()));   // for `sim tap "Answer"`
 - **Text is at most 2000 pixels high.** Larger sizes are taken as that.
 - **Opacity** counts for each element on its own, not for a group as one picture.
 - **Pressed** is shown by opacity, so its colour keeps its name.
-- `Part::Whole` is what `expect "Answer" color = theme.accept` means: the fill, or the text if there is none. In a `Style`, `color` is
-  only the text.
-- **Lengths in a described tree are pixels of the screen**, but those that `compare` is given are for 100 %. So 48 means 72 pixels on the A30,
+- **Lengths in a described tree are pixels of the screen**, but those that a scenario names are for 100 %. So 48 means 72 pixels on the A30,
   rounded as in layout.
 
 ## Rules
@@ -118,7 +116,7 @@ All of them can go into a program under GPL-3.0. They want their text to be pass
 ## Tests
 `cargo test -p ui`, about 6 seconds. `maphos/check fuzz ui` fuzzes for long.
 
-- `tests/screen.rs`: layout, tapping, typing, comparing, rules.
+- `tests/screen.rs`: layout, tapping, typing, rules.
 - `tests/pictures.rs`: two stored pictures. When one has changed, the test says where the new one is. To store new ones, run this and
   look at them before the commit:
   `RENEW_PICTURES=1 cargo test -p ui --test pictures`

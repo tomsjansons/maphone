@@ -108,7 +108,9 @@ fn with_the_real_clock_time_becomes_lines() {
         (ScreenReport::Tapped(Target::At { x: 3, y: 4 }), 3500),
         (typed("č"), 4000),
         (typed("au"), 4200),
+        (ScreenReport::Pressed(Key::Backspace), 4300),
         (ScreenReport::Tapped(Target::Label("Send".into())), 5000),
+        (ScreenReport::Pressed(Key::Power), 5000),
     ] {
         lines.extend(recorder.screen(&report, Some(Millis(at))));
     }
@@ -122,8 +124,11 @@ fn with_the_real_clock_time_becomes_lines() {
             "tap 3,4",
             "time +500ms",
             "type \"čau\"",
-            "time +1s",
+            "time +300ms",
+            "press backspace",
+            "time +700ms",
             "tap \"Send\"",
+            "press power",
             "time +1s",
         ]
     );

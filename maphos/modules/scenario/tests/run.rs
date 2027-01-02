@@ -126,13 +126,17 @@ fn failures_say_what_is_there() {
             "but it has #ffffff, which isn't from the theme",
         ),
         ("expect \"Mum\" background = theme.text", "but it has none"),
+        (
+            "expect \"Answer\" color != theme.acept",
+            "but the theme has no colour acept. The closest: theme.accept, ",
+        ),
         ("expect \"Answer\" height >= 73", "but it has 72"),
         ("expect \"Mum\" value = \"x\"", "but it has none"),
         ("expect \"Mum\" font = \"x\"", "but it has \"Inter\""),
         ("expect off", "expected off, but the screen is on"),
         (
             "tap \"Mum\"",
-            "\"Mum\" is there, but it isn't something to tap",
+            "\"Mum\" is there, but isn't something that can be tapped",
         ),
         (
             "tap \"Decline\"",
@@ -201,6 +205,7 @@ fn screen(children: Vec<Node>) -> Tree {
         height: 1132,
         scale: 100,
         on: true,
+        theme: common::theme(),
         root,
     }
 }
@@ -298,56 +303,35 @@ fn the_text_of_a_button_is_the_button() {
     assert_eq!(judge(&tree, "expect heading \"Answer\""), Ok(()));
 }
 
-/// What is asked for after the tree has come.
-fn tap(line: &str, tree: Tree) -> Next {
-    let mut run = Run::new(read(line).unwrap());
-    run.step(Event::Begin);
-    let Next::Screen(Window::Phone, ScreenCommand::Tree { style: true }) =
-        run.step(Event::Quiet).next
-    else {
-        panic!("it has to look first");
-    };
-    run.step(Event::Screen(Ok(ScreenDone::Tree(tree)))).next
-}
-
 #[test]
-fn tapping_by_role() {
-    let tapped = |target| Next::Screen(Window::Phone, ScreenCommand::Tap(target));
-    let fails = |next| match next {
-        Next::End(Err(failed)) => Failed::to_string(&failed),
-        other => panic!("{other:?}"),
-    };
-    let line = "tap button \"Answer\"";
-    let [heading, button] = twice();
-    // The label alone wouldn't say which one.
-    let both = || screen(twice().into());
-    assert_eq!(tap(line, both()), tapped(Target::At { x: 110, y: 536 }));
-    // It does here, and then the screen can scroll there.
-    let alone = screen(vec![button.clone()]);
-    assert_eq!(tap(line, alone), tapped(Target::Label("Answer".into())));
-
-    let said = fails(tap("tap switch \"Answer\"", both()));
-    assert!(
-        said.contains("expected switch \"Answer\", but there is only heading at"),
-        "{said}"
-    );
-    let said = fails(tap(line, screen(vec![button.clone(), button.clone()])));
-    assert!(
-        said.contains("2 elements are button \"Answer\". Tap one by its position: "),
-        "{said}"
-    );
-    let mut away = button;
-    away.style.as_mut().unwrap().visible = None;
-    let said = fails(tap(line, screen(vec![heading, away])));
-    assert!(said.contains("covered or scrolled away"), "{said}");
-    // With only one of that name, the screen can scroll there.
-    let mut away = common::node(1, Role::Button, "Answer", None);
-    away.style.as_mut().unwrap().visible = None;
-    let scrolls = tap(line, screen(vec![away]));
-    assert_eq!(scrolls, tapped(Target::Label("Answer".into())));
-
+fn taps_and_keys_go_to_the_screen_as_they_are() {
+    let label = || "Answer".to_string();
+    let role = Role::Button;
+    for (line, command) in [
+        ("tap Answer", ScreenCommand::Tap(Target::Label(label()))),
+        (
+            "tap button Answer",
+            ScreenCommand::Tap(Target::WithRole {
+                role,
+                label: label(),
+            }),
+        ),
+        ("press back-tab", ScreenCommand::Press(Key::BackTab)),
+        ("controls press enter", ScreenCommand::Press(Key::Enter)),
+    ] {
+        let mut run = Run::new(read(line).unwrap());
+        run.step(Event::Begin);
+        let Next::Screen(window, asked) = run.step(Event::Quiet).next else {
+            panic!("{line}");
+        };
+        assert_eq!(asked, command);
+        assert_eq!(window == Window::Controls, line.starts_with("controls"));
+    }
     let mut outside = Outside::new();
-    outside.passes("call from mum\ntap button \"Answer\"\nexpect \"00:00\"");
+    let told =
+        outside.passes("call from mum\ntap button \"Answer\"\nexpect \"00:00\"\npress power");
+    assert_eq!(told[3], "line 4: press power -> pressed power");
+    assert_eq!(outside.pressed, 1);
 }
 
 #[test]
@@ -611,41 +595,6 @@ fn different_from_nothing_fails() {
     assert_eq!(judge(&tree, "expect \"Mum\" color != theme.accept"), Ok(()));
 }
 
-#[test]
-fn something_else_was_tapped() {
-    let play = |line: &str, tree: Tree, label: &str| {
-        let mut run = Run::new(read(line).unwrap());
-        run.step(Event::Begin);
-        run.step(Event::Quiet);
-        run.step(Event::Screen(Ok(ScreenDone::Tree(tree))));
-        let label = Some(label.into());
-        let turn = run.step(Event::Screen(Ok(ScreenDone::Tapped { label, x: 3, y: 4 })));
-        match turn.next {
-            Next::End(Err(failed)) => Err(failed.to_string()),
-            next => {
-                assert_eq!(next, Next::Quiet);
-                Ok(turn.told.unwrap().to_string())
-            }
-        }
-    };
-    let [heading, button] = twice();
-    let line = "tap button \"Answer\"";
-    let wrong = "line 1: tap button \"Answer\" -> FAILED: button \"Answer\" should have been tapped, but it was \"Menu\" at 3,4";
-    // By its position, and by its label.
-    for tree in [screen(twice().into()), screen(vec![button.clone()])] {
-        assert_eq!(play(line, tree.clone(), "Menu").unwrap_err(), wrong);
-        assert!(play(line, tree.clone(), "").is_err());
-        assert!(play(line, tree, "Answer").is_ok());
-    }
-    // A text in a larger button can't be tapped alone.
-    let mut around = common::node(3, Role::Button, "Answer the call", None);
-    around.children = vec![heading];
-    let tree = screen(vec![around, button]);
-    let line = "tap heading \"Answer\"";
-    assert!(play(line, tree.clone(), "Answer the call").is_ok());
-    assert!(play(line, tree, "Menu").is_err());
-}
-
 /// Each command with an answer to another one.
 #[test]
 fn an_answer_to_something_else_is_no_success() {
@@ -673,8 +622,9 @@ fn an_answer_to_something_else_is_no_success() {
         ("screenshot a.png", tree()),
         ("tap Answer", tree()),
         ("tap 1,2", tree()),
-        ("tap button Answer", rules()),
+        ("tap button Answer", tree()),
         ("type hi", tree()),
+        ("press enter", tree()),
         ("expect rules", tree()),
         ("expect on", rules()),
         ("expect Answer", watching()),

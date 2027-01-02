@@ -54,13 +54,7 @@ impl fmt::Display for Named {
 }
 
 impl Named {
-    /// All elements to tap that can be meant. Those that something lies on, or that are scrolled away, only if there are no others.
-    /// Only a tree with style tells which these are.
-    pub(crate) fn find<'a>(&self, tree: &'a Tree) -> Vec<&'a Node> {
-        free_first(self.all(tree))
-    }
-
-    /// All elements that can be meant and that somebody can see now, at least partly. What nothing lies on comes first here too.
+    /// All elements that can be meant and that somebody can see now, at least partly. What nothing lies on comes before the others.
     pub(crate) fn seen<'a>(&self, tree: &'a Tree) -> Vec<&'a Node> {
         let mut found = self.all(tree);
         found.retain(|node| unseen(tree, node).is_none());
@@ -139,7 +133,7 @@ fn free_first(mut found: Vec<&Node>) -> Vec<&Node> {
 }
 
 /// Whether nothing lies on it, and it can be seen.
-pub(crate) fn is_free(node: &Node) -> bool {
+fn is_free(node: &Node) -> bool {
     node.style.as_ref().is_none_or(|style| {
         style.opacity > 0 && style.visible.is_some() && style.covered_by.is_empty()
     })
@@ -217,19 +211,6 @@ fn are_over(covers: &mut [Rect], area: Rect) -> bool {
         }
         hidden >= right
     })
-}
-
-/// An element, and all that is around it, from the outside in. Empty if it isn't in this tree.
-pub(crate) fn around<'a>(tree: &'a Tree, node: &Node) -> Vec<&'a Node> {
-    let mut path = Vec::new();
-    for (depth, one) in tree.nodes() {
-        path.truncate(depth);
-        path.push(one);
-        if core::ptr::eq(one, node) {
-            return path;
-        }
-    }
-    Vec::new()
 }
 
 /// What is off shows nothing, whatever the tree says.

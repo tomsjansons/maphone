@@ -38,13 +38,14 @@ Empty lines do nothing.
 | `situation` | `situation` | How everything in the world is |
 | `tree [--json] [--style]` | `tree --style` | What is on the screen. With `--style` always JSON |
 | `screenshot FILE` | `screenshot now.png` | |
-| `tap [ROLE] LABEL` | `tap "Answer"` | The whole label. Fails if that is nothing to tap, and with a role if something else was tapped |
+| `tap [ROLE] LABEL` | `tap "Answer"` | The whole label. Fails if that is nothing to tap. The role helps if several things have the label |
 | `tap X,Y` | `tap 270,900` | Pixels from the top left. Tapping nothing is fine |
-| `type TEXT` | `type "On my way"` | |
+| `type TEXT` | `type "On my way"` | Into the field that has the focus. Tap it first |
+| `press KEY` | `press power` | `power`, `enter`, `backspace`, `tab`, `back-tab` or `escape`. Power turns the phone on and off |
 | `expect WHAT` | `expect "Answer" height >= 48` | Fails if it isn't so now |
 | `wait WHAT [within LENGTH]` | `wait "Call ended" within 30s` | Lets time pass until it is so, for 1 minute at most if not said |
 | `log` | `log` | |
-| `controls ...` | `controls tap "Anna calls"` | `tree`, `screenshot`, `tap`, `type`, `expect`, `wait` in the window with the controls |
+| `controls ...` | `controls tap "Anna calls"` | `tree`, `screenshot`, `tap`, `type`, `press`, `expect`, `wait` in the window with the controls |
 
 Requests: `calls-state`, `call-start`, `call-answer`, `call-hang-up`, `call-hold`, `call-resume`, `call-tone`, `texts-state`, `text-send`,
 `text-taken`, `battery-state`, `network-state`, `time-state`, `wake-at`.
@@ -80,8 +81,10 @@ What is covered in part can be seen. `tap` is different: it finds what is scroll
 - One that nothing lies on comes before the others.
 - A text inside a button of the same name means the button.
 - If all that are left are so, it passes, and if none is, it fails. If they differ, it fails too, lists them, and asks for the role.
-- `tap "Answer"` leaves it to the screen, which takes the one that can be tapped. `tap button "Answer"` looks for it first. A position in
-  `tap X,Y` is in pixels of the screen, as in the tree.
+- `tap` leaves it to the screen, which takes the one that can be tapped, and scrolls there. A position in `tap X,Y` is in pixels of the
+  screen, as in the tree.
+
+**A name that the theme doesn't have** fails, also with `!=`: "the theme has no colour acept. The closest: theme.accept".
 
 **Texts** are in `"`. Inside, `\"` is a quote, `\\` a backslash, and there are `\n`, `\r`, `\t` and `\u{1f600}`. A text of one word needs no quotes, if it
 can't be taken for something else: `expect off` is the screen, `expect "off"` a text.
@@ -118,9 +121,6 @@ If a step can't be done at all, the event is `Trouble(why)`, and the run ends wi
 - **Time** goes from one thing that is due to the next. After 100,000 of them within one command the run fails, so it always comes to
   an end.
 - **A reply of the wrong kind** ends the run, such as a battery after `network slow`.
-- **`tap` with a role** asks for the tree first, as `sim-api` knows only labels and positions. If the label is there twice, it is tapped
-  by its position, so it can't be scrolled to then. The reply must have its label, or that of something around it: a text inside
-  a button can't be tapped alone.
 - **`wait`** looks at the screen first, and then after each stop.
 - **With the real clock** nobody can move the time. The world says so, and then `time +` sleeps its whole length. `wait` sleeps 100 ms, or a
   600th of its limit if that is longer, waits for quiet and looks again. Its limit counts only the sleeps. This is for trying things in

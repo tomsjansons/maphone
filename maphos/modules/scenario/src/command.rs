@@ -1,12 +1,12 @@
 //! Everything that can be said, and its text.
 use crate::expect::Expect;
-use crate::find::Named;
+use crate::find::ROLES;
 use crate::times::{Clock, Span};
 use crate::words::{Plain, Quoted};
 use alloc::string::String;
 use core::fmt;
 use device_api::{Millis, Network, NetworkKind, RequestKind};
-use sim_api::{Coverage, FaultKind, FaultOn, OtherSide, Target, Who, WorldCommand};
+use sim_api::{Coverage, FaultKind, FaultOn, Key, OtherSide, Target, Who, WorldCommand};
 
 /// One thing to do or to look at. Its text can be read again, and gives the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,13 +46,15 @@ pub enum Act {
         /// Where to.
         file: String,
     },
-    /// Taps.
-    Tap(Aim),
+    /// Taps. With a label, the screen finds the one that can be tapped.
+    Tap(Target),
     /// Types.
     Type {
         /// What.
         text: String,
     },
+    /// Presses a key, or the power button.
+    Press(Key),
     /// Fails if it isn't so.
     Expect(Expect),
     /// Lets time pass until it is so.
@@ -62,29 +64,6 @@ pub enum Act {
         /// How long at most. [`DEFAULT_WAIT`] if nothing is said.
         within: Millis,
     },
-}
-
-/// Where to tap.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Aim {
-    /// An element. Without a role, the screen finds the one that can be tapped.
-    At(Named),
-    /// A position in pixels of the screen, from the top left.
-    Position {
-        /// To the right.
-        x: i32,
-        /// Down.
-        y: i32,
-    },
-}
-
-impl From<Target> for Aim {
-    fn from(target: Target) -> Self {
-        match target {
-            Target::Label(label) => Self::At(Named { role: None, label }),
-            Target::At { x, y } => Self::Position { x, y },
-        }
-    }
 }
 
 /// How long `wait` waits if it isn't told.
@@ -124,6 +103,16 @@ pub(crate) const REQUESTS: [(&str, RequestKind); 14] = [
     ("network-state", RequestKind::NetworkState),
     ("time-state", RequestKind::TimeState),
     ("wake-at", RequestKind::WakeAt),
+];
+
+/// How keys are called. In one word each, as a command has no quotes for them.
+pub(crate) const KEYS: [(&str, Key); 6] = [
+    ("power", Key::Power),
+    ("enter", Key::Enter),
+    ("backspace", Key::Backspace),
+    ("tab", Key::Tab),
+    ("back-tab", Key::BackTab),
+    ("escape", Key::Escape),
 ];
 
 pub(crate) const FAULTS: [(&str, FaultKind); 3] = [
@@ -232,9 +221,13 @@ impl fmt::Display for Act {
                 f.write_str(if *style { " --style" } else { "" })
             }
             Self::Screenshot { file } => write!(f, "screenshot {}", Plain(file)),
-            Self::Tap(Aim::At(what)) => write!(f, "tap {what}"),
-            Self::Tap(Aim::Position { x, y }) => write!(f, "tap {x},{y}"),
+            Self::Tap(Target::Label(label)) => write!(f, "tap {}", Quoted(label)),
+            Self::Tap(Target::WithRole { role, label }) => {
+                write!(f, "tap {} {}", word_for(&ROLES, role), Quoted(label))
+            }
+            Self::Tap(Target::At { x, y }) => write!(f, "tap {x},{y}"),
             Self::Type { text } => write!(f, "type {}", Quoted(text)),
+            Self::Press(key) => write!(f, "press {}", word_for(&KEYS, key)),
             Self::Expect(what) => write!(f, "expect {what}"),
             Self::Wait { what, within } => {
                 write!(f, "wait {what}")?;

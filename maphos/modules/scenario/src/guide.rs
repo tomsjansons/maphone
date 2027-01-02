@@ -115,6 +115,12 @@ pub const GUIDE: &[Usage] = &[
         "Types into the field that is ready for it",
     ),
     usage(
+        "press",
+        "press power|enter|backspace|tab|back-tab|escape",
+        "press power",
+        "Presses the power button, or a key for what has the focus",
+    ),
+    usage(
         "expect",
         "expect WHAT",
         r#"expect "Answer" height >= 48"#,
@@ -129,7 +135,7 @@ pub const GUIDE: &[Usage] = &[
     usage("log", "log", "log", "Shows what has happened so far"),
     usage(
         "controls",
-        "controls tree|screenshot|tap|type|expect|wait ...",
+        "controls tree|screenshot|tap|type|press|expect|wait ...",
         r#"controls tap "Anna calls""#,
         "The same, in the window with the controls instead of the phone",
     ),

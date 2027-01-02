@@ -106,18 +106,21 @@ impl Recorder {
                 }
                 self.typed.push_str(text);
             }
+            ScreenReport::Pressed(key) => {
+                self.begin_act(&mut lines, at);
+                lines.push(Command::Screen(Window::Phone, Act::Press(*key)).to_string());
+            }
             ScreenReport::Tapped(target) => {
-                self.write_typed(&mut lines);
-                self.at = self.at.max(at.unwrap_or(self.at));
-                self.write_time(&mut lines);
-                if matches!(target, Target::Label(label) if label.is_empty()) {
+                self.begin_act(&mut lines, at);
+                if matches!(target, Target::Label(label) | Target::WithRole { label, .. } if label.is_empty())
+                {
                     lines.push(
                         "# Something without a label was tapped here. The screen didn't say where, so it isn't in here."
                             .into(),
                     );
                     return lines;
                 }
-                let tap = Command::Screen(Window::Phone, Act::Tap(target.clone().into()));
+                let tap = Command::Screen(Window::Phone, Act::Tap(target.clone()));
                 lines.push(tap.to_string());
             }
         }
@@ -131,6 +134,13 @@ impl Recorder {
         self.at = self.at.max(at.unwrap_or(self.at));
         self.write_time(&mut lines);
         lines
+    }
+
+    /// What was done before this comes first, and then the time up to it.
+    fn begin_act(&mut self, lines: &mut Vec<String>, at: Option<Millis>) {
+        self.write_typed(lines);
+        self.at = self.at.max(at.unwrap_or(self.at));
+        self.write_time(lines);
     }
 
     fn write_typed(&mut self, lines: &mut Vec<String>) {

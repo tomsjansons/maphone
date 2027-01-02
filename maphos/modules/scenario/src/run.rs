@@ -1,17 +1,14 @@
 //! Plays a scenario. It is told what came of the last step, and says the next one.
-use crate::command::{Act, Aim, Command, Line, Window};
+use crate::command::{Act, Command, Line, Window};
 use crate::expect::{Expect, Mismatch};
-use crate::find::{Named, around, is_free, list};
 use crate::times::Span;
-use crate::words::Quoted;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 use core::fmt;
 use device_api::Millis;
 use sim_api::{
-    ScreenCommand, ScreenDone, ScreenProblem, Target, Tree, WorldCommand, WorldDone, WorldProblem,
+    ScreenCommand, ScreenDone, ScreenProblem, Target, WorldCommand, WorldDone, WorldProblem,
 };
 
 /// What came of the last step.
@@ -140,10 +137,6 @@ enum Doing {
     Settling,
     /// Waits for the reply to a command that is a single step.
     Asked,
-    /// Waits for the tree, to find what to tap.
-    Aiming,
-    /// It was found and tapped. It has one of these labels: its own, or that of something around it.
-    Tapping(Vec<String>),
     /// Waits for the world to move the time. `None` if it is the first move of this command.
     Moving(Option<Moved>),
     /// The time was moved, and the effects settle.
@@ -206,14 +199,6 @@ impl Run {
                 Err(why) => self.fail(Why::Screen(why)),
             },
             (Doing::Asked, Event::Logged) => self.answered(Done::Logged),
-            (Doing::Tapping(labels), Event::Screen(reply)) => match reply {
-                Ok(done) => self.tapped(&labels, done),
-                Err(why) => self.fail(Why::Screen(why)),
-            },
-            (Doing::Aiming, Event::Screen(reply)) => match reply {
-                Ok(done) => self.aimed(&done),
-                Err(why) => self.fail(Why::Screen(why)),
-            },
             (Doing::Moving(before), Event::World(reply)) => match reply {
                 Ok(WorldDone::Time { at, target, clock }) => {
                     self.moved(before, at, target, WorldDone::Time { at, target, clock })
@@ -257,18 +242,8 @@ impl Run {
                         Doing::Asked,
                         ScreenCommand::Screenshot { file: file.clone() },
                     ),
-                    Act::Tap(Aim::Position { x, y }) => {
-                        let target = Target::At { x: *x, y: *y };
-                        (Doing::Asked, ScreenCommand::Tap(target))
-                    }
-                    // A screen knows only labels. So with a role, it has to be found first.
-                    Act::Tap(Aim::At(Named { role: Some(_), .. })) => {
-                        (Doing::Aiming, ScreenCommand::Tree { style: true })
-                    }
-                    Act::Tap(Aim::At(Named { role: None, label })) => {
-                        let target = Target::Label(label.clone());
-                        (Doing::Asked, ScreenCommand::Tap(target))
-                    }
+                    Act::Tap(target) => (Doing::Asked, ScreenCommand::Tap(target.clone())),
+                    Act::Press(key) => (Doing::Asked, ScreenCommand::Press(*key)),
                     Act::Type { text } => {
                         (Doing::Asked, ScreenCommand::Type { text: text.clone() })
                     }
@@ -297,9 +272,14 @@ impl Run {
                 Err(why) => self.fail(why),
             },
             // By position it may be on purpose, and a recording has such taps too. By label it never is.
-            (Some(Act::Tap(Aim::At(what))), ScreenDone::Tapped { label: None, .. }) => {
-                let why = format!("{what} is there, but it isn't something to tap");
-                self.fail(Why::Trouble(why))
+            (
+                Some(Act::Tap(Target::Label(label) | Target::WithRole { label, .. })),
+                ScreenDone::Tapped { label: None, .. },
+            ) => {
+                let why = ScreenProblem::NotTappable {
+                    label: label.clone(),
+                };
+                self.fail(Why::Screen(why))
             }
             _ => self.answered(Done::Screen(done)),
         }
@@ -314,44 +294,6 @@ impl Run {
         self.fail(Why::Trouble(format!(
             "this answer belongs to another command, so nobody knows whether it was done: \"{done}\""
         )))
-    }
-
-    /// Between finding it and the tap, or by a fault of the screen, something else can have got in the way.
-    fn tapped(&mut self, labels: &[String], done: ScreenDone) -> Turn {
-        match (self.act(), &done) {
-            (
-                Some(Act::Tap(Aim::At(what))),
-                ScreenDone::Tapped {
-                    label: Some(label),
-                    x,
-                    y,
-                },
-            ) if !labels.contains(label) => {
-                let why = format!(
-                    "{what} should have been tapped, but it was {} at {x},{y}",
-                    Quoted(label)
-                );
-                self.fail(Why::Trouble(why))
-            }
-            _ => self.screen_done(done),
-        }
-    }
-
-    /// What to tap is somewhere in this tree.
-    fn aimed(&mut self, done: &ScreenDone) -> Turn {
-        let target = match (self.lines.front().map(|line| &line.command), done) {
-            (Some(Command::Screen(window, Act::Tap(Aim::At(what)))), ScreenDone::Tree(tree)) => {
-                aim(what, tree).map(|target| (*window, target))
-            }
-            _ => Err(other_answer(done)),
-        };
-        match target {
-            Ok((window, (target, labels))) => {
-                self.doing = Doing::Tapping(labels);
-                next(Next::Screen(window, ScreenCommand::Tap(target)))
-            }
-            Err(why) => self.fail(why),
-        }
     }
 
     /// The reply of the world after moving the time.
@@ -530,6 +472,7 @@ fn fits_to(command: &Command, done: &Done) -> bool {
             Act::Screenshot { .. } => matches!(done, ScreenDone::Screenshot(_)),
             Act::Tap(_) => matches!(done, ScreenDone::Tapped { .. }),
             Act::Type { .. } => matches!(done, ScreenDone::Typed { .. }),
+            Act::Press(_) => matches!(done, ScreenDone::Pressed { .. }),
             // Those are judged, and not only done.
             Act::Expect(_) | Act::Wait { .. } => false,
         },
@@ -551,48 +494,6 @@ fn other_answer(done: &ScreenDone) -> Why {
     Why::Trouble(format!(
         "the screen should have said how it is, but says \"{done}\""
     ))
-}
-
-/// How to tell a screen, which knows only labels and positions, to tap this. By label where that is enough, as it can scroll
-/// there then. Also the labels that the reply can have: its own, or that of something around it, as a text inside a button can't be
-/// tapped alone.
-fn aim(what: &Named, tree: &Tree) -> Result<(Target, Vec<String>), Why> {
-    let found = what.find(tree);
-    let node = match found.as_slice() {
-        [node] => *node,
-        [] => {
-            let (instead, closest) = what.why_not(tree);
-            return Err(Why::Mismatch(Mismatch {
-                expected: what.to_string(),
-                instead,
-                closest,
-            }));
-        }
-        all => {
-            return Err(Why::Trouble(format!(
-                "{} elements are {what}. Tap one by its position: {}",
-                all.len(),
-                list(all)
-            )));
-        }
-    };
-    let path = around(tree, node).into_iter().map(|one| one.label.clone());
-    let mut labels: Vec<String> = path.filter(|label| !label.is_empty()).collect();
-    // A field that was found by what it holds may have none.
-    labels.push(node.label.clone());
-    if tree.labelled(&what.label).len() == 1 && node.label == what.label {
-        return Ok((Target::Label(node.label.clone()), labels));
-    }
-    let visible = node.style.as_ref().and_then(|style| style.visible);
-    match visible.filter(|_| is_free(node)) {
-        Some(area) => {
-            let (x, y) = area.middle();
-            Ok((Target::At { x, y }, labels))
-        }
-        None => Err(Why::Trouble(format!(
-            "{what} is there, but it is covered or scrolled away"
-        ))),
-    }
 }
 
 impl fmt::Display for Line {
