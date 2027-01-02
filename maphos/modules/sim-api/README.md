@@ -5,7 +5,7 @@ Messages that control the simulator. `sim` and the controls send the same ones, 
 ## Handles
 - `WorldCommand`, on `world.sock`: people call and write, battery, network, both clocks, devices that go missing, requests that
   fail or stay without an answer, and what the other end of a call does.
-- `ScreenCommand`, on `screen.sock` and `controls.sock`: the tree with or without looks, a picture, tap, type.
+- `ScreenCommand`, on `screen.sock` and `controls.sock`: the tree with or without looks, the broken rules, a picture, tap, type.
 - `watch`, to both: from then on the connection is told of everything that is done, in order. For `sim record`.
 - Replies that say what happened, or why nothing did. Each can be printed as it is.
 - `Tree`, `Node` and `Style`: what is on a screen. `ui` fills them.
@@ -33,6 +33,8 @@ Messages that control the simulator. `sim` and the controls send the same ones, 
 - In a `Style`, `theme` is the name of a colour in the theme. Compare that in tests, not the colour.
 - **Lengths in a tree are pixels of that screen.** `scale` says how many of them a length of 100 gets. So a test can name lengths for
   100 %, and means the same on every screen.
+- **`rules`** is answered by the screen, with what `ui` calls violations. They can't be worked out from a tree: it
+  doesn't say how large a pixel is, nor which text is cut off on purpose.
 - A tree can be 50 elements deep. Deeper JSON can't be read.
 
 It has no fuzz target, as there is nothing here that decides.

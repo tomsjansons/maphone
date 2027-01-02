@@ -13,6 +13,9 @@ pub enum ScreenCommand {
         /// Whether to fill in [`Node::style`].
         style: bool,
     },
+    /// Which of the rules for every screen does it break? Answered with [`ScreenDone::Rules`]. The screen judges that
+    /// itself, as a tree doesn't say everything: not the scale, and not which text may be cut off.
+    Rules,
     /// Writes a picture as PNG. The screen does it itself, as a picture can be longer than a line.
     Screenshot {
         /// Where to, as seen by the screen's program. Best as an absolute path. An old file is replaced.
@@ -76,6 +79,8 @@ pub enum Target {
 pub enum ScreenDone {
     /// What is on the screen.
     Tree(Tree),
+    /// The rules that are broken. Empty if all is well.
+    Rules(Vec<BrokenRule>),
     /// A picture was written.
     Screenshot(Screenshot),
     /// Something was tapped.
@@ -96,6 +101,17 @@ pub enum ScreenDone {
     },
     /// Reports come from now on.
     Watching,
+}
+
+/// A rule for every screen that is broken, such as that text can be told from its background.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokenRule {
+    /// The name of the rule, such as `contrast`.
+    pub rule: String,
+    /// The label of the element, or else its role.
+    pub who: String,
+    /// What is wrong, with numbers, so that it can follow `who`: "is cut off".
+    pub what: String,
 }
 
 /// A picture that was written.
@@ -415,6 +431,13 @@ impl fmt::Display for ScreenDone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Tree(tree) => write!(f, "{tree}"),
+            Self::Rules(broken) if broken.is_empty() => f.write_str("no rule is broken"),
+            Self::Rules(broken) => {
+                for (n, rule) in broken.iter().enumerate() {
+                    write!(f, "{}{rule}", if n > 0 { "\n" } else { "" })?;
+                }
+                Ok(())
+            }
             Self::Screenshot(Screenshot {
                 file,
                 width,
@@ -431,6 +454,12 @@ impl fmt::Display for ScreenDone {
             Self::Typed { into, value } => write!(f, "\"{into}\" holds \"{value}\" now"),
             Self::Watching => f.write_str("watching"),
         }
+    }
+}
+
+impl fmt::Display for BrokenRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: \"{}\" {}", self.rule, self.who, self.what)
     }
 }
 
