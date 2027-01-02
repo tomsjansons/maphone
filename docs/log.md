@@ -988,3 +988,13 @@ The phone hasn't seen these changes yet.
 - **`share_internet.py`** let the phone reach the laptop's own services and network. Now only ports 80 and 443 on the public internet,
   and it connects to the very address that it checked.
 - The check of the rules walks every order in which starts can end, as the reviewer's model did, and agrees with that.
+
+### Alpine and crashes: the changes after the review, on the phone
+- **Reasons for a restart, read on the phone:** 2 after `reboot`, 2 after a panic, 1 after the watchdog. As in the table.
+- **Crash at each mount, crash at each start of Alpine, a hang ended by the watchdog:** one crash each, then a shell, with nobody
+  touching anything.
+- **Alpine's shell hangs, and the phone is restarted each time:** tried twice, left out the third time, and normal again once mended.
+- **Quick restarts:** as soon as Alpine runs, 3 of 3 count as clean. Twice in a row within 5 seconds of a start, Alpine is left out once.
+- **A `/root/.profile` that never ends:** the serial shell doesn't notice. The login over the cable hangs until Ctrl+C.
+- **The web proxy:** `apk` works through it. The laptop itself (`localhost` and its address on the cable) and the router are refused.
+- **Wi-Fi:** joined, slept 12 s, connected again, and the login is in no file, log or command line.
