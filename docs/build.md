@@ -205,7 +205,7 @@ An image that crashes each time it mounts `userdata`, to see that the phone come
 `try_kernel.py` would otherwise catch the first crash:
 
 ```sh
-scripts/test_alpine_emulator.py --ramdisk
+scripts/test_alpine_emulator.py --ramdisk 4     # seconds after mounting. Without a number: at once
 NAME=crash RAMDISK=build/crash-ramdisk.cpio.gz SMP=1 scripts/build_kernel.sh phone ...   # parts as above
 tools/venv/bin/python scripts/try_kernel.py build/k/crash.img --leave
 ```

@@ -58,8 +58,8 @@ All in `kernel/alpine.config`. Each group added by itself to the kernel from bef
 @@COST@@
 
 - **The image:** 5.59 MB of the 16 MB in `recovery`, against 5.44 MB before.
-- **Memory on the phone:** the kernel keeps 2.1 MB more for itself (`MemTotal`). With Alpine running and nothing in it, 29.0 MB are in
-  use, against 22.9 MB before. That is 8 MB of 2 GB altogether.
+- **Memory on the phone:** the kernel keeps 2.1 MB more for itself (`MemTotal`). With Alpine running and nothing in it, 24.5 MB are in
+  use 2 minutes after the start, against 22.9 MB before. So 3.7 MB of 2 GB altogether.
 - **They work, shown on the phone** with `src/sandbox_test.c`: Landlock (version 12) and a seccomp filter refuse what they should, a
   program over its limit of 32 MB ends and nothing else does, a fifth of a core stays a fifth, the eleventh process is refused, and
   a program in namespaces of its own sees only itself. Writing held to 1 MB/s takes 4.0 s for 4 MB, against
