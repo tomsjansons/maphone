@@ -10,6 +10,8 @@ publish.workspace = true
 libfuzzer-sys.workspace = true
 # The cores, each with its feature `fuzz`:
 device-api = { path = "../device-api", features = ["fuzz"] }
+phone = { path = "../phone", default-features = false, features = ["fuzz"] }
+phone-world = { path = "../phone-world", features = ["fuzz"] }
 wire = { path = "../wire", features = ["fuzz"] }
 world = { path = "../world", default-features = false, features = ["fuzz"] }
 

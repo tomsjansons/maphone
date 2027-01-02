@@ -20,6 +20,7 @@ handle and who does.
 | `wire` | Messages to lines of JSON and back, counting, and when all is quiet | Unix sockets |
 | `world` | People, battery, network, time | Socket, real clock |
 | `phone` | Calls, texts, devices | Sockets, data folder |
+| `phone-world` | `phone` against `world`, only for tests | None. Tests with both programs |
 | `ui` | Tree, layout, themes, finding, list of things to draw, drawing into pixels | None |
 | `window` | | winit and softbuffer: a picture out, mouse and keys in |
 | `test-screen` | Phone state to a tree, taps to requests | Socket, window |
@@ -30,12 +31,13 @@ handle and who does.
 | `container-test` | | None. Tests that the container keeps its promises, such as Landlock |
 
 `phone`, `test-screen` and `ui` never depend on `world` or `sim-api`, except that the shell of
-`test-screen` answers the screen commands of `sim-api`. Nothing above the device layer may know
-that it is a simulator.
+`test-screen` answers the screen commands of `sim-api`. What needs `phone` and `world` together is in
+`phone-world`. Nothing above the device layer may know that it is a simulator.
 
 ### Shape of a module
 - `src/lib.rs` is the core: `#![no_std]`, with `alloc`. No files, network, clock, chance, threads, or maps with
   a random order. `src/main.rs`, or `src/shell.rs` behind the feature `std`, is the shell, and decides nothing.
+  With `shell.rs`, `main.rs` only calls it. Then tests of other crates can run the program too.
 - A core is `fn step(&mut State, Event) -> Vec<Effect>`, or a pure function.
 - It never panics, whatever comes in. What can't be is an error or is ignored, and is logged.
 - **Fuzzing:** each core has `pub fn fuzz(data: &[u8])` in `src/fuzzing.rs`, behind the feature `fuzz`. It turns bytes into

@@ -19,9 +19,11 @@ landlock = "0.4"
 
 # Our own modules. Whoever needs a shell turns on `std`.
 device-api = { path = "modules/device-api" }
+phone = { path = "modules/phone", default-features = false }
 phone-api = { path = "modules/phone-api" }
 sim-api = { path = "modules/sim-api" }
 wire = { path = "modules/wire" }
+world = { path = "modules/world", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
