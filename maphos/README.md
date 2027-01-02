@@ -24,7 +24,7 @@ handle and who does.
 | `window` | | winit and softbuffer: a picture out, mouse and keys in |
 | `test-screen` | Phone state to a tree, taps to requests | Socket, window |
 | `controls` | The same for the controls | Socket, window |
-| `scenario` | Commands as text and back, the next step, comparing | None |
+| `scenario` | Commands as text and back, the next step, comparing, recording | None |
 | `sim` | Words to messages | Terminal, files, starting and stopping the programs |
 | `fuzz` | | Runs the fuzz target of every core |
 | `container-test` | | None. Tests that the container keeps its promises, such as Landlock |
@@ -128,6 +128,9 @@ maphos/sim start --name a             # the container `maphos-a`, with windows. 
 - **The source can only be read** from inside, because `check` and `sim` are in it and run on the laptop.
 - **`maphos/check cargo ...` is the one exception to both:** it has the internet and can write the source. Build scripts of crates
   that it runs have both too. So use it to change `Cargo.toml`, `Cargo.lock` or the formatting, not to build or test.
+- **Test programs run at the same time**, up to 4, and so do the targets of the short round. So a test mustn't use a folder or a
+  socket that another one could use. Of a program that failed everything is shown, of the others one line.
+- **With little memory**, `CARGO_BUILD_JOBS=2 maphos/check` builds with 2 compilers at once and not 4.
 - **New module or crate:** run `maphos/check cargo fetch`, and commit `Cargo.lock`. `check` never changes it by itself.
 - **Everything made is in `build/maphos/`:** `cargo/` downloads, `target/` programs, `fuzz/` finds, `instances/` the phones. Each
   copy of the repository has its own. Deleting it costs only time, and the data of the phones.

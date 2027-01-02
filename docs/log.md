@@ -778,3 +778,13 @@ With the user, on the images with suspend:
   - `watch` tells of each command that was carried out, for `sim record`. For a screen there are only the messages so far.
   - Texts from one person keep their order.
   - Each fix was taken out again once, and a test failed each time.
+
+### maphOS: scenarios, and a faster check
+- New in `maphos/modules/`: `scenario`. The language of `sim` and of scenario files, `expect`, playing and recording. The scenario with
+  mum, dad and the battery from the task runs in a test, on the real `world` with a tiny phone made for the tests. The program
+  `sim` doesn't exist yet. The language is in [its README](../maphos/modules/scenario/README.md#the-language).
+- `sim-api` has a new question, `rules`: a screen tells which rules for every screen it breaks.
+- Fuzzed `scenario` for a minute, 190,000 runs. Nothing found.
+- `maphos/check` runs test programs at the same time, and the short round of fuzzing too. Warm it took 73 seconds, and now
+  19 to 27, with other builds going on. Most of it was the test of the fuzzer itself, which looked for six certain bytes, twice.
+  Now it looks for four.

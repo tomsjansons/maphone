@@ -1,10 +1,14 @@
 //! Runs the targets. See README.md, and `maphos/check`, which starts this.
 
 use std::{
-    env, fs, io,
+    env,
+    fmt::Write as _,
+    fs, io,
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Command, ExitCode, ExitStatus},
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -16,11 +20,17 @@ const LONG_SECONDS: u32 = 60;
 const MAX_INPUT_BYTES: u32 = 4096;
 /// One input may take this long. After that it counts as never ending.
 const MAX_INPUT_SECONDS: u32 = 5;
+/// What is known needs less: short inputs are hit sooner and are soon made smaller, and nobody has to wait long for the
+/// example that never ends.
+const MAX_EXAMPLE_BYTES: u32 = 64;
+const ENDLESS_EXAMPLE: (&str, u32) = ("example-endless", 1);
+/// So many targets run at the same time in the short round.
+const AT_ONCE: usize = 4;
 const MAX_MEMORY_MB: u32 = 1024;
 /// Each try starts the engine anew, which takes about 10 ms.
 const SHRINK_TRIES: u32 = 1000;
 
-const USAGE: &str = "usage: fuzz short [TARGET]
+const USAGE: &str = "usage: fuzz short [TARGET...]
        fuzz long [TARGET] [SECONDS]
        fuzz repeat TARGET FILE";
 
@@ -33,8 +43,12 @@ fn main() -> ExitCode {
     let words: Vec<String> = env::args().skip(1).collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let result = match words[..] {
-        ["short"] => short(TARGETS),
-        ["short", name] => named(name).and_then(short),
+        ["short"] => short(&TARGETS.iter().collect::<Vec<_>>()),
+        ["short", ref names @ ..] => names
+            .iter()
+            .map(|name| named(name).map(|targets| &targets[0]))
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|targets| short(&targets)),
         ["long"] => long(TARGETS, LONG_SECONDS),
         ["long", word] => match word.parse() {
             Ok(seconds) => long(TARGETS, seconds),
@@ -73,8 +87,34 @@ fn named(name: &str) -> Result<&'static [Target], String> {
         })
 }
 
-fn short(targets: &[Target]) -> Result<bool, String> {
-    all(targets, SHORT_SEED, |target| Limit::Runs(target.short_runs))
+/// Several at once, each on its own. What one has to say comes in one piece, when it is done.
+fn short(targets: &[&Target]) -> Result<bool, String> {
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut good = true;
+        while let Some(target) = targets.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let mut said = String::new();
+            let limit = Limit::Runs(target.short_runs);
+            let result = fuzz(target, SHORT_SEED, &limit, &mut said);
+            print!("{said}");
+            // The others go on, so that all finds are seen.
+            good &= result.unwrap_or_else(|message| {
+                eprintln!("fuzz: {message}");
+                false
+            });
+        }
+        good
+    };
+    let good = thread::scope(|scope| {
+        let workers: Vec<_> = (0..AT_ONCE.min(targets.len()))
+            .map(|_| scope.spawn(worker))
+            .collect();
+        // The scope waits for all of them, also after one has failed.
+        workers
+            .into_iter()
+            .all(|worker| worker.join().unwrap_or(false))
+    });
+    Ok(good)
 }
 
 fn long(targets: &[Target], seconds: u32) -> Result<bool, String> {
@@ -84,23 +124,24 @@ fn long(targets: &[Target], seconds: u32) -> Result<bool, String> {
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let seed = now.map_or(SHORT_SEED, |time| time.subsec_nanos().max(1));
-    all(targets, seed, |_| Limit::Seconds(seconds))
-}
-
-/// Tries every target, also after one has failed.
-fn all(targets: &[Target], seed: u32, limit: impl Fn(&Target) -> Limit) -> Result<bool, String> {
-    if targets.is_empty() {
-        println!("No module is listed in modules/fuzz/src/lib.rs yet, so nothing was fuzzed.");
-    }
+    // One after the other, or each would get less done in its time. Also after one has failed.
     let mut good = true;
     for target in targets {
-        good &= fuzz(target, seed, &limit(target))?;
+        println!(
+            "{}: fuzzing for {seconds} seconds, seed {seed}",
+            target.name
+        );
+        let mut said = String::new();
+        let result = fuzz(target, seed, &Limit::Seconds(seconds), &mut said);
+        print!("{said}");
+        good &= result?;
     }
     Ok(good)
 }
 
-/// Fuzzes one target and says how it went. False when it found something.
-fn fuzz(target: &Target, seed: u32, limit: &Limit) -> Result<bool, String> {
+/// Fuzzes one target and says in `out` how it went. False when it found something.
+fn fuzz(target: &Target, seed: u32, limit: &Limit, out: &mut String) -> Result<bool, String> {
+    let mut say = |line: String| _ = writeln!(out, "{line}");
     let name = target.name;
     let work = WorkFolder::new(name).map_err(|e| format!("no folder to work in: {e}"))?;
     let (log, last, saved) = (
@@ -120,7 +161,6 @@ fn fuzz(target: &Target, seed: u32, limit: &Limit) -> Result<bool, String> {
             command.arg(format!("-runs={runs}"));
         }
         Limit::Seconds(seconds) => {
-            println!("{name}: fuzzing for {seconds} seconds, seed {seed}");
             // What it has learned is kept, and the next long round goes on from there.
             let corpus = folder().join("corpus").join(name);
             fs::create_dir_all(&corpus).map_err(|e| format!("{}: {e}", corpus.display()))?;
@@ -141,20 +181,28 @@ fn fuzz(target: &Target, seed: u32, limit: &Limit) -> Result<bool, String> {
     }
     if status.success() {
         let (runs, places) = reached(&log);
-        println!("{name}: {runs} inputs, {places} places in the code reached, {seconds:.1} s");
+        say(format!(
+            "{name}: {runs} inputs, {places} places in the code reached, {seconds:.1} s"
+        ));
         return Ok(true);
     }
     let Some((file_name, input)) = find(&saved, &last) else {
         return Err(format!("{name}: the engine ended with {status}\n{log}"));
     };
-    println!("{name}: FOUND SOMETHING, seed {seed}, after {seconds:.1} s");
-    println!("{}", what_happened(&log, status));
+    say(format!(
+        "{name}: FOUND SOMETHING, seed {seed}, after {seconds:.1} s"
+    ));
+    say(what_happened(&log, status));
 
     let finds = folder().join("finds").join(name);
     fs::create_dir_all(&finds).map_err(|e| format!("{}: {e}", finds.display()))?;
     let file = finds.join(&file_name);
     keep(&file, &input)?;
-    println!("The input, {} bytes: {}", input.len(), shown(&file));
+    say(format!(
+        "The input, {} bytes: {}",
+        input.len(),
+        shown(&file)
+    ));
     let mut best = file;
     // Not for those that never end: each try would take seconds.
     if !file_name.starts_with("timeout-") {
@@ -162,11 +210,18 @@ fn fuzz(target: &Target, seed: u32, limit: &Limit) -> Result<bool, String> {
         if small.len() < input.len() {
             best = finds.join(format!("{file_name}-small"));
             keep(&best, &small)?;
-            println!("Made smaller, {} bytes: {}", small.len(), shown(&best));
+            say(format!(
+                "Made smaller, {} bytes: {}",
+                small.len(),
+                shown(&best)
+            ));
         }
     }
-    println!("Repeat it with:");
-    println!("  maphos/check fuzz repeat {name} {}", shown(&best));
+    say("Repeat it with:".to_string());
+    say(format!(
+        "  maphos/check fuzz repeat {name} {}",
+        shown(&best)
+    ));
     Ok(false)
 }
 
@@ -223,14 +278,24 @@ fn read(log: &Path) -> Result<String, String> {
 fn engine(name: &str) -> Result<Command, String> {
     let path = env::var_os("MAPHOS_FUZZ_ENGINE")
         .ok_or("MAPHOS_FUZZ_ENGINE must name the built fuzz-engine. Use maphos/check.")?;
+    let seconds = if name == ENDLESS_EXAMPLE.0 {
+        ENDLESS_EXAMPLE.1
+    } else {
+        MAX_INPUT_SECONDS
+    };
+    let bytes = if EXAMPLES.iter().any(|example| example.name == name) {
+        MAX_EXAMPLE_BYTES
+    } else {
+        MAX_INPUT_BYTES
+    };
     let mut command = Command::new(path);
     command
         .env("MAPHOS_FUZZ_TARGET", name)
         // Being nearer to what a compare wants counts as progress too. Without it, numbers of 8 and
         // 16 bits are hit only by chance. See README.md.
         .arg("-use_value_profile=1")
-        .arg(format!("-max_len={MAX_INPUT_BYTES}"))
-        .arg(format!("-timeout={MAX_INPUT_SECONDS}"))
+        .arg(format!("-max_len={bytes}"))
+        .arg(format!("-timeout={seconds}"))
         .arg(format!("-rss_limit_mb={MAX_MEMORY_MB}"));
     Ok(command)
 }

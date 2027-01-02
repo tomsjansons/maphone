@@ -45,7 +45,7 @@ step Clippy
 cargo clippy --quiet --locked --workspace --all-targets --all-features -- -D warnings
 build_fuzzer
 step Tests
-cargo test --quiet --locked --workspace --all-features
+sh /maphone/maphos/scripts/tests.sh
 step Fuzzing, the short round
 /tmp/fuzz short
 step All good

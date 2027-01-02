@@ -5,7 +5,7 @@ Throws random inputs at every core, to find what nobody thought of. Run it with 
 ## What it handles
 - **The list** of all that is fuzzed: `TARGETS` in `src/lib.rs`.
 - **The short round**, part of every `maphos/check`. It starts from a fixed seed and tries a fixed number of inputs, so
-  the same code always gives the same result.
+  the same code always gives the same result. Up to 4 targets run at the same time.
 - **Long fuzzing**, with a new seed each time. What it learned is kept in `build/maphos/fuzz/corpus/`, and the next one
   goes on from there.
 - **A find:** it says what broke, keeps the input in `build/maphos/fuzz/finds/`, makes it as small as it can, and
@@ -21,7 +21,7 @@ Throws random inputs at every core, to find what nobody thought of. Run it with 
 1. The core has `pub fn fuzz(data: &[u8])` behind the feature `fuzz`, and panics when a rule is broken.
 2. In `Cargo.toml` here: `world = { path = "../world", features = ["fuzz"] }`
 3. In `TARGETS`: `Target { name: "world", run: world::fuzz, short_runs: 50_000 }`. Choose the number so that it takes about a
-   second. All together should stay near 10.
+   second. The whole round should stay under 10.
 
 A test fails when a crate has the feature `fuzz` and isn't in `TARGETS`.
 
@@ -36,6 +36,7 @@ they look for faults in unsafe code, which we don't have.
 | What must be right | Without | With |
 |---|---|---|
 | One 16-bit number | 6 of 8 found, after 4,000 to 570,000 | 8 of 8, after 2,000 to 21,000 |
+| Two 16-bit numbers in a row | 0 of 8 | 8 of 8, after 28,000 to 220,000 |
 | Three 16-bit numbers in a row | 0 of 8 | 8 of 8, after 140,000 to 540,000 |
 | Six bytes in a row, a branch for each | 8 of 8, after 110,000 to 600,000 | 6 of 8, after 170,000 to 810,000 |
 | Six bytes at once, without branches between | 0 of 8 | 0 of 8 |
@@ -48,8 +49,9 @@ input. So the engine writes down each input before trying it, in memory.
 
 There is no pure core. The one part that thinks, making an input smaller, is a pure function in `src/shrink.rs`.
 
-The tests run all this on the examples in `src/examples.rs`. One has a planted bug that opens only to six
-certain bytes in a row.
+The tests run all this on the examples in `src/examples.rs`. One has a planted bug that opens only to four
+certain bytes in a row. That is enough: by chance alone it would take four billion inputs. With six it took 24 seconds, and the test
+needs it twice.
 
 **Licence** of `libfuzzer-sys`: MIT or Apache-2.0, and NCSA for libFuzzer itself. All fit GPL-3.0. It is only a tool and
 never goes onto a phone.
